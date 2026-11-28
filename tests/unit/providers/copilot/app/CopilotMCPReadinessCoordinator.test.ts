@@ -312,7 +312,7 @@ it.each([
       ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
       : []);
     expect(messages.map(message => message.includes('SDK stop failed.')))
-      .toEqual(commits ? [] : [operation !== 'auth-gate', operation !== 'auth-gate']);
+      .toEqual(commits ? [] : [releaseFails, releaseFails]);
     expect(getCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey()).rememberMcpSignIns).toBe(!commits);
     expect(service.getState(references[0])).toEqual({ phase: 'unchecked' });
     await service.dispose();

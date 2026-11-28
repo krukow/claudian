@@ -1287,7 +1287,15 @@ describe('copilotSDKRuntime client shutdown', () => {
     expect(FakeSdkCopilotClient.instances[0]?.forceStopped).toBe(1);
   });
 
-  it('keeps the start failure when the abandoned client cannot be stopped', async () => {
+  it('surfaces only the startup error after forced termination succeeds', async () => {
+    const startup = new Error('CLI refused the handshake');
+    FakeSdkCopilotClient.behavior.start = async () => { throw startup; };
+    FakeSdkCopilotClient.behavior.stop = async () => [new Error('Disconnect refused')];
+    await expect(createClient()).rejects.toMatchObject({ category: 'transport', cause: startup });
+    expect(FakeSdkCopilotClient.instances[0]?.forceStopped).toBe(1);
+  });
+
+  it('keeps all three causes when the CLI fails to start and cannot be released', async () => {
     FakeSdkCopilotClient.behavior.start = async () => {
       throw new Error('the CLI refused the handshake');
     };
@@ -1298,7 +1306,13 @@ describe('copilotSDKRuntime client shutdown', () => {
       throw new Error('the process could not be killed');
     };
 
-    await expect(createClient()).rejects.toThrow(/refused the handshake/);
+    await expect(createClient()).rejects.toMatchObject({
+      cause: { errors: [
+        expect.objectContaining({ message: 'the CLI refused the handshake' }),
+        expect.objectContaining({ message: 'the shutdown failed too' }),
+        expect.objectContaining({ message: 'the process could not be killed' }),
+      ] },
+    });
     expect(FakeSdkCopilotClient.instances[0]?.forceStopped).toBe(1);
   });
 });

@@ -6,6 +6,7 @@ import {
   normalizeCopilotDiscoveredModels,
 } from '../models';
 import { CopilotClientFactory } from '../sdk/CopilotClientFactory';
+import { CopilotClientReleaseError } from '../sdk/CopilotClientReleaseError';
 import { acquireNativeWithin, copilotNativeSilenceError } from '../sdk/CopilotNativeBudget';
 import { describeError, toCopilotRuntimeError } from '../sdk/CopilotRuntimeError';
 import type {
@@ -56,7 +57,7 @@ export class CopilotModelDiscoveryService {
       // Acquisition owns a CLI, unlike the identity lookup. Never abandon its late client.
       client = await this.clientFactory.createClient(identity);
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted && error instanceof CopilotClientReleaseError) throw error;
       return { kind: 'failed', message: describeError(error) };
     }
 
@@ -73,7 +74,7 @@ export class CopilotModelDiscoveryService {
       result = { kind: 'failed', message: describeError(error) };
     }
     try {
-      await client.stop();
+      await client.stop('discard');
     } catch (error) {
       // A transition needs proof of release. An ordinary refresh retains the native catalog.
       if (signal?.aborted) throw error;

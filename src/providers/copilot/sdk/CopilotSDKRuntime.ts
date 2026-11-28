@@ -4,6 +4,7 @@ import type { CopilotPermissionMode } from '../config';
 import type { CopilotReasoningEffort } from '../models';
 import { isAbsoluteCopilotPath } from '../runtime/CopilotAbsolutePath';
 import { canonicalizeCopilotHostPath } from '../runtime/CopilotCanonicalPath';
+import { rejectCopilotClientAcquisition } from './CopilotClientReleaseError';
 import {
   acquireNativeWithin,
   copilotNativeSilenceError,
@@ -123,18 +124,19 @@ export const copilotSDKRuntime: CopilotSDKRuntime = {
       }),
     } satisfies CopilotClientOptions);
 
+    const owned = new SdkBackedClient(client);
     const outcome = await settleNativeWithin(client.start(), NATIVE_STARTUP_TIMEOUT_MS);
     if (outcome.kind === 'settled') {
-      return new SdkBackedClient(client);
+      return owned;
     }
 
-    await stopQuietly(client);
-    throw outcome.kind === 'rejected'
+    const failure = outcome.kind === 'rejected'
       ? toCopilotRuntimeError(outcome.error, 'transport')
       : copilotNativeSilenceError(
         'starting the Copilot CLI',
         NATIVE_STARTUP_TIMEOUT_SECONDS,
       );
+    return rejectCopilotClientAcquisition(owned, failure);
   },
 };
 
@@ -364,16 +366,23 @@ class SdkBackedClient implements CopilotSdkClient {
    * `CopilotClient.stop` resolves with the errors it hit rather than rejecting, so a
    * shutdown that closed neither a session nor its connection looks like a clean one to a
    * caller that only awaits it, and a CLI that stopped answering never resolves it at
-   * all. All three mean the same thing here: the CLI was killed instead of shut down, and
-   * the caller records that rather than reporting a runtime it released cleanly.
+   * all. A normal stop reports a failed graceful shutdown even if escalation succeeded;
+   * a discarded client's owner only needs proof that the process is no longer running.
    */
-  async stop(): Promise<void> {
+  async stop(mode?: 'discard'): Promise<void> {
     const failure = await this.stopGracefully();
-    if (!failure) {
-      return;
+    if (!failure && mode !== 'discard') return;
+    try {
+      await this.forceStop();
+    } catch (forcedFailure) {
+      if (failure) {
+        const failures = [failure, forcedFailure];
+        const release = new AggregateError(failures, failures.map(describeError).join('; '), { cause: forcedFailure });
+        if (mode === 'discard') throw release;
+        throw new CopilotRuntimeError(failure.category, release.message, { cause: release });
+      }
     }
-    await this.forceStopQuietly();
-    throw failure;
+    if (failure && mode !== 'discard') throw failure;
   }
 
   /** Returns what the graceful stop could not do, or null when it did all of it. */
@@ -388,16 +397,6 @@ class SdkBackedClient implements CopilotSdkClient {
       case 'timed-out':
         return shutdownTimeoutError();
     }
-  }
-
-  /**
-   * A forced stop that failed adds nothing the caller can act on: the graceful failure
-   * already says the CLI could not be shut down, and it is the one that is reported. It
-   * is bounded too, so a runtime that stopped answering cannot hold the escalation open
-   * after it already held the shutdown open.
-   */
-  private async forceStopQuietly(): Promise<void> {
-    await settleNativeWithin(this.client.forceStop());
   }
 
   async forceStop(): Promise<void> {
@@ -1182,7 +1181,7 @@ function shutdownTimeoutError(): CopilotRuntimeError {
   return new CopilotRuntimeError(
     'transport',
     'The Copilot CLI did not shut down within '
-    + `${NATIVE_OPERATION_TIMEOUT_SECONDS} seconds and was terminated.`,
+    + `${NATIVE_OPERATION_TIMEOUT_SECONDS} seconds.`,
   );
 }
 

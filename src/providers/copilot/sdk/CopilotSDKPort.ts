@@ -241,9 +241,10 @@ export interface CopilotSdkClient {
    * bounds those two because it has to decide what a silent runtime means for a session it
    * might still reuse; a client being stopped is discarded either way, so bounding it here
    * is both enough and the only place that covers every caller, including the
-   * model-discovery probe and the authentication gate.
+   * model-discovery probe and the authentication gate. In `discard` mode, also try a
+   * forced stop after a clean stop, and reject only if neither path confirms release.
    */
-  stop(): Promise<void>;
+  stop(mode?: 'discard'): Promise<void>;
   /**
    * Terminates the CLI process without waiting for it to shut down cleanly. Settles
    * within the same release budget as {@link stop}.
@@ -256,6 +257,7 @@ export interface CopilotSDKRuntime {
    * Bounds native startup with the startup budget, then completes any failed-start
    * cleanup within the release budgets before rejecting. Callers retain ownership until
    * this settles; a second deadline would discard a CLI the runtime is still releasing.
+   * A CopilotClientReleaseError identifies a startup failure that left release unconfirmed.
    */
   createClient(options: CopilotSdkClientOptions): Promise<CopilotSdkClient>;
 }

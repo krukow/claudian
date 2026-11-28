@@ -24,6 +24,48 @@ async function setup(discoverModels: () => Promise<CopilotModelDiscoveryResult>,
 }
 
 describe('Copilot workspace model catalog', () => {
+  it.each(['missing CLI', 'signed out', 'forced release', 'failed release'] as const)(
+    'lets only an unreleased client veto a runtime fix after %s', async mode => {
+      const entered = createDeferred();
+      const finish = createDeferred();
+      const stale = createDeferred();
+      const stopError = new Error('Could not disconnect');
+      const forceError = new Error('Could not terminate CLI');
+      const client = new FakeCopilotSdkClient({
+        authStatusBehavior: async () => { entered.resolve(); await finish.promise; },
+        authStatus: { isAuthenticated: false, statusMessage: 'Signed out' },
+        stopBehavior: async () => { if (mode !== 'signed out') throw stopError; },
+        forceStopBehavior: async () => { if (mode === 'failed release') throw forceError; },
+      });
+      const runtime = new FakeCopilotSDKRuntime(async () => {
+        if (mode === 'missing CLI') { entered.resolve(); await finish.promise; throw new Error('ENOENT: copilot'); }
+        return client;
+      });
+      const { host } = await createProviderHostFixture({
+        settings: { providerConfigs: { copilot: { enabled: true } } },
+        overrides: { getResolvedProviderCliPath: async () => '/test/copilot' },
+      });
+      const workspace = createCopilotWorkspaceServices(host, { runtime });
+      onTestFinished(() => workspace.dispose?.());
+      const catalog = workspace.modelCatalog;
+      catalog.observe(() => { if (catalog.getSnapshot().stale) stale.resolve(); });
+      const read = catalog.refresh();
+      await entered.promise;
+      const change = Promise.allSettled([host.applyProviderRuntimeSettings(['copilot'], settings => {
+        updateCopilotProviderSettings(settings, { enabled: false });
+      })]);
+      await stale.promise;
+      finish.resolve();
+      const releaseFailure = { cause: { errors: [
+        expect.objectContaining({ message: expect.stringContaining('Signed out') }), stopError, forceError,
+      ] } };
+      expect(await change).toMatchObject([mode === 'failed release'
+        ? { status: 'rejected', reason: { errors: [releaseFailure] } }
+        : { status: 'fulfilled' }]);
+      expect(getCopilotProviderSettings(host.settings).enabled).toBe(mode === 'failed release');
+      expect(await read).toEqual({ changed: false });
+    });
+
   it('drains native authentication and shutdown before disabling, without admitting another listing', async () => {
     const authenticating = createDeferred();
     const authenticated = createDeferred();
@@ -114,7 +156,11 @@ describe('Copilot workspace model catalog', () => {
   it('refuses the transition if a cancelled native listing cannot release its client', async () => {
     const listing = createDeferred();
     const answer = createDeferred<[]>();
-    const client = new FakeCopilotSdkClient({ stopBehavior: async () => { throw new Error('stop failed'); } });
+    const stop = new Error('stop failed');
+    const force = new Error('force failed');
+    const client = new FakeCopilotSdkClient({
+      stopBehavior: async () => { throw stop; }, forceStopBehavior: async () => { throw force; },
+    });
     client.listModels = () => { listing.resolve(); return answer.promise; };
     const { host } = await createProviderHostFixture({
       settings: { providerConfigs: { copilot: { enabled: true } } },
@@ -127,7 +173,7 @@ describe('Copilot workspace model catalog', () => {
     const mutation = vi.fn(async () => {});
     try {
       await expect(host.runProviderExecutionTransition(['copilot'], mutation)).rejects.toMatchObject({
-        errors: [expect.objectContaining({ message: 'stop failed' })],
+        errors: [expect.objectContaining({ errors: [stop, force] })],
       });
     } finally {
       answer.resolve([]);

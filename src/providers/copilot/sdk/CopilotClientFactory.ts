@@ -6,6 +6,7 @@ import {
   resolveCopilotHomeDirectory,
   resolveCopilotTrustedPath,
 } from '../runtime/CopilotRuntimeEnvironment';
+import { rejectCopilotClientAcquisition } from './CopilotClientReleaseError';
 import {
   acquireNativeWithin,
   copilotNativeSilenceError,
@@ -91,8 +92,7 @@ export class CopilotClientFactory {
     try {
       assertAuthenticated(await this.readAuthStatus(client), identity.baseDirectory);
     } catch (error) {
-      await abandonCopilotClient(client);
-      throw error;
+      return rejectCopilotClientAcquisition(client, toCopilotRuntimeError(error, 'authentication'));
     }
     return client;
   }
@@ -145,20 +145,6 @@ export class CopilotClientFactory {
         throw copilotNativeSilenceError('checking the Copilot sign-in');
     }
   }
-}
-
-/**
- * Shuts down a client the factory abandons before any caller was handed it.
- *
- * Nothing can check on it afterwards and no failure it reported would reach anyone, so
- * the graceful stop is always followed by a forced one: an orphaned CLI process outlives
- * the vault, while a forced stop on a runtime that already exited does nothing. Both
- * settle within the shared release budget, and neither may replace the failure the caller
- * is already being given.
- */
-async function abandonCopilotClient(client: CopilotSdkClient): Promise<void> {
-  await client.stop().catch(() => undefined);
-  await client.forceStop().catch(() => undefined);
 }
 
 export function isSameCopilotClientIdentity(

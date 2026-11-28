@@ -93,7 +93,7 @@ describe('CopilotModelDiscoveryService', () => {
     expect(runtime.clientOptions).toEqual([]);
   });
 
-  it('retains the acquisition failure when cancellation interrupts startup without a client to release', async () => {
+  it('returns a diagnostic when cancelled startup failed without a client to release', async () => {
     const entered = createDeferred();
     const startup = createDeferred<FakeCopilotSdkClient>();
     const runtime = new FakeCopilotSDKRuntime(() => { entered.resolve(); return startup.promise; });
@@ -101,8 +101,8 @@ describe('CopilotModelDiscoveryService', () => {
     const discovery = new CopilotModelDiscoveryService(await createHost(), { runtime }).discoverModels(controller.signal);
     await entered.promise;
     controller.abort();
-    startup.reject(new Error('CLI startup cleanup failed'));
-    await expect(discovery).rejects.toThrow('CLI startup cleanup failed');
+    startup.reject(new Error('CLI startup failed'));
+    expect(await discovery).toEqual({ kind: 'failed', message: 'CLI startup failed' });
   });
 
   it('normalizes the SDK catalog into persisted models', async () => {

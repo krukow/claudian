@@ -196,13 +196,19 @@ export class FakeCopilotSdkClient implements CopilotSdkClient {
     return outcome ?? 'deleted';
   }
 
-  async stop(): Promise<void> {
+  async stop(mode?: 'discard'): Promise<void> {
     this.stopped += 1;
     try {
       await this.options.stopBehavior?.(this.stopped);
+    } catch (stopError) {
+      if (mode !== 'discard') throw stopError;
+      try { await this.forceStop(); }
+      catch (forceError) { throw new AggregateError([stopError, forceError], 'Could not release fake client', { cause: forceError }); }
+      return;
     } finally {
       this.closeConnection();
     }
+    if (mode === 'discard') await this.forceStop().catch(() => undefined);
   }
 
   async forceStop(): Promise<void> {
