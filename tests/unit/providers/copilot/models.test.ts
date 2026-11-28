@@ -1,13 +1,10 @@
 import {
-  COPILOT_CONTEXT_WINDOW_FALLBACK,
   decodeCopilotModelId,
   encodeCopilotModelId,
-  findCopilotModel,
   getCopilotReasoningOptions,
   isCopilotModelSelectionId,
   isCopilotReasoningEffort,
   normalizeCopilotDiscoveredModels,
-  resolveCopilotContextWindow,
   resolveCopilotDefaultReasoningEffort,
 } from '@/providers/copilot/models';
 
@@ -140,14 +137,15 @@ describe('resolveCopilotDefaultReasoningEffort', () => {
     supportsVision: false,
   };
 
-  it('does not adopt a native default different from high', () => {
+  it('keeps reasoning off when the catalog explicitly disables it by default', () => {
     const [model] = normalizeCopilotDiscoveredModels([{
       id: 'copilot-model',
       defaultReasoningEffort: 'none',
       supportedReasoningEfforts: ['high', 'none', 'low'],
     }]);
     expect(getCopilotReasoningOptions(model)).toEqual(['none', 'low', 'high']);
-    expect(resolveCopilotDefaultReasoningEffort(model)).toBe('high');
+    expect(resolveCopilotDefaultReasoningEffort(model)).toBe('none');
+    expect(resolveCopilotDefaultReasoningEffort(model, 'high')).toBe('high');
   });
 
   it('prefers a stored preference the model advertises', () => {
@@ -198,59 +196,5 @@ describe('getCopilotReasoningOptions', () => {
       supportsReasoning: false,
       supportsVision: false,
     })).toEqual([]);
-  });
-});
-
-describe('resolveCopilotContextWindow', () => {
-  const models = normalizeCopilotDiscoveredModels([
-    { id: 'gpt-5', maxContextWindowTokens: 272_000 },
-    { id: 'no-window' },
-  ]);
-
-  it('prefers the discovered context window', () => {
-    expect(resolveCopilotContextWindow('copilot/gpt-5', models)).toBe(272_000);
-  });
-
-  it('uses a custom limit keyed by selection id or raw id', () => {
-    expect(resolveCopilotContextWindow('copilot/no-window', models, {
-      'copilot/no-window': 64_000,
-    })).toBe(64_000);
-    expect(resolveCopilotContextWindow('copilot/no-window', models, {
-      'no-window': 32_000,
-    })).toBe(32_000);
-  });
-
-  it('falls back to the shared default for an unknown model', () => {
-    expect(resolveCopilotContextWindow('copilot/unknown', models))
-      .toBe(COPILOT_CONTEXT_WINDOW_FALLBACK);
-  });
-
-  /**
-   * Custom limits are typed into settings, so they are read as whole tokens on the way
-   * out. A limit below one whole token names no window the caller could divide by, and
-   * the shared default is a usable answer where that value is not.
-   */
-  it('falls back to the shared default for a limit below one whole token', () => {
-    for (const limit of [0.4, 0.999, 0, -8]) {
-      expect(resolveCopilotContextWindow('copilot/no-window', models, {
-        'copilot/no-window': limit,
-      })).toBe(COPILOT_CONTEXT_WINDOW_FALLBACK);
-    }
-  });
-
-  it('reads a fractional custom limit as whole tokens', () => {
-    expect(resolveCopilotContextWindow('copilot/no-window', models, {
-      'copilot/no-window': 64_000.7,
-    })).toBe(64_000);
-  });
-});
-
-describe('findCopilotModel', () => {
-  const models = normalizeCopilotDiscoveredModels([{ id: 'gpt-5' }]);
-
-  it('matches by selection id and by raw id', () => {
-    expect(findCopilotModel(models, 'copilot/gpt-5')?.rawId).toBe('gpt-5');
-    expect(findCopilotModel(models, 'gpt-5')?.rawId).toBe('gpt-5');
-    expect(findCopilotModel(models, '  ')).toBeNull();
   });
 });

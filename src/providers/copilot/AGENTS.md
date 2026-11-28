@@ -459,6 +459,7 @@ them as pending here.
 
 - Connection confirmation persists catalog, enablement, and model choices, then commits the future-chat selection only if the initiating choice is still current. These writes do not change runtime inputs and must not quiesce existing execution leases. CLI and environment edits retain the runtime-settings transition boundary.
 - SDK v2 accepts arbitrary reasoning-effort strings. Keep `COPILOT_REASONING_EFFORTS` as the provider's allow-list for persisted and discovered values; do not send an unrecognized value to `setModel`.
+- Keep an explicit native default of `none` unless the user chooses another supported effort. The shared `high` default selects an effort; it must not turn reasoning on for a model that advertises it off.
 - Only explicitly enabled models are selectable. There is no synthetic entry, no hidden
   session model, and no provider-default fallback when the enabled list is empty.
 - Persisted provider configuration is untrusted input. Every field is decoded, and an
@@ -469,10 +470,7 @@ them as pending here.
   than replacing it. That configuration is one object shared with every layer built on
   this one, so a field this module does not know about belongs to a layer that does, or to
   a newer Claudian than the vault is currently opened with.
-- A context window is a token count, read as whole tokens and validated after flooring
-  rather than before it, in both the discovered catalog and the custom limits typed into
-  settings. A fractional value is positive right until it is floored, and a window of zero
-  is what every caller then divides a turn's budget by.
+- Read the CLI's context window as whole positive tokens. When it does not report a window, preserve the shared `UsageInfo.contextWindow` unknown value; never compute occupancy against a guessed limit.
 - Catalog equality compares every field, not the id. A model whose context window,
   display name, reasoning efforts, or vision support changed is written back rather than
   hidden behind an id that stayed the same.

@@ -28,7 +28,6 @@ export interface CopilotDiscoveredModel {
 }
 
 export const COPILOT_MODEL_PREFIX = 'copilot/';
-export const COPILOT_CONTEXT_WINDOW_FALLBACK = 128_000;
 
 const REASONING_EFFORT_VALUES: ReadonlySet<string> = new Set(COPILOT_REASONING_EFFORTS);
 const REASONING_EFFORT_ORDER = new Map(
@@ -109,17 +108,6 @@ function sameCopilotDiscoveredModel(
     && left.reasoningEfforts.every((effort, index) => effort === right.reasoningEfforts[index]);
 }
 
-export function findCopilotModel(
-  models: readonly CopilotDiscoveredModel[],
-  modelId: string,
-): CopilotDiscoveredModel | null {
-  const rawModelId = decodeCopilotModelId(modelId) ?? modelId.trim();
-  if (!rawModelId) {
-    return null;
-  }
-  return models.find(model => model.rawId === rawModelId) ?? null;
-}
-
 export function getCopilotReasoningOptions(
   model: CopilotDiscoveredModel | null | undefined,
 ): readonly CopilotReasoningEffort[] {
@@ -131,7 +119,7 @@ export function getCopilotReasoningOptions(
 
 /**
  * Resolves the effort a turn runs with. A stored preference wins when the model still
- * advertises it. Without an explicit choice, use high or omit the native override.
+ * advertises it. Do not turn on reasoning when the CLI explicitly defaults it off.
  */
 export function resolveCopilotDefaultReasoningEffort(
   model: CopilotDiscoveredModel | null | undefined,
@@ -147,23 +135,10 @@ export function resolveCopilotDefaultReasoningEffort(
     return preferred;
   }
 
-  return available.includes(DEFAULT_REASONING_VALUE) ? DEFAULT_REASONING_VALUE : null;
-}
-
-export function resolveCopilotContextWindow(
-  modelId: string,
-  models: readonly CopilotDiscoveredModel[],
-  customContextLimits: Record<string, number> = {},
-): number {
-  const model = findCopilotModel(models, modelId);
-  if (model?.contextWindow !== undefined) {
-    return model.contextWindow;
+  if (model?.defaultReasoningEffort === 'none' && available.includes('none')) {
+    return 'none';
   }
-
-  const rawModelId = decodeCopilotModelId(modelId);
-  const customLimit = customContextLimits[modelId]
-    ?? (rawModelId ? customContextLimits[rawModelId] : undefined);
-  return readWholeTokenCount(customLimit) ?? COPILOT_CONTEXT_WINDOW_FALLBACK;
+  return available.includes(DEFAULT_REASONING_VALUE) ? DEFAULT_REASONING_VALUE : null;
 }
 
 export function formatCopilotReasoningLabel(effort: CopilotReasoningEffort): string {
