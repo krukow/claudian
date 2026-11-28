@@ -176,7 +176,7 @@ describe('MainTurnExecution', () => {
       input: [{ type: 'text', text: 'list my projects' }],
       configuration: { systemInstructions: {
         kind: 'main-agent',
-        instructions: buildSystemPrompt({ customPrompt: 'Prefer short answers.', mediaFolder: 'media', userName: 'Ada', vaultPath: fixture.plugin.providerHost.workingDirectory ?? undefined }),
+        instructions: buildSystemPrompt({ customPrompt: 'Prefer short answers.', mediaFolder: 'media', userName: 'Ada', vaultPath: fixture.plugin.providerHost.workingDirectory ?? undefined, supportsSessionTools: true }),
       } },
     });
     expect(fixture.state.messages[0]?.content).toBe('list my projects');
@@ -191,7 +191,7 @@ describe('MainTurnExecution', () => {
 
     const submission = fixture.native.requests[0];
     expect(submission.configuration.systemInstructions).toEqual({
-      kind: 'main-agent', instructions: buildSystemPrompt({ vaultPath: '/session-vault' }),
+      kind: 'main-agent', instructions: buildSystemPrompt({ vaultPath: '/session-vault', supportsSessionTools: true }),
     });
   });
 
@@ -201,7 +201,7 @@ describe('MainTurnExecution', () => {
       fixture.native.requests[call].configuration.systemInstructions
     );
     const mainAgent = (fixture: Awaited<ReturnType<typeof createFixture>>, sessionInstructions?: string) => ({
-      kind: 'main-agent', instructions: buildSystemPrompt({ vaultPath: fixture.plugin.providerHost.workingDirectory ?? undefined, sessionInstructions }),
+      kind: 'main-agent', instructions: buildSystemPrompt({ vaultPath: fixture.plugin.providerHost.workingDirectory ?? undefined, supportsSessionTools: true, sessionInstructions }),
     });
 
     async function memberFixture() {
@@ -227,9 +227,9 @@ describe('MainTurnExecution', () => {
       await fixture.controller.sendMessage({ content: 'after edit' });
 
       expect([0, 1, 2].map(call => systemInstructions(fixture, call))).toEqual([
-        mainAgent(fixture, renderProjectMemberInstructions(record)),
-        mainAgent(fixture, renderProjectMemberInstructions(record)),
-        mainAgent(fixture, renderProjectMemberInstructions(edited)),
+        mainAgent(fixture, renderProjectMemberInstructions(record, true)),
+        mainAgent(fixture, renderProjectMemberInstructions(record, true)),
+        mainAgent(fixture, renderProjectMemberInstructions(edited, true)),
       ]);
       expect(fixture.plugin.getConversationSync).not.toHaveBeenCalled();
     });
@@ -243,7 +243,7 @@ describe('MainTurnExecution', () => {
       await fixture.controller.sendMessage({ content: 'normal turn' });
       await fixture.controller.sendSessionMessage(message, { assertBeforeHandoff: () => undefined, onUnsent: () => undefined });
 
-      expect(systemInstructions(fixture, 0)).toEqual(mainAgent(fixture, renderProjectMemberInstructions(record)));
+      expect(systemInstructions(fixture, 0)).toEqual(mainAgent(fixture, renderProjectMemberInstructions(record, true)));
       expect(systemInstructions(fixture, 1)).toEqual(mainAgent(fixture));
       expect(systemInstructions(fixture, 2)).toEqual(mainAgent(fixture));
     });

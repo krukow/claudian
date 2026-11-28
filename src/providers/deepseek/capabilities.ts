@@ -12,6 +12,7 @@ export const DEEPSEEK_PROVIDER_CAPABILITIES: Readonly<ProviderCapabilities> = Ob
   supportsForkDuringTurn: false,
   supportsConversationBranches: false,
   supportsProviderCommands: true,
+  supportsSessionTools: true,
   supportsImageAttachments: true,
   supportsTurnSteer: true,
   supportsResponseThroughput: true,

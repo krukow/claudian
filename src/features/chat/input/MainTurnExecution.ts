@@ -430,6 +430,7 @@ export class MainTurnExecution {
     const sessionInstructions = resolveSessionInstructions(
       plugin.projects,
       conversationId ? plugin.getConversationSummary(conversationId) : null,
+      providerId,
     );
 
     const submission = this.#captureSubmission(displayContent, request, user, assistant);
@@ -438,7 +439,7 @@ export class MainTurnExecution {
       ...submission,
       configuration: {
         ...buildChatExecutionConfiguration(settings, resolveChatSystemInstructions(
-          { systemPrompt, mediaFolder, userName }, executionWorkingDirectory, sessionInstructions,
+          { systemPrompt, mediaFolder, userName }, executionWorkingDirectory, providerId, sessionInstructions,
         )),
         promptSuggestions: true,
       },

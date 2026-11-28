@@ -588,6 +588,7 @@
       "nativeFailure": "{provider} のセッションをアーカイブまたは復元できませんでした：{reason}"
     },
     "sessionTools": {
+      "mentionsUnavailable": "このプロバイダーはメンションされたセッションを読み取れません。メンションを削除するか、必要なテキストを貼り付けてください。",
       "noSessions": "セッションはありません",
       "thisSession": "このセッション",
       "truncated": "表示されていないセッションがあります",

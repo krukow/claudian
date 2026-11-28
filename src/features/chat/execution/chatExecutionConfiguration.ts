@@ -1,5 +1,7 @@
 import type { ProviderExecutionConfiguration, ProviderSystemInstructions } from '@/core/execution';
 import { buildSystemPrompt } from '@/core/prompt/mainAgent';
+import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
+import type { ProviderId } from '@/core/providers/types';
 import type { ClaudianSettings } from '@/core/types';
 import type { FeatureHost } from '@/features/FeatureHost';
 
@@ -15,6 +17,7 @@ export function getChatWorkingDirectory(host: Pick<FeatureHost, 'providerHost'>)
 export function resolveChatSystemInstructions(
   settings: Pick<ClaudianSettings, 'mediaFolder' | 'systemPrompt' | 'userName'>,
   workingDirectory: string,
+  providerId: ProviderId,
   sessionInstructions?: string,
 ): ProviderSystemInstructions {
   return {
@@ -24,6 +27,7 @@ export function resolveChatSystemInstructions(
       mediaFolder: settings.mediaFolder,
       userName: settings.userName,
       vaultPath: workingDirectory,
+      supportsSessionTools: ProviderRegistry.supportsSessionTools(providerId),
       sessionInstructions,
     }),
   };

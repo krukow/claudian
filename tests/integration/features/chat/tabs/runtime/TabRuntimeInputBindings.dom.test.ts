@@ -343,10 +343,10 @@ it.each(['pointerup', 'pointercancel'])('keeps following through layout scrolls 
 
 
 it.each([
-  ['owns a new turn', false],
-  // A queued message whose continuation could not start leaves no turn in flight.
-  ['waits behind an unstarted queued message', true],
-])('cancels reference preparation that %s without stopping a background job', async (_name, queueFirst) => {
+  { queueFirst: false, background: true },
+  { queueFirst: true, background: true },
+  { queueFirst: true, background: false },
+])('withdraws reference preparation before stopping background work (queued: $queueFirst, job: $background)', async ({ queueFirst, background }) => {
   const queued = 'queued follow-up';
   if (queueFirst) {
     tab.dom.inputEl.value = queued;
@@ -359,8 +359,8 @@ it.each([
   await tab.executionCoordinator.bindConversation({ conversationId: 'conversation-1', providerId: 'claude' });
   await tab.executionCoordinator.prepare();
   const native = harness.backend.latest;
-  Object.assign(native, { hasBackgroundWork: () => !queueFirst });
-  native.emitSessionEvent({ type: 'session_state_changed', snapshot: native.getSnapshot() });
+  if (background) native.emitBackgroundEvent({ type: 'background_turn_started' });
+  await waitFor(() => expect(tab.session.hasMainBackgroundWork).toBe(background));
   let resolveHistory!: (value: Conversation | null) => void;
   const history = new Promise<Conversation | null>(resolve => { resolveHistory = resolve; });
   const read = vi.fn(() => history);
@@ -379,10 +379,11 @@ it.each([
     expect(tab.dom.inputEl.value).toContain(draft);
     // Withdrawing the unstarted queued message returns it to the composer too.
     expect(tab.dom.inputEl.value.includes(queued)).toBe(queueFirst);
-    expect(tab.session.hasMainBackgroundWork).toBe(!queueFirst);
-    // Once preparation has ended, the same user action reaches background Stop.
+    expect(tab.session.hasMainBackgroundWork).toBe(background);
+    // The first Stop withdrew the preparation, not the native background job.
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(native.cancelCalls).toBe(queueFirst ? 0 : 1);
+    expect(native.cancelCalls).toBe(background ? 1 : 0);
+    await waitFor(() => expect(tab.session.hasMainBackgroundWork).toBe(false));
   } finally { resolveHistory(null); await sending; }
 });
 

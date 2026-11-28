@@ -8,6 +8,7 @@ export const GROK_PROVIDER_CAPABILITIES: Readonly<ProviderCapabilities> = Object
   supportsRewind: true,
   supportsFork: true,
   supportsProviderCommands: true,
+  supportsSessionTools: true,
   supportsImageAttachments: true,
   supportsTurnSteer: true,
   reasoningControl: 'effort',

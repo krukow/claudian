@@ -9,6 +9,7 @@ export const ANTIGRAVITY_PROVIDER_CAPABILITIES: Readonly<ProviderCapabilities> =
   supportsRewind: false,
   supportsFork: false,
   supportsProviderCommands: true,
+  supportsSessionTools: true,
   supportsImageAttachments: true,
   supportsTurnSteer: true,
   reasoningControl: 'effort',

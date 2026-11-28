@@ -10,6 +10,7 @@ export const OPENCODE_PROVIDER_CAPABILITIES: Readonly<ProviderCapabilities> = Ob
   supportsFork: true,
   supportsEphemeralFork: true,
   supportsProviderCommands: true,
+  supportsSessionTools: true,
   supportsImageAttachments: true,
   supportsTurnSteer: true,
   reasoningControl: 'effort',

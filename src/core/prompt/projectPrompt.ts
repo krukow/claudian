@@ -7,8 +7,8 @@ function formatInstructions(instructions: string): string {
 }
 
 /** Session instructions for a project member; appended after Custom Instructions. */
-export function renderProjectMemberInstructions(record: ProjectPromptRecord): string {
-  return `## Project
+export function renderProjectMemberInstructions(record: ProjectPromptRecord, supportsSessionTools: boolean): string {
+  const instructions = `## Project
 
 This session is a member of the Claudian project **${record.name}**. A project is a group of sessions working toward one goal.
 
@@ -26,7 +26,10 @@ Record decisions with their reasons; mark superseded ones rather than deleting t
 
 Other sessions in the project read and edit this file too. Re-read it right before editing, and make targeted edits to the part you are changing rather than rewriting the file.
 
-This file is your working memory. Do not mention, cite, or link it in replies to the user unless they ask about it.
+This file is your working memory. Do not mention, cite, or link it in replies to the user unless they ask about it.`;
+  if (!supportsSessionTools) return instructions;
+
+  return `${instructions}
 
 ### Working With Other Sessions
 

@@ -377,6 +377,15 @@ export class InputController {
     }
 
     const sideChat = this.deps.getSideChatController?.() ?? null;
+    const hasSessionMentions = !options?.turnRequestOverride && findComposerSessionMentions(content).length > 0;
+    if (hasSessionMentions || options?.turnRequestOverride?.sessionReferences?.length) {
+      const providerId = destination === 'side' ? sideChat?.runtime?.providerId ?? null : this.deps.getTabProviderId();
+      if (!ProviderRegistry.supportsSessionTools(providerId)) {
+        new Notice(t('chat.sessionTools.mentionsUnavailable'));
+        this.execution.reportDeferredReview();
+        return 'rejected';
+      }
+    }
 
     // Reserved side-chat aliases never reach provider chat as ordinary text.
     const sideCommand = options?.turnRequestOverride ? null : detectSideChatCommand(content);
@@ -444,7 +453,6 @@ export class InputController {
       return queued ? 'queued' : 'handled';
     }
 
-    const hasSessionMentions = !options?.turnRequestOverride && findComposerSessionMentions(content).length > 0;
     if (destination === 'side' && (sideChat || hasSessionMentions)) {
       // An immediate side submission settles deferred main review; reference preparation does not.
       if (!hasSessionMentions) this.execution.reportDeferredReview();

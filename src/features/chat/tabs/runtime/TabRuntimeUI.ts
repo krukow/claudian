@@ -56,7 +56,11 @@ function buildContextManagers(
   const { dom } = core;
   const { plugin } = options;
   const fileContextManager = new FileContextManager(options.mentionDataProvider, {
-    getConversationList: () => plugin.getConversationList(),
+    getConversationList: () => {
+      const side = core.session.runtime.sideChat;
+      const providerId = side.destination === 'side' ? side.runtime?.providerId ?? null : core.providerId;
+      return ProviderRegistry.supportsSessionTools(providerId) ? plugin.getConversationList() : [];
+    },
     getCurrentConversationId: () => runtimeRef.current()?.conversationId,
   });
   options.registerCleanup('tab file context manager', () => fileContextManager.destroy());

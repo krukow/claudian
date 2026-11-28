@@ -3,6 +3,7 @@ export interface SystemPromptSettings {
   customPrompt?: string;
   vaultPath?: string;
   userName?: string;
+  supportsSessionTools?: boolean;
   /** Per-session section appended verbatim after Custom Instructions (for example, a project paragraph). */
   sessionInstructions?: string;
 }
@@ -26,7 +27,10 @@ function getRuntimeContext(
 ${lines.join('\n')}`;
 }
 
-function getUserMessageContext(): string {
+function getUserMessageContext(supportsSessionTools: boolean): string {
+  const referencedSession = supportsSessionTools
+    ? '\n- `<context_session title="Review" id="conv-…" provider="codex" updated="…" />`: A Claudian chat session the user mentioned. Read it with `claudian_read_session` using its id when the request needs its content.'
+    : '';
   return `## User Message Context
 
 The user's query comes first, followed by optional Claudian XML context tags. Treat content inside \`<![CDATA[...]]>\` as the user's literal text.
@@ -40,8 +44,7 @@ Paths in Claudian XML context attributes are XML-escaped. Decode them exactly on
 - \`<editor_selection path="path/to/note.md" lines="10-15">\`: Selected editor text.
 - \`<editor_cursor path="path/to/note.md" line="8">\`: Text around the editor cursor.
 - \`<browser_selection source="browser:https://example.com" title="Example" url="https://example.com">\`: Selected browser-view text.
-- \`<canvas_selection path="boards/project.canvas">\`: Selected Canvas node IDs.
-- \`<context_session title="Review" id="conv-…" provider="codex" updated="…" />\`: A Claudian chat session the user mentioned. Read it with \`claudian_read_session\` using its id when the request needs its content.
+- \`<canvas_selection path="boards/project.canvas">\`: Selected Canvas node IDs.${referencedSession}
 - \`[[vault-relative-path|display-name]]\`: A Vault file reference. The text before \`|\` is the file path relative to the Vault root; the text after \`|\` is only a display label. Use the path, not the label, to identify the file.`;
 }
 
@@ -96,7 +99,7 @@ function getCustomInstructions(customPrompt: string | undefined): string {
 export function buildSystemPrompt(settings: SystemPromptSettings = {}): string {
   return [
     getRuntimeContext(settings.vaultPath, settings.userName),
-    getUserMessageContext(),
+    getUserMessageContext(settings.supportsSessionTools === true),
     getPathConventions(),
     getFileOperations(),
     getReferenceConventions(),

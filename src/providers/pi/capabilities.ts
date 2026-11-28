@@ -9,6 +9,7 @@ export const PI_PROVIDER_CAPABILITIES: Readonly<ProviderCapabilities> = Object.f
   supportsFork: true,
   supportsConversationBranches: true,
   supportsProviderCommands: true,
+  supportsSessionTools: true,
   supportsImageAttachments: true,
   supportsTurnSteer: true,
   reasoningControl: 'effort',

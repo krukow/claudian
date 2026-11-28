@@ -588,6 +588,7 @@
       "nativeFailure": "{provider}에서 세션을 보관하거나 복원하지 못했습니다: {reason}"
     },
     "sessionTools": {
+      "mentionsUnavailable": "이 제공업체는 언급된 세션을 읽을 수 없습니다. 해당 멘션을 삭제하거나 필요한 텍스트를 붙여 넣으세요.",
       "noSessions": "세션 없음",
       "thisSession": "이 세션",
       "truncated": "표시되지 않은 세션이 더 있습니다",

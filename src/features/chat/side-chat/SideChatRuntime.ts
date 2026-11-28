@@ -111,6 +111,7 @@ export class SideChatRuntime {
     this.#getSystemInstructions = async () => systemInstructions ??= resolveChatSystemInstructions(
       promptSettings,
       await ProviderRegistry.resolveExecutionWorkingDirectory(deps.plugin.providerHost, deps.source.providerId, deps.workingDirectory),
+      deps.source.providerId,
       sessionInstructions,
     );
     this.state = new ChatState({

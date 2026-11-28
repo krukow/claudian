@@ -588,6 +588,7 @@
       "nativeFailure": "{provider} konnte seine Sitzungen nicht archivieren oder wiederherstellen: {reason}"
     },
     "sessionTools": {
+      "mentionsUnavailable": "Dieser Anbieter kann erwähnte Sitzungen nicht lesen. Entferne die Erwähnung oder füge den relevanten Text ein.",
       "noSessions": "Keine Sitzungen",
       "thisSession": "Diese Sitzung",
       "truncated": "Weitere Sitzungen nicht angezeigt",

@@ -1,4 +1,6 @@
 import { renderProjectMemberInstructions } from '@/core/prompt/projectPrompt';
+import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
+import type { ProviderId } from '@/core/providers/types';
 import type { Conversation, ProjectReader } from '@/core/types';
 
 /**
@@ -8,7 +10,8 @@ import type { Conversation, ProjectReader } from '@/core/types';
 export function resolveSessionInstructions(
   projects: Pick<ProjectReader, 'get'>,
   conversation: Pick<Conversation, 'projectId'> | null | undefined,
+  providerId: ProviderId,
 ): string | undefined {
   const project = projects.get(conversation?.projectId);
-  return project ? renderProjectMemberInstructions(project) : undefined;
+  return project ? renderProjectMemberInstructions(project, ProviderRegistry.supportsSessionTools(providerId)) : undefined;
 }

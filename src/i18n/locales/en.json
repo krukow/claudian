@@ -588,6 +588,7 @@
       "nativeFailure": "{provider} could not archive or restore its sessions: {reason}"
     },
     "sessionTools": {
+      "mentionsUnavailable": "This provider cannot read session mentions. Remove the mention or paste the relevant text.",
       "noSessions": "No sessions",
       "thisSession": "This session",
       "truncated": "More sessions not shown",

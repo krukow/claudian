@@ -37,6 +37,8 @@ export interface ProviderCapabilities {
   /** Whether a checkpoint fork may start while the source runs a turn; defaults to true. */
   supportsForkDuringTurn?: boolean;
   supportsProviderCommands: boolean;
+  /** Exposes Claudian's outbound session tools, including reading a mentioned session. */
+  supportsSessionTools?: boolean;
   supportsImageAttachments: boolean;
   supportsTurnSteer?: boolean;
   supportsFastMode?: boolean;

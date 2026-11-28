@@ -6,8 +6,8 @@ import { holdResponse } from '@test/helpers/ConversationPorts';
 import { createChatFeatureHost } from '@test/helpers/features/chat/ChatFeatureHostFixture';
 import { createSessionRuntimePool } from '@test/helpers/features/chat/SessionRuntimePoolHarness';
 import { createHarness, releaseSideChatHarnesses, type SideChatDOMHarness } from '@test/helpers/features/chat/SideChatDOMHarness';
-import { fireEvent, within } from '@testing-library/dom';
-import { App, Component, TFile } from 'obsidian';
+import { fireEvent, waitFor, within } from '@testing-library/dom';
+import { App, Component, TFile, TFolder } from 'obsidian';
 
 import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
 import { ProviderWorkspaceRegistry } from '@/core/providers/ProviderWorkspaceRegistry';
@@ -34,7 +34,7 @@ const note = Object.assign(new TFile(), {
 let backend: SideChatDOMHarness['backend'];
 let host: ChatFeatureHost;
 
-async function createTab(linkedContentPath?: string, options: { steerable?: boolean } = {}): Promise<AssembledTabRuntime> {
+async function createTab(linkedContentPath?: string, options: { steerable?: boolean; blank?: boolean } = {}): Promise<AssembledTabRuntime> {
   const harness = await createHarness(options);
   backend = harness.backend;
   const app = new App();
@@ -75,7 +75,7 @@ async function createTab(linkedContentPath?: string, options: { steerable?: bool
     plugin,
     component: Object.assign(new Component(), { registerDomEvent: () => undefined, registerEvent: () => undefined }) as never,
     containerEl: document.body.appendChild(document.createElement('div')),
-    conversation,
+    conversation: options.blank ? undefined : conversation,
     getProviderCatalogConfig: () => null,
     isRuntimeLive: () => true,
     openConversation: async () => {}, startNewConversation: async () => {},
@@ -95,6 +95,26 @@ function infoRowOf(tab: AssembledTabRuntime): HTMLElement {
 const usage = (percentage: number): UsageInfo => ({
   model: 'claude-sonnet-4-5', inputTokens: percentage * 2000, cacheCreationInputTokens: 0, cacheReadInputTokens: 0,
   contextTokens: percentage * 2000, contextWindow: 200000, percentage,
+});
+
+it('keeps vault mentions and withdraws session mentions from an open picker when the provider changes', async () => {
+  const tab = await createTab(undefined, { blank: true });
+  try {
+    const file = Object.assign(new TFile(), { path: 'Review.md', name: 'Review.md', stat: { mtime: 1 } });
+    const folder = Object.assign(new TFolder(), { path: 'Review Files', name: 'Review Files' });
+    Object.assign(host.app.vault, { getFiles: () => [file], getAllLoadedFiles: () => [file, folder] });
+    const [current] = host.getConversationList();
+    host.getConversationList = () => [{ ...current, id: 'conv-2-review', title: 'Review session', providerId: 'copilot' }];
+    tab.session.selectDraft('claude', 'claude-sonnet-4-5');
+    tab.dom.inputEl.value = '@Review';
+    fireEvent.input(tab.dom.inputEl);
+    const composer = within(tab.dom.inputContainerEl);
+    expect(await composer.findByRole('option', { name: /Review session/ })).toBeDefined();
+    tab.session.selectDraft('copilot', 'copilot/gpt-5');
+    await waitFor(() => expect(composer.queryByRole('option', { name: /Review session/ })).toBeNull());
+    expect(composer.getByRole('option', { name: /Review Files/ })).toBeDefined();
+    expect(composer.getByRole('option', { name: /Review\.md/ })).toBeDefined();
+  } finally { await destroyTab(tab); }
 });
 
 it('attaches localized queued follow-ups above the input and preserves composer actions', async () => {

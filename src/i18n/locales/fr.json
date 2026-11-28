@@ -588,6 +588,7 @@
       "nativeFailure": "{provider} n’a pas pu archiver ou restaurer ses sessions : {reason}"
     },
     "sessionTools": {
+      "mentionsUnavailable": "Ce fournisseur ne peut pas lire les sessions mentionnées. Supprimez la mention ou collez le texte pertinent.",
       "noSessions": "Aucune session",
       "thisSession": "Cette session",
       "truncated": "D’autres sessions ne sont pas affichées",

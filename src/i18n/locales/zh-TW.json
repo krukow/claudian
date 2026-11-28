@@ -588,6 +588,7 @@
       "nativeFailure": "{provider} 無法封存或還原其工作階段：{reason}"
     },
     "sessionTools": {
+      "mentionsUnavailable": "此提供者無法讀取提及的工作階段。請移除提及或貼上相關文字。",
       "noSessions": "沒有工作階段",
       "thisSession": "此工作階段",
       "truncated": "還有更多工作階段未顯示",

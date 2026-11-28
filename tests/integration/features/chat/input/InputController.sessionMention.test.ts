@@ -3,6 +3,7 @@ import '@/providers';
 
 import { createHarness, FakeSession, requestedScope } from '@test/helpers/ChatExecutionHarness';
 import { createFixture, deferred, waitForCall } from '@test/helpers/ChatInputHarness';
+import { createProjectsFake, projectRecord } from '@test/helpers/features/chat/ProjectsFake';
 import { testDate } from '@test/helpers/testClock';
 import { Notice } from 'obsidian';
 
@@ -41,6 +42,42 @@ beforeEach(() => {
   });
 });
 afterEach(() => vi.restoreAllMocks());
+
+it.each(['copilot', 'unregistered'])('keeps an explicit session mention unsent for %s', async providerId => {
+  const fixture = await createFixture({ getTabProviderId: () => providerId });
+  fixture.input.value = `Review ${token}`;
+  await fixture.controller.sendMessage();
+  expect(Notice).toHaveBeenCalledWith('This provider cannot read session mentions. Remove the mention or paste the relevant text.');
+  expect(fixture.input.value).toBe(`Review ${token}`);
+  expect(fixture.plugin.getConversationById).not.toHaveBeenCalled();
+  expect(fixture.native.requests).toHaveLength(0);
+});
+
+it.each([
+  ['copilot', false], ['antigravity', true], ['claude', true], ['codex', true],
+  ['deepseek', true], ['grok', true], ['opencode', true], ['pi', true],
+] as const)(
+  'keeps project context on incoming messages to %s without promising unavailable tools', async (providerId, hasTools) => {
+    const record = projectRecord({ id: 'release', instructions: 'Publish the changelog.' });
+    const fixture = await createFixture({ getTabProviderId: () => providerId });
+    Object.assign(fixture.plugin, {
+      projects: createProjectsFake([record]),
+      getConversationSummary: () => ({ id: 'conversation-1', providerId, projectId: record.id }),
+    });
+    await fixture.controller.sendSessionMessage(
+      { from: 'Review', sessionId: 'source', text: 'Please check the changelog.' },
+      { assertBeforeHandoff() {}, onUnsent: error => { throw new Error(error); } },
+    );
+    const [request] = fixture.native.requests;
+    expect(request.input[0]).toMatchObject({ type: 'text', text: expect.stringContaining('Please check the changelog.') });
+    const { instructions } = request.configuration.systemInstructions;
+    expect(instructions).toContain(record.instructions);
+    expect(instructions).toContain(record.memoryPath);
+    for (const tool of ['claudian_read_session', 'claudian_send_message', 'claudian_list_destinations']) {
+      expect(instructions.includes(tool)).toBe(hasTools);
+    }
+  },
+);
 
 it.each(['\n', '\r\n', '\r'])('sends a picker reference whose saved title contains %j', async newline => {
   const fixture = (await setup());

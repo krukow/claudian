@@ -154,6 +154,7 @@ export function buildTabRuntimeControllers(
       case 'attention': publishAttention(); break;
       case 'conversation': options.onConversationIdChanged?.(tab, state.currentConversationId); break;
       case 'identity':
+        tab.composer.invalidateSessionMentions();
         promptHistoryNavigation.reset();
         ui.promptSuggestion.discard();
         options.onDraftModelChanged?.(tab, tab.draftModel);

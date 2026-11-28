@@ -588,6 +588,7 @@
       "nativeFailure": "{provider} 无法归档或恢复其会话：{reason}"
     },
     "sessionTools": {
+      "mentionsUnavailable": "此提供商无法读取提及的会话。请移除会话提及或粘贴相关文本。",
       "noSessions": "没有会话",
       "thisSession": "本会话",
       "truncated": "还有更多会话未显示",

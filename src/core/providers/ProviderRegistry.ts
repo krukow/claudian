@@ -162,6 +162,10 @@ export class ProviderRegistry {
     return this.getProviderRegistration(providerId).capabilities;
   }
 
+  static supportsSessionTools(providerId: ProviderId | null): boolean {
+    return providerId !== null && this.registrations[providerId]?.capabilities?.supportsSessionTools === true;
+  }
+
   static getEnvironmentKeyPatterns(providerId: ProviderId): RegExp[] {
     return this.getProviderRegistration(providerId).environmentKeyPatterns ?? [];
   }
