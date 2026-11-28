@@ -58,13 +58,14 @@ import { buildCopilotUsageInfo } from './CopilotUsageBuilder';
 
 interface ActiveExecution {
   readonly abortController: AbortController;
-  /** The cancellation in progress, so a later caller joins it rather than starting one. */
-  cancellation: Promise<void> | null;
+  /** Failure and Stop share one release; the first owns the terminal event. */
+  release: Promise<void> | null;
   cancelled: boolean;
   readonly model: string | undefined;
   readonly normalizer: CopilotEventNormalizer;
   readonly permissionMode: CopilotPermissionMode;
   readonly request: ProviderExecutionRequest;
+  submission?: { nativePrompt: string; displayPrompt: string; accepted: boolean; nativeUserMessageId?: string };
   /** What the turn's selected resources could not resolve to, reported on the turn. */
   resourceProblems: readonly string[];
   readonly run: RequestedRunChannel;
@@ -116,8 +117,6 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
   private disposalFlight: Promise<void> | null = null;
   private disposed = false;
   private readonly interactionHandler: CopilotInteractionHandler;
-  /** The cancellation or failure recovery in progress, so disposal joins it. */
-  private lifecycleFlight: Promise<void> | null = null;
   private readonly listeners = new Set<(event: ProviderSessionEvent) => void>();
   private live: LiveSdkSession | null = null;
   private providerSessionId: string | undefined;
@@ -173,7 +172,7 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     });
     const active: ActiveExecution = {
       abortController: new AbortController(),
-      cancellation: null,
+      release: null,
       cancelled: false,
       model: model?.rawId,
       normalizer: new CopilotEventNormalizer({
@@ -218,15 +217,14 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
   dispose(): Promise<void> {
     if (this.disposalFlight) return this.reportDisposal(this.disposalFlight);
     this.disposed = true;
-    this.disposalFlight = (async () => {
-      await this.settleLifecycleFlights();
+    this.disposalFlight = Promise.resolve().then(async () => {
       const active = this.active;
       if (active) await this.cancelRun(active.run);
       await this.releaseNative();
       this.listeners.clear();
       this.updateSnapshot('disposed');
       this.throwCleanupFailures();
-    })();
+    });
     return this.reportDisposal(this.disposalFlight);
   }
 
@@ -257,12 +255,6 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
         return;
       }
 
-      active.run.emit({ accepted: true, type: 'turn_started' });
-      if (prompt) {
-        active.run.emit({
-          content: prompt, inputId: active.request.inputId, type: 'user_message_started',
-        });
-      }
       const unsupportedInput = describeUnsupportedInput(active.request);
       if (unsupportedInput) {
         active.run.emit({
@@ -283,6 +275,11 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
       if (active.cancelled) {
         return;
       }
+      active.submission = {
+        nativePrompt: submission.kind === 'send' ? submission.prompt : prompt,
+        displayPrompt: prompt,
+        accepted: false,
+      };
       if (submission.notice) {
         active.run.emit({
           level: 'info',
@@ -296,14 +293,16 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
       if (active.cancelled) {
         return;
       }
-      active.run.finish({ reason: 'completed', type: 'turn_completed' });
+      // Some successful sends produce no public message event; a native skill can also answer directly.
+      this.acceptSubmission(active);
+      active.run.finish({
+        reason: 'completed', type: 'turn_completed', nativeUserMessageId: active.submission.nativeUserMessageId,
+      });
     } catch (error) {
       if (active.cancelled) {
         return;
       }
-      await this.trackLifecycleFlight(
-        this.recoverFromFailure(active, toCopilotRuntimeError(error)),
-      );
+      await this.releaseRun(active, () => this.recoverFromFailure(active, toCopilotRuntimeError(error)));
     } finally {
       if (this.active === active && !active.cancelled) {
         this.active = null;
@@ -655,15 +654,44 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     event: Parameters<CopilotEventNormalizer['normalize']>[0],
   ): void {
     const active = this.active;
-    if (!active || active.run.isTerminal || active.cancelled) {
+    if (!active?.submission || active.run.isTerminal || active.release || event.agentId || event.checkpoint) {
       return;
     }
     if (this.live?.token !== liveToken) {
       return;
     }
+    if (event.type === 'user.message' && event.data.content === active.submission.nativePrompt
+      && !event.data.isAutopilotContinuation && !/^(?:agent|skill)-/.test(event.data.source ?? '')) {
+      active.submission.nativeUserMessageId ??= event.data.messageId ?? event.id;
+      this.acceptSubmission(active);
+    } else if (event.type === 'assistant.turn_start') {
+      this.acceptSubmission(active);
+    }
     for (const normalized of active.normalizer.normalize(event)) {
+      // A main-agent response or tool action can precede the native user echo.
+      switch (normalized.type) {
+        case 'assistant_message_started':
+        case 'text_delta':
+        case 'thinking_delta':
+        case 'tool_started':
+        case 'tool_output':
+        case 'tool_completed':
+          this.acceptSubmission(active);
+          break;
+      }
       active.run.emit(normalized);
     }
+  }
+
+  private acceptSubmission(active: ActiveExecution): void {
+    const submission = active.submission;
+    if (!submission || submission.accepted) return;
+    submission.accepted = true;
+    const { displayPrompt, nativeUserMessageId } = submission;
+    active.run.emit({ type: 'turn_started', accepted: true, nativeUserMessageId });
+    if (displayPrompt) active.run.emit({
+      type: 'user_message_started', content: displayPrompt, inputId: active.request.inputId, nativeUserMessageId,
+    });
   }
 
   /**
@@ -679,15 +707,9 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     if (!active || active.run !== run) {
       return Promise.resolve();
     }
-    if (active.cancelled) {
-      return active.cancellation ?? Promise.resolve();
-    }
+    if (active.release) return active.release;
     active.cancelled = true;
-    active.abortController.abort();
-    active.cancellation = this.trackLifecycleFlight(
-      this.finishCancellation(active),
-    );
-    return active.cancellation;
+    return this.releaseRun(active, () => this.finishCancellation(active));
   }
 
   private async finishCancellation(active: ActiveExecution): Promise<void> {
@@ -699,39 +721,11 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     }
   }
 
-  /**
-   * Publishes the release-then-end work a cancellation or a failure recovery performs.
-   *
-   * Both release native state before ending the run they belong to, and both can still be
-   * running when disposal arrives. Disposal joins the published flight so the run ends
-   * while its listeners are still attached, and whatever the release could not do is
-   * reported by the disposal the caller is already waiting on. The flight reports its own
-   * failures through `recordCleanupFailure`, so what is published is the settled outcome:
-   * joining it must not re-report a failure or replace the disposal's own report.
-   */
-  private trackLifecycleFlight(work: Promise<void>): Promise<void> {
-    const settled = work.then(() => undefined, () => undefined);
-    this.lifecycleFlight = settled;
-    void settled.finally(() => {
-      if (this.lifecycleFlight === settled) {
-        this.lifecycleFlight = null;
-      }
-    });
-    return settled;
-  }
-
-  /**
-   * Drains the cancellation or failure recovery still running before disposal tears down.
-   *
-   * Only disposal waits here. A flight reaches teardown itself — a failure recovery drops
-   * the client the failure made unusable — so making teardown wait for the flight that is
-   * calling it would wedge the two against each other. This terminates because a disposed
-   * session refuses further turns, and each run publishes at most one flight.
-   */
-  private async settleLifecycleFlights(): Promise<void> {
-    while (this.lifecycleFlight) {
-      await this.lifecycleFlight;
-    }
+  private releaseRun(active: ActiveExecution, work: () => Promise<void>): Promise<void> {
+    // Publish before either abort listeners or the native peer can reenter Stop/disposal.
+    active.release ??= Promise.resolve().then(work);
+    active.abortController.abort();
+    return active.release;
   }
 
   /**

@@ -432,11 +432,12 @@ describe('CopilotExecutionSession turn lifecycle', () => {
 
   it('streams a turn from start to completion', async () => {
     const runtime = createRuntime((sdkSession) => {
-      sdkSession.sendBehavior = async () => {
+      sdkSession.sendBehavior = async prompt => {
         sdkSession.emit(sdkEvent('assistant.message_delta', {
           deltaContent: 'Done.',
           messageId: 'message-1',
         }));
+        sdkSession.emit(sdkEvent('user.message', { content: prompt, messageId: 'late-user-id' }));
       };
     });
     const session = new CopilotExecutionBackend(testHost, { runtime })
@@ -455,8 +456,41 @@ describe('CopilotExecutionSession turn lifecycle', () => {
       'text_delta',
       'turn_completed',
     ]);
-    expect(events.at(-1)).toMatchObject({ reason: 'completed' });
+    expect(events.at(-1)).toMatchObject({ reason: 'completed', nativeUserMessageId: 'late-user-id' });
     expect(runtime.lastClient?.lastSession?.prompts).toEqual(['Summarize the vault.']);
+    await session.dispose();
+  });
+
+  it('does not report delivery when the native send is refused before admission', async () => {
+    const runtime = createRuntime(native => {
+      native.sendBehavior = async prompt => {
+        native.emit(sdkEvent('user.message', { content: prompt, source: 'skill-injected' }));
+        native.emit(sdkEvent('user.message', { content: 'Another input.' }));
+        native.emit(sdkEvent('session.warning', { warningType: 'policy_blocked', message: 'Fixture refusal' }));
+        throw new CopilotRuntimeError('provider', 'Fixture refusal');
+      };
+    });
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
+    const events = turnFlow(await collect(session.execute(createRequest()).events));
+    expect(events.map(event => event.type)).toEqual(['execution_error']);
+    expect(events[0]).toMatchObject({ message: 'Fixture refusal' });
+    await session.dispose();
+  });
+
+  it('records the matching native user echo once even if the send subsequently fails', async () => {
+    const runtime = createRuntime(native => {
+      native.sendBehavior = async prompt => {
+        const echo = sdkEvent('user.message', { content: prompt, messageId: 'native-user' });
+        native.emit(echo);
+        native.emit(echo);
+        throw new CopilotRuntimeError('provider', 'Model failed after admission.');
+      };
+    });
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
+    const events = turnFlow(await collect(session.execute(createRequest({ inputId: 'original' })).events));
+    expect(events.map(event => event.type)).toEqual(['turn_started', 'user_message_started', 'execution_error']);
+    expect(events[0]).toMatchObject({ accepted: true, nativeUserMessageId: 'native-user' });
+    expect(events[1]).toMatchObject({ inputId: 'original', content: 'Summarize the vault.', nativeUserMessageId: 'native-user' });
     await session.dispose();
   });
 
@@ -577,12 +611,12 @@ describe('CopilotExecutionSession turn lifecycle', () => {
     })).events));
 
     expect(events.map(event => event.type)).toEqual([
+      'notice',
       'turn_started',
       'user_message_started',
-      'notice',
       'turn_completed',
     ]);
-    expect(events[2]).toMatchObject({
+    expect(events[0]).toMatchObject({
       level: 'warning',
       message: expect.stringContaining('chart.png'),
     });
@@ -924,6 +958,37 @@ describe('CopilotExecutionSession disposal', () => {
  * is left to report it, so the caller has to dispose a second time to hear about it.
  */
 describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
+  it('joins a failed send and its pending CLI shutdown even when Stop races disposal', async () => {
+    const stopping = createDeferred();
+    const release = createDeferred();
+    const client = new FakeCopilotSdkClient({
+      onSessionCreated: native => {
+        native.sendBehavior = async () => { throw new Error('read ECONNRESET'); };
+      },
+      stopBehavior: async () => {
+        stopping.resolve();
+        await release.promise;
+        throw new Error('fixture CLI failed to stop');
+      },
+    });
+    const session = new CopilotExecutionBackend(testHost, { runtime: new FakeCopilotSDKRuntime(() => client) })
+      .createSession(createSessionConfig());
+    const run = session.execute(createRequest());
+    const streamed = collect(run.events);
+    await stopping.promise;
+    run.cancel();
+    let settled = false;
+    const disposal = session.dispose().then(() => null, (error: Error) => error).finally(() => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    const settledBeforeRelease = settled;
+    release.resolve();
+
+    expect(settledBeforeRelease).toBe(false);
+    expect((await disposal)?.message).toContain('fixture CLI failed to stop');
+    await expect(session.dispose()).rejects.toThrow('fixture CLI failed to stop');
+    expect(terminalEvents(await streamed)).toHaveLength(1);
+  });
+
   it('waits for a cancel already in flight and reports after the run ends', async () => {
     const sending = createDeferred();
     const blocked = createDeferred();
@@ -1961,6 +2026,12 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
  * session's terms and never attaches to the turn that replaced it.
  */
 describe('CopilotExecutionSession session-scoped interactions', () => {
+  const listFiles: CopilotSdkPermissionRequest = {
+    kind: 'shell', fullCommandText: 'ls', intention: 'List files',
+    commands: [{ identifier: 'ls', readOnly: true }], canOfferSessionApproval: false,
+    hasWriteFileRedirection: false, possiblePaths: [], possibleUrls: [],
+  };
+
   it('refuses an approval from a session a failed disconnect dropped', async () => {
     const sending = createDeferred();
     const blocked = createDeferred();
@@ -2027,9 +2098,7 @@ describe('CopilotExecutionSession session-scoped interactions', () => {
     const client = new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.sendBehavior = async () => {
-          await created.requestPermission(
-            { command: 'ls', kind: 'shell' } as unknown as CopilotSdkPermissionRequest,
-          );
+          await created.requestPermission(listFiles);
         };
       },
     });
@@ -2067,9 +2136,7 @@ describe('CopilotExecutionSession session-scoped interactions', () => {
     const client = new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.sendBehavior = async () => {
-          await created.requestPermission(
-            { command: 'ls', kind: 'shell' } as unknown as CopilotSdkPermissionRequest,
-          );
+          await created.requestPermission(listFiles);
         };
       },
     });
@@ -2840,11 +2907,24 @@ describe('Copilot session resources', () => {
     await session.dispose();
   });
 
-  /**
-   * A skill command is not text the runtime happens to parse: invoking it returns a
-   * prompt the caller submits. The turn therefore shows what the user typed and sends
-   * what the skill produced.
-   */
+  it('does not report delivery when skill resolution fails without submitting the input', async () => {
+    const skillPath = await writeSkill('review');
+    await writeSelection({ selectedSkillPaths: [skillPath] });
+    const runtime = createRuntime(native => {
+      native.skillCommands = [{ name: 'review' }];
+      native.skillInvocation = () => {
+        native.emit(sdkEvent('assistant.turn_start', { turnId: 'unrelated' }));
+        throw new Error('Skill invocation refused.');
+      };
+    });
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
+    const events = turnFlow(await collect(session.execute(createRequest({ input: [{ type: 'text', text: '/review' }] })).events));
+    expect(runtime.lastClient?.lastSession?.prompts).toEqual([]);
+    expect(events.map(event => event.type)).toEqual(['execution_error']);
+    expect(events[0]).toMatchObject({ message: 'Skill invocation refused.' });
+    await session.dispose();
+  });
+
   it('submits the prompt a selected skill command produced', async () => {
     const skillPath = await writeSkill('review');
     await writeSelection({ selectedSkillPaths: [skillPath] });

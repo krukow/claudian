@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { createHarness, createSubmission } from '@test/helpers/ChatExecutionHarness';
 import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 
 import type {
@@ -18,6 +19,8 @@ import type {
 } from '@/providers/copilot/sdk/CopilotSDKPort';
 import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
+
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../../../unit/providers/copilot/sdk/FakeCopilotSDKRuntime';
 
 /**
  * A `COPILOT_HOME` the Copilot CLI has already been signed in to, which opts this in.
@@ -47,7 +50,55 @@ const signedInHome = process.env.CLAUDIAN_COPILOT_KEYCHAIN_SMOKE_HOME?.trim();
  */
 const describeWhenSignedIn = signedInHome ? describe : describe.skip;
 
-it('completes a protocol turn and reports a peer that does not support graceful shutdown', async () => {
+it('keeps refused chat input undelivered and prevents a settings transition from passing a failed release', async () => {
+  const { host, settings, vault } = await createProviderHostFixture({
+    overrides: { getResolvedProviderCliPath: async () => '/fixture/copilot' },
+  });
+  updateCopilotProviderSettings(settings, {
+    discoveredModels: [{ displayName: 'Fixture', rawId: 'fixture', reasoningEfforts: [], supportsReasoning: false, supportsVision: false }],
+    enabled: true, visibleModels: ['fixture'],
+  });
+  const stopping = createDeferred();
+  const release = createDeferred();
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
+    onSessionCreated: session => {
+      session.sendBehavior = async () => { throw new Error('read ECONNRESET'); };
+    },
+    stopBehavior: async () => {
+      stopping.resolve();
+      await release.promise;
+      throw new Error('Fixture cleanup failed.');
+    },
+  }));
+  const harness = createHarness({
+    workingDirectory: vault.root, resolveBackend: () => new CopilotExecutionBackend(host.getRuntimeHost('copilot'), { runtime }),
+  });
+  try {
+    await harness.coordinator.bindConversation({ conversationId: 'receiving-chat', providerId: 'copilot' });
+    const result = harness.coordinator.execute(createSubmission({
+      configuration: { model: 'copilot/fixture', systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' } },
+    }));
+    await stopping.promise;
+    harness.coordinator.cancel();
+    const commit = vi.fn(async () => {});
+    const transition = harness.registry.runTransition(['copilot'], commit);
+    await new Promise(resolve => setImmediate(resolve));
+    release.resolve();
+    await expect(transition).rejects.toThrow('Fixture cleanup failed.');
+    expect(commit).not.toHaveBeenCalled();
+    expect((await result).accepted).toBe(false);
+    expect(harness.repository.recordConversationActivity).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await harness.coordinator.dispose();
+    await harness.registry.dispose();
+  }
+});
+
+it.each([
+  ['completion RPC', undefined],
+  ['event fallback', 'fixture-message'],
+] as const)('reports one admission and original input through %s and observes graceful shutdown failure', async (prompt, nativeUserMessageId) => {
   const home = mkdtempSync(path.join(tmpdir(), 'copilot-turn-fixture-'));
   try {
     for (const key of ['HOME', 'LOCALAPPDATA', 'XDG_STATE_HOME']) vi.stubEnv(key, home);
@@ -72,12 +123,17 @@ it('completes a protocol turn and reports a peer that does not support graceful 
     try {
       const events: ProviderExecutionEvent[] = [];
       const run = session.execute({
-        input: [{ type: 'text', text: 'Complete the fixture turn.' }],
+        inputId: 'original',
+        input: [{ type: 'text', text: prompt }],
         configuration: { model: 'copilot/fixture', systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' } },
         signal: new AbortController().signal, toolPolicy: { kind: 'passive' },
       });
       for await (const event of run.events) events.push(event);
       expect(questions).toMatchObject([{ questions: [{ question: 'Continue the fixture turn?' }] }]);
+      expect(events.filter(event => event.type === 'turn_started').map(event => [event.accepted, event.nativeUserMessageId]))
+        .toEqual([[true, nativeUserMessageId]]);
+      expect(events.filter(event => event.type === 'user_message_started').map(event => [event.inputId, event.content, event.nativeUserMessageId]))
+        .toEqual([['original', prompt, nativeUserMessageId]]);
       expect(events.at(-1)).toMatchObject({ type: 'turn_completed', reason: 'completed' });
     } finally {
       await expect(session.dispose()).rejects.toThrow('Unhandled method runtime.shutdown');
