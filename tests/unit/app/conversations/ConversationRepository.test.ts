@@ -625,9 +625,9 @@ describe('ConversationRepository hydration', () => {
   });
 
   it('allows hydration to retry after a provider history failure', async () => {
-    const hydrateConversationHistory = vi.fn()
+    const hydrateConversationHistory = vi.fn<typeof historyService.hydrateConversationHistory>()
       .mockRejectedValueOnce(new Error('temporary failure'))
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce({});
     vi.spyOn(ProviderRegistry, 'getConversationHistoryService').mockReturnValue({
       ...historyService,
       hydrateConversationHistory,
@@ -734,13 +734,13 @@ describe('ConversationRepository hydration', () => {
     const firstHydrationRelease = new Promise<void>((resolve) => {
       releaseFirstHydration = resolve;
     });
-    const hydrateConversationHistory = vi.fn()
+    const hydrateConversationHistory = vi.fn<typeof historyService.hydrateConversationHistory>()
       .mockImplementationOnce(async () => {
         markFirstHydrationStarted();
         await firstHydrationRelease;
         return { messages: [{ id: 'old-message', role: 'assistant', content: 'Old session', timestamp: 1 }] };
       })
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce({});
     vi.spyOn(ProviderRegistry, 'getConversationHistoryService').mockReturnValue({
       ...historyService,
       hydrateConversationHistory,
