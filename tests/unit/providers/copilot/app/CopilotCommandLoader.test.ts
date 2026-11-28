@@ -398,4 +398,33 @@ describe('CopilotCommandLoader', () => {
       { status: 'rejected', reason: { errors: [error] } },
     ]);
   });
+
+  it('does not commit a runtime change until the old skill probe releases its client', async () => {
+    const enteredStop = createDeferred();
+    const release = createDeferred();
+    let stopped = false;
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ stopBehavior: async () => {
+      enteredStop.resolve();
+      await release.promise;
+      stopped = true;
+    } }));
+    const host = await createHost([await writeSkill('review')]);
+    const probe = new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), { runtime });
+    const workspace = createCopilotWorkspaceServices(host, { commandMetadataProbe: probe });
+    const listing = probe.load();
+    try {
+      await enteredStop.promise;
+      const observed = createDeferred<boolean>();
+      const transition = host.runProviderExecutionTransition(['copilot'], async () => { observed.resolve(stopped); });
+      const atCommit = Promise.race([observed.promise, new Promise<boolean>(resolve => setImmediate(() => resolve(true)))]);
+      const didNotCommitEarly = await atCommit;
+      release.resolve();
+      await Promise.all([listing, transition]);
+      expect(didNotCommitEarly).toBe(true);
+      expect(await observed.promise).toBe(true);
+    } finally {
+      release.resolve();
+      await workspace.dispose();
+    }
+  });
 });

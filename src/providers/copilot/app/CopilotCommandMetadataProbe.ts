@@ -1,3 +1,4 @@
+import { ProviderTransitionFence } from '@/core/providers/metadata/ProviderTransitionFence';
 import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 import type { SlashCommand } from '@/core/types';
 import { SerialQueue } from '@/utils/SerialQueue';
@@ -28,9 +29,9 @@ export interface CopilotCommandMetadataProbeOptions {
  */
 export class CopilotCommandMetadataProbe {
   private readonly clientFactory: CopilotClientFactory;
-  private disposed = false;
+  private readonly admission = new ProviderTransitionFence();
   private readonly queue = new SerialQueue();
-  private readonly shutdownFailures: unknown[] = [];
+  private readonly releaseFailures: unknown[] = [];
 
   constructor(
     private readonly host: ProviderRuntimeHost,
@@ -42,25 +43,42 @@ export class CopilotCommandMetadataProbe {
   }
 
   async load(signal?: AbortSignal): Promise<SlashCommand[]> {
-    this.checkAdmission(signal);
+    if (this.admission.isUnavailable() && !await this.admission.waitUntilAvailable(signal)) {
+      throw new Error('Copilot command discovery is disposed.');
+    }
     return this.queue.run(() => this.loadCommands(signal));
   }
 
-  async dispose(): Promise<void> {
-    this.disposed = true;
+  beginTransition(): Promise<void> {
+    this.admission.beginTransition();
+    return this.drain();
+  }
+
+  endTransition(): void {
+    this.releaseFailures.length = 0;
+    this.admission.endTransition();
+  }
+
+  dispose(): Promise<void> {
+    this.admission.dispose();
+    return this.drain();
+  }
+
+  private async drain(): Promise<void> {
     await this.queue.settled();
-    if (this.shutdownFailures.length) {
-      throw new AggregateError(this.shutdownFailures, 'Could not release Copilot skill metadata resources.');
+    if (this.releaseFailures.length) {
+      throw new AggregateError([...this.releaseFailures], 'Could not release Copilot skill metadata resources.');
     }
   }
 
   private checkAdmission(signal?: AbortSignal): void {
-    if (this.disposed) throw new Error('Copilot command discovery is disposed.');
+    if (this.admission.isUnavailable()) throw new Error('Copilot command discovery is changing or disposed.');
     signal?.throwIfAborted();
   }
 
   private async loadCommands(signal?: AbortSignal): Promise<SlashCommand[]> {
     this.checkAdmission(signal);
+    if (!readCopilotConfig(this.host.config).enabled) return [];
     const vaultDirectory = this.host.workingDirectory;
     const resolution = await resolveCopilotSelectedResources(
       { ...getCopilotHostResources(this.host.config, this.host.storage.installationKey), selectedMcpServers: [] },
@@ -103,7 +121,7 @@ export class CopilotCommandMetadataProbe {
       await client.stop();
     } catch (error) {
       failures.push(error);
-      if (this.disposed) this.shutdownFailures.push(error);
+      if (this.admission.isUnavailable()) this.releaseFailures.push(error);
     }
     if (failures.length === 1) throw failures[0];
     if (failures.length) throw new AggregateError(failures, 'Copilot skill discovery and shutdown failed.');
@@ -160,7 +178,7 @@ export class CopilotCommandMetadataProbe {
       if (outcome.kind !== 'settled') {
         const error = outcome.kind === 'rejected' ? outcome.error : copilotNativeSilenceError(step);
         failures.push(error);
-        if (this.disposed) this.shutdownFailures.push(error);
+        if (this.admission.isUnavailable()) this.releaseFailures.push(error);
       }
     }
     if (failures.length > 0) {
