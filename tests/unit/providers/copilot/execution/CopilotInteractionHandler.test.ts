@@ -398,7 +398,7 @@ describe('CopilotInteractionHandler approvals', () => {
       await harness.handler.handlePermissionRequest(permissionRequest(kind));
     }
 
-    expect(harness.approvalRequests.map(request => request.description)).toEqual([
+    expect(harness.approvalRequests.map(request => request.localDetails?.description)).toEqual([
       'Copilot wants to access a URL.',
       'Copilot requests permission for memory.',
     ]);

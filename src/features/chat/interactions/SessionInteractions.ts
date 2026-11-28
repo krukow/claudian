@@ -12,7 +12,7 @@ import { t } from '@/i18n/i18n';
 /** What the approval prompt shows; the answer is the selected option's value. */
 export type ApprovalPromptRequest = Pick<
   ProviderApprovalInteractionRequest,
-  'interactionId' | 'toolName' | 'description' | 'decisionReason' | 'blockedPath' | 'decisionOptions' | 'presentation'
+  'interactionId' | 'toolName' | 'description' | 'decisionReason' | 'blockedPath' | 'localDetails' | 'decisionOptions' | 'presentation'
 >;
 
 const ACTION_ICONS: Record<ProviderActionKind, string> = {
@@ -54,7 +54,7 @@ export interface PendingInteractionQuestion {
   readonly isSecret: boolean;
 }
 
-/** A pending request as plain data, exactly as the prompt shows it. */
+/** A pending request with its public details and offered choices. */
 export interface PendingInteractionSnapshot {
   readonly interactionId: string;
   readonly kind: 'approval' | 'question';
@@ -346,6 +346,7 @@ export class SessionInteractions {
 
 function createApprovalHeader(parentEl: HTMLElement, request: ApprovalPromptRequest): HTMLElement {
   const { toolName } = request;
+  const { description, decisionReason, blockedPath } = request.localDetails ?? request;
   const headerEl = parentEl.createDiv({ cls: 'claudian-ask-approval-info' });
   headerEl.remove();
 
@@ -355,16 +356,16 @@ function createApprovalHeader(parentEl: HTMLElement, request: ApprovalPromptRequ
   setToolIcon(iconEl, toolName);
   toolEl.createSpan({ cls: 'claudian-ask-approval-tool-name', text: toolName });
 
-  if (request.decisionReason) {
-    headerEl.createDiv({ cls: 'claudian-ask-approval-reason', text: request.decisionReason });
+  if (decisionReason) {
+    headerEl.createDiv({ cls: 'claudian-ask-approval-reason', text: decisionReason });
   }
-  if (request.blockedPath) {
-    headerEl.createDiv({ cls: 'claudian-ask-approval-blocked-path', text: request.blockedPath });
+  if (blockedPath) {
+    headerEl.createDiv({ cls: 'claudian-ask-approval-blocked-path', text: blockedPath });
   }
 
   const descriptionEl = headerEl.createDiv({
     cls: 'claudian-ask-approval-desc',
-    text: request.description,
+    text: description,
   });
   descriptionEl.setAttribute('aria-label', t('chat.approval.details', { tool: toolName }));
   descriptionEl.setAttribute('role', 'region');

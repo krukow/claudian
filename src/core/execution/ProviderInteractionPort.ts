@@ -36,14 +36,19 @@ export interface ProviderApprovalChoice<Reply> {
   readonly reply: Reply;
 }
 
-export interface ProviderApprovalInteractionRequest
-  extends ProviderInteractionIdentity {
-  readonly kind: 'approval';
-  readonly toolName: string;
-  readonly input: Readonly<Record<string, unknown>>;
+interface ProviderApprovalDetails {
   readonly description: string;
   readonly decisionReason?: string;
   readonly blockedPath?: string;
+}
+
+export interface ProviderApprovalInteractionRequest
+  extends ProviderInteractionIdentity, ProviderApprovalDetails {
+  readonly kind: 'approval';
+  readonly toolName: string;
+  readonly input: Readonly<Record<string, unknown>>;
+  /** Replaces the public details in the on-screen approval header only. */
+  readonly localDetails?: ProviderApprovalDetails;
   /** The native choices, in native order; Claudian invents none for a provider. */
   readonly decisionOptions: readonly ProviderApprovalDecisionOption[];
   /** Set only by feature-originated pickers whose every option carries an `action`. */

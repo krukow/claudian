@@ -111,10 +111,12 @@ export class CopilotInteractionHandler {
       reply: standing,
     });
     const interactionId = randomUUID();
+    const decisionReason = humanOnce ? 'Approval in the Claudian prompt is required.' : undefined;
     const response = await this.options.interactionPort.requestApproval({
       decisionOptions: choices.map(choice => choice.option),
-      description: describePermission(request),
-      decisionReason: permissionReason(request, humanOnce),
+      description: `Copilot requests permission for ${request.kind}.`,
+      decisionReason,
+      localDetails: { description: describePermission(request), decisionReason: permissionReason(request, decisionReason) },
       input: {},
       interactionId,
       kind: 'approval',
@@ -232,7 +234,7 @@ function describePermission(request: CopilotSdkPermissionRequest): string {
   }
 }
 
-function permissionReason(request: CopilotSdkPermissionRequest, humanOnce: boolean): string | undefined {
+function permissionReason(request: CopilotSdkPermissionRequest, decisionReason: string | undefined): string | undefined {
   const parts: string[] = [];
   if ('requestSandboxBypass' in request && request.requestSandboxBypass) {
     parts.push(request.kind === 'shell' && request.requestSandboxPermissive
@@ -240,7 +242,7 @@ function permissionReason(request: CopilotSdkPermissionRequest, humanOnce: boole
       : 'Allow this action outside the sandbox.');
     if (request.requestSandboxBypassReason) parts.push(preview(request.requestSandboxBypassReason));
   }
-  if (humanOnce) parts.push('Approval in the Claudian prompt is required.');
+  if (decisionReason) parts.push(decisionReason);
   if ('intention' in request && request.intention) parts.push(preview(request.intention));
   return parts.join(' ') || undefined;
 }

@@ -89,7 +89,7 @@ Returns the final answer of the last finished turn as Markdown: the text the age
 
 ### `getPendingInteractions` and `answerInteraction`
 
-Each pending request lists its questions exactly as the on-screen prompt shows them. An approval is one question whose options carry a `decision`; a question from the agent can hold several questions.
+Each pending request lists its questions and options. An approval is one question whose options carry a `decision`; a question from the agent can hold several questions. A provider can show more detail in the local approval prompt than it shares through the API. Copilot shares the permission kind and whether on-screen approval is required, not the command, path, URL, tool arguments, or provider-supplied reason.
 
 ```ts
 interface PendingInteraction {

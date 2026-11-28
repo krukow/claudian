@@ -10,8 +10,8 @@ import { createProjectsFake, projectRecord } from '@test/helpers/features/chat/P
 import { createSessionRuntimePool } from '@test/helpers/features/chat/SessionRuntimePoolHarness';
 import { FakeSideBackend } from '@test/helpers/features/chat/SideChatSessionHarness';
 import { testDate } from '@test/helpers/testClock';
-import { waitFor } from '@testing-library/dom';
-import { App } from 'obsidian';
+import { fireEvent, waitFor, within } from '@testing-library/dom';
+import { App, Component } from 'obsidian';
 
 import { ConversationRepository } from '@/app/conversations/ConversationRepository';
 import type { ConversationPersistence } from '@/app/storage/ConversationPersistenceStore';
@@ -28,7 +28,10 @@ import { createClaudianAPI } from '@/features/chat/session-messaging/ClaudianAPI
 import { SessionMessagingService } from '@/features/chat/session-messaging/SessionMessagingService';
 import type { SessionSignal } from '@/features/chat/sessions/ChatSessionRuntime';
 import { getSessionSettingsSnapshot } from '@/features/chat/sessions/sessionSettings';
+import { activateTab, destroyTab } from '@/features/chat/tabs/TabLifecycle';
+import { createTabRuntime } from '@/features/chat/tabs/TabRuntimeFactory';
 import { CopilotInteractionHandler } from '@/providers/copilot/execution/CopilotInteractionHandler';
+import { VaultMentionDataProvider } from '@/shared/mention/VaultMentionDataProvider';
 
 interface SignalEntry { readonly sessionId: string; readonly signal: SessionSignal }
 const isProgress = (entry: SignalEntry) => entry.signal.type === 'progress';
@@ -873,6 +876,46 @@ describe('outside-client API', () => {
   const interactionSignals = (h: Awaited<ReturnType<typeof setup>>) => h.signals
     .filter(entry => entry.signal.type === 'interaction')
     .map(entry => ({ sessionId: entry.sessionId, ...(entry.signal as object) }));
+
+  it('keeps Copilot approval arguments and free text in the local prompt, not the public snapshot', async () => {
+    const h = await setup();
+    const { api, native, port } = await startTurn(h);
+    const tab = await createTabRuntime({
+      plugin: h.host, conversation: h.records.get('recipient')!, component: new Component(), containerEl: document.body.createDiv(),
+      mentionDataProvider: new VaultMentionDataProvider(h.host.app), getProviderCatalogConfig: () => null,
+      isRuntimeLive: () => true, openConversation: async () => undefined, startNewConversation: async () => undefined,
+    });
+    activateTab(tab);
+    const active = { signal: signal(), turnId: native.activeTurnId };
+    const handler = new CopilotInteractionHandler({
+      getActiveTurn: () => active, getToolPolicy: () => ({ kind: 'provider-default' }),
+      interactionPort: port, sessionInstanceId: native.sessionInstanceId,
+    }).bind({});
+    const command = 'example --user demo:local-only-argument';
+    const intention = 'Read local-only-intention.';
+    const reason = 'Inspect local-only-reason.';
+    const approval = handler.handlePermissionRequest({
+      kind: 'shell', commands: [{ identifier: 'example', readOnly: true }], fullCommandText: command, intention,
+      canOfferSessionApproval: false, hasWriteFileRedirection: false, possiblePaths: [],
+      possibleUrls: [{ url: 'https://demo:local-only-url@example.invalid/check' }],
+      requestSandboxBypass: true, requestSandboxBypassReason: reason,
+    });
+    const [snapshot] = api.getPendingInteractions('recipient');
+    const region = within(tab.dom.contentEl).getByRole('region', { name: 'Permission required' });
+    const localText = region.textContent;
+    fireEvent.click(within(region).getByRole('button', { name: 'Deny' }));
+    await approval;
+    native.complete();
+    await h.pool.get('recipient')!.turns.drain();
+    await destroyTab(tab);
+
+    for (const detail of [command, intention, reason]) expect(localText).toContain(detail);
+    expect(JSON.stringify(snapshot)).not.toContain('local-only-');
+    expect(snapshot).toMatchObject({
+      kind: 'approval', toolName: 'shell', description: 'Copilot requests permission for shell.',
+      decisionReason: 'Approval in the Claudian prompt is required.',
+    });
+  });
 
   it.each(['managed request', 'managed prompt', 'sandbox bypass', 'ordinary'] as const)(
     'does not attribute a plugin API answer to a human: %s', async requirement => {
