@@ -17,6 +17,8 @@ const processFiles = [
   'tests/integration/features/chat/composer/PromptHistoryNavigation.dom.test.ts',
   // Pending native history I/O outlives a VM context's teardown.
   'tests/integration/providers/codex/execution/CodexExecutionBackend.protocol.test.ts',
+  // The login fixture holds native stdio open through a real timeout. Isolate its handles from other workers' synchronous Windows probes.
+  'tests/integration/providers/copilot/CopilotBrowserLogin.test.ts',
 ];
 
 for (const file of processFiles) {
