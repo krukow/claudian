@@ -187,15 +187,50 @@ describe('ClaudeTaskToolNormalizer', () => {
     expect(todosFrom(normalizer.normalizeToolResult('list-2', { tasks: [] }))).toEqual([]);
   });
 
-  it('keeps state instance-local and clears it on reset', () => {
+  it.each(['TaskList', 'TaskGet'])('keeps authoritative absence from %s after a pending deletion fails', (reader) => {
+    const normalizer = new ClaudeTaskToolNormalizer();
+    normalizer.normalizeToolUse('list-before', 'TaskList', {});
+    normalizer.normalizeToolResult('list-before', { tasks: [{ id: '1', subject: 'Deleted task', status: 'pending' }] });
+    normalizer.normalizeToolUse('pending-delete', 'TaskUpdate', { taskId: '1', status: 'deleted' });
+    normalizer.normalizeToolUse('read-after', reader, { taskId: '1' });
+    normalizer.normalizeToolResult('read-after', reader === 'TaskList' ? { tasks: [] } : { task: null });
+
+    normalizer.normalizeToolResult('pending-delete', { success: false });
+
+    expect(todosFrom(normalizer.normalizeToolUse('get-current', 'TaskGet', { taskId: '1' }))).toEqual([]);
+  });
+
+  it('keeps a later confirmed task mutation when an earlier update fails', () => {
+    const normalizer = new ClaudeTaskToolNormalizer();
+    normalizer.normalizeToolUse('list-before', 'TaskList', {});
+    normalizer.normalizeToolResult('list-before', { tasks: [{ id: '1', subject: 'Task', status: 'pending' }] });
+    normalizer.normalizeToolUse('earlier-update', 'TaskUpdate', { taskId: '1', status: 'in_progress' });
+    normalizer.normalizeToolUse('later-update', 'TaskUpdate', { taskId: '1', status: 'completed' });
+    normalizer.normalizeToolResult('later-update', { success: true, taskId: '1', updatedFields: ['status'],
+      statusChange: { from: 'pending', to: 'completed' } });
+
+    const failed = normalizer.normalizeToolResult('earlier-update', { success: false, taskId: '1', updatedFields: [] });
+
+    expect(todosFrom(failed)).toEqual([{ id: '1', content: 'Task', activeForm: 'Task', status: 'completed' }]);
+  });
+
+  it('rolls back a failed deletion after its streamed task ID was already known', () => {
+    const normalizer = new ClaudeTaskToolNormalizer();
+    normalizer.normalizeToolUse('list-before', 'TaskList', {});
+    normalizer.normalizeToolResult('list-before', { tasks: [{ id: '1', subject: 'Keep task', status: 'pending' }] });
+    normalizer.normalizeToolUse('delete-refined', 'TaskUpdate', { taskId: '1' });
+    normalizer.normalizeToolUse('delete-refined', 'TaskUpdate', { taskId: '1', status: 'deleted' });
+
+    expect(todosFrom(normalizer.normalizeToolResult('delete-refined', { success: false })))
+      .toEqual([{ id: '1', content: 'Keep task', activeForm: 'Keep task', status: 'pending' }]);
+  });
+
+  it('keeps state instance-local', () => {
     const first = new ClaudeTaskToolNormalizer();
     const second = new ClaudeTaskToolNormalizer();
 
-    first.normalizeToolUse('create-1', 'TaskCreate', { subject: 'First window' });
+    first.normalizeToolUse('create-1', 'TaskCreate', { subject: 'First transcript' });
     expect(todosFrom(second.normalizeToolUse('list-2', 'TaskList', {}))).toEqual([]);
-
-    first.reset();
-    expect(todosFrom(first.normalizeToolUse('list-1', 'TaskList', {}))).toEqual([]);
   });
 
   it('ignores unrelated Claude tools', () => {

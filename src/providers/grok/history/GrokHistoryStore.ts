@@ -1,21 +1,30 @@
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { normalizeImageMediaType } from '@/core/execution/imageAttachment';
+import type { ExecutionPathMapper } from '@/core/process/execution-target/types';
+import { decodeSessionMessage } from '@/core/session-tools/sessionMessageEnvelope';
+import { resolveToolDiffData } from '@/core/tools/toolDiff';
+import { extractACPDiffResultDetails } from '@/providers/acp/ACPToolResultNormalization';
+import { readFileRevision } from '@/utils/fileRevision';
+import { forEachJSONLLine } from '@/utils/jsonlFile';
+
 import { isWriteEditTool, TOOL_ASK_USER_QUESTION } from '../../../core/tools/toolNames';
+import { mergeToolResultDetails } from '../../../core/tools/toolResultDetails';
 import type {
   ChatMessage,
   ContentBlock,
   ImageAttachment,
-  ImageMediaType,
   ToolCallInfo,
+  ToolResultDetails,
 } from '../../../core/types';
-import type { SDKToolUseResult } from '../../../core/types/diff';
-import { extractDiffData } from '../../../utils/diff';
-import { extractAcpDiffToolUseResult } from '../../acp/AcpToolResultNormalization';
+import { mapGrokNativePaths } from '../normalization/grokNativePaths';
+import { getGrokStopHookFeedback } from '../normalization/grokStopHook';
 import {
+  buildGrokToolProviderPayload,
   type GrokRawToolNameResolution,
   normalizeGrokToolCall,
-  normalizeGrokToolUseResult,
+  normalizeGrokToolResultDetails,
+  normalizeGrokToolUpdate,
   resolveGrokRawToolName,
 } from '../normalization/grokToolNormalization';
 
@@ -54,11 +63,16 @@ interface StoredTool {
   rawNameProvenance: GrokRawToolNameResolution['provenance'];
   rawOutput: unknown;
   status: ToolCallInfo['status'];
-  toolUseResult?: SDKToolUseResult;
+  /** Result fields decoded from ACP `diff` content. */
+  acpResultDetails?: ToolResultDetails;
 }
 
 interface PendingTurn {
   assistantContent: string;
+  /** Native `stop_reason: cancelled`: the user stopped the turn. */
+  interrupted?: boolean;
+  durationSeconds?: number;
+  completedAt?: number;
   assistantId?: string;
   blocks: ContentBlock[];
   images: ImageAttachment[];
@@ -75,14 +89,22 @@ interface PendingTurn {
 
 interface CompletedTurn {
   messages: ChatMessage[];
+  promptId?: string;
   promptIndex: number;
   usage?: GrokHistoryUsage;
 }
 
-export function parseGrokHistoryContent(
-  content: string,
+/** Consumes native `updates.jsonl` lines one at a time; a false `pushLine` result means done. */
+export interface GrokHistoryLineConsumer<T> {
+  finish(): T;
+  pushLine(line: string): boolean | void;
+}
+
+export function createGrokHistoryParser(
   sessionId: string,
-): ParsedGrokHistory {
+  resumeAt?: string,
+  pathMapper?: ExecutionPathMapper,
+): GrokHistoryLineConsumer<ParsedGrokHistory> {
   let completedTurns: CompletedTurn[] = [];
   let pending: PendingTurn | null = null;
   let activePromptIndex: number | null = null;
@@ -98,27 +120,66 @@ export function parseGrokHistoryContent(
     if (messages.length === 0 || turn.timelinePromptIndex === null) return false;
     completedTurns.push({
       messages,
+      promptId,
       promptIndex: turn.timelinePromptIndex,
       ...(usage ? { usage } : {}),
     });
+    if (turn.interrupted) {
+      // Steers split one native prompt into several displayed replies.
+      for (const segment of completedTurns.filter(item => item.promptIndex === turn.timelinePromptIndex)) {
+        for (const message of segment.messages) {
+          for (const tool of message.toolCalls ?? []) {
+            if (tool.status === 'running') tool.status = 'error';
+          }
+        }
+      }
+    }
     turnIndex += 1;
     return true;
   };
 
-  for (const line of content.split(/\r?\n/)) {
+  const pushLine = (line: string): void => {
     const record = parseRecord(line);
     if (!record || !HISTORY_METHODS.has(record.method)) {
-      continue;
+      return;
     }
     if (readString(record.params.sessionId) !== sessionId) {
-      continue;
+      return;
     }
-    const update = readRecord(record.params.update);
+    const update = mapGrokNativePaths(readRecord(record.params.update), pathMapper);
     if (!update) {
-      continue;
+      return;
     }
 
     const updateType = readString(update.sessionUpdate) ?? readString(update.type);
+    if (updateType === 'auto_compact_completed') {
+      if (pending) {
+        pending.blocks.push({ type: 'context_compacted' });
+      } else {
+        // Manual compaction has no native user turn. Keep it at the next prompt's
+        // rewind boundary without consuming that prompt index or creating a checkpoint.
+        const eventId = readString(readRecord(record.params._meta)?.eventId);
+        completedTurns.push({
+          messages: [{
+            id: eventId ?? `grok-${sanitizeId(sessionId)}-compact-${turnIndex}`,
+            role: 'assistant', content: '', timestamp: normalizeTimestamp(record.timestamp),
+            contentBlocks: [{ type: 'context_compacted' }],
+          }],
+          promptIndex: nextFallbackPromptIndex,
+        });
+        turnIndex += 1;
+      }
+      return;
+    }
+    const stopHookFeedback = getGrokStopHookFeedback(update);
+    if (stopHookFeedback !== null) {
+      if (pending) {
+        const elapsedMs = normalizeTimestamp(record.timestamp) - pending.startedAt;
+        pending.blocks.push({ type: 'stop_hook', content: stopHookFeedback,
+          ...(pending.startedAt > 0 && elapsedMs >= 0 ? { elapsedSeconds: Math.floor(elapsedMs / 1_000) } : {}) });
+      }
+      return;
+    }
     if (updateType === 'rewind_marker') {
       const targetPromptIndex = readNonNegativeInteger(update.target_prompt_index)
         ?? readNonNegativeInteger(update.targetPromptIndex);
@@ -129,7 +190,7 @@ export function parseGrokHistoryContent(
         nextFallbackPromptIndex = targetPromptIndex;
         turnIndex = completedTurns.length;
       }
-      continue;
+      return;
     }
     if (updateType === 'user_message_chunk') {
       const incomingUserId = resolveGrokUpdateMessageId(
@@ -205,17 +266,17 @@ export function parseGrokHistoryContent(
       );
       if (image) pending.images.push(image);
       pending.userId ??= incomingUserId;
-      continue;
+      return;
     }
 
     if (!pending) {
-      continue;
+      return;
     }
 
     if (updateType === 'agent_thought_chunk') {
       const text = extractContentText(update.content);
       appendContentBlock(pending.blocks, 'thinking', text);
-      continue;
+      return;
     }
 
     if (updateType === 'agent_message_chunk') {
@@ -227,62 +288,74 @@ export function parseGrokHistoryContent(
         record.params._meta,
       );
       appendContentBlock(pending.blocks, 'text', text);
-      continue;
+      return;
     }
 
     if (updateType === 'tool_call' || updateType === 'tool_call_update') {
-      reconcileToolUpdate(pending, update);
-      continue;
+      reconcileToolUpdate(pending, normalizeGrokToolUpdate(update));
+      return;
     }
 
     if (updateType === 'turn_completed') {
+      const completedAt = normalizeTimestamp(record.timestamp);
+      const stopReason = readString(update.stop_reason) ?? readString(update.stopReason);
+      pending.interrupted = stopReason === 'cancelled';
+      if (stopReason !== 'cancelled' && stopReason !== 'error'
+        && Number.isFinite(pending.startedAt) && pending.startedAt > 0
+        && Number.isFinite(completedAt) && completedAt >= pending.startedAt) {
+        pending.completedAt = completedAt;
+        pending.durationSeconds = Math.floor((completedAt - pending.startedAt) / 1_000);
+      }
       const promptId = readString(update.prompt_id) ?? readString(update.promptId);
       const usage = normalizeUsage(update.usage);
       commitPending(pending, promptId, usage);
       pending = null;
     }
-  }
-
-  const messages = completedTurns.flatMap(turn => turn.messages);
-  let lastUsage: GrokHistoryUsage | undefined;
-  for (let index = completedTurns.length - 1; index >= 0; index -= 1) {
-    if (completedTurns[index].usage) {
-      lastUsage = completedTurns[index].usage;
-      break;
-    }
-  }
-  return {
-    ...(lastUsage ? { lastUsage } : {}),
-    messages,
   };
+
+  const finish = (): ParsedGrokHistory => {
+    if (resumeAt !== undefined) {
+      // Live checkpoints use prompt IDs, while stored messages retain their native IDs.
+      const checkpointIndex = completedTurns.findIndex(turn => (
+        turn.promptId === resumeAt
+        || turn.messages.some(message => (
+          message.role === 'assistant' && message.assistantMessageId === resumeAt
+        ))
+      ));
+      completedTurns = completedTurns.slice(0, checkpointIndex + 1);
+    }
+
+    const messages = completedTurns.flatMap(turn => turn.messages);
+    let lastUsage: GrokHistoryUsage | undefined;
+    for (let index = completedTurns.length - 1; index >= 0; index -= 1) {
+      if (completedTurns[index].usage) {
+        lastUsage = completedTurns[index].usage;
+        break;
+      }
+    }
+    return {
+      ...(lastUsage ? { lastUsage } : {}),
+      messages,
+    };
+  };
+
+  return { finish, pushLine };
 }
 
-export async function loadGrokHistory(
-  sessionDirectory: string,
-  sessionId: string,
-): Promise<ParsedGrokHistory> {
-  try {
-    const content = await fs.readFile(path.join(sessionDirectory, 'updates.jsonl'), 'utf8');
-    return parseGrokHistoryContent(content, sessionId);
-  } catch {
-    return { messages: [] };
-  }
-}
-
-export function resolveGrokPromptIndexAfterAssistant(
-  content: string,
+export function createGrokPromptIndexResolver(
   sessionId: string,
   resumeAt: string,
-): number | null {
+): GrokHistoryLineConsumer<number | null> {
   let activePromptIndex: number | null = null;
   let nextFallbackPromptIndex = 0;
+  let resolved: number | null = null;
 
-  for (const line of content.split(/\r?\n/)) {
+  const pushLine = (line: string): boolean => {
     const record = parseRecord(line);
-    if (!record || !HISTORY_METHODS.has(record.method)) continue;
-    if (readString(record.params.sessionId) !== sessionId) continue;
+    if (!record || !HISTORY_METHODS.has(record.method)) return true;
+    if (readString(record.params.sessionId) !== sessionId) return true;
     const update = readRecord(record.params.update);
-    if (!update) continue;
+    if (!update) return true;
     const updateType = readString(update.sessionUpdate) ?? readString(update.type);
 
     if (updateType === 'rewind_marker') {
@@ -290,7 +363,7 @@ export function resolveGrokPromptIndexAfterAssistant(
         ?? readNonNegativeInteger(update.targetPromptIndex);
       if (target !== null) nextFallbackPromptIndex = target;
       activePromptIndex = null;
-      continue;
+      return true;
     }
     if (updateType === 'user_message_chunk') {
       const advertisedPromptIndex = readPromptIndex(update);
@@ -304,43 +377,38 @@ export function resolveGrokPromptIndexAfterAssistant(
         activePromptIndex = nextFallbackPromptIndex;
         nextFallbackPromptIndex += 1;
       }
-      continue;
+      return true;
     }
     if (
       updateType === 'agent_message_chunk'
       && resolveGrokUpdateMessageId(update, 'assistant', record.params._meta) === resumeAt
       && activePromptIndex !== null
     ) {
-      return activePromptIndex + 1;
+      resolved = activePromptIndex + 1;
+      return false;
     }
     if (updateType === 'turn_completed') {
       const promptId = readString(update.prompt_id) ?? readString(update.promptId);
       if (promptId === resumeAt && activePromptIndex !== null) {
-        return activePromptIndex + 1;
+        resolved = activePromptIndex + 1;
+      return false;
       }
       activePromptIndex = null;
     }
-  }
+    return true;
+  };
 
-  return resolveLegacyForkTargetPromptIndex(content, sessionId, resumeAt);
+  return { finish: () => resolved, pushLine };
 }
 
-function resolveLegacyForkTargetPromptIndex(
-  content: string,
+export async function loadGrokHistory(
+  sessionDirectory: string,
   sessionId: string,
-  resumeAt: string,
-): number | null {
-  let completedPrompts = 0;
-  for (const message of parseGrokHistoryContent(content, sessionId).messages) {
-    if (message.role === 'user' && message.userMessageId) {
-      completedPrompts += 1;
-      continue;
-    }
-    if (message.assistantMessageId === resumeAt) {
-      return completedPrompts;
-    }
-  }
-  return null;
+  resumeAt?: string,
+  pathMapper?: ExecutionPathMapper,
+): Promise<ParsedGrokHistory> {
+  return await readGrokUpdates(sessionDirectory, createGrokHistoryParser(sessionId, resumeAt, pathMapper))
+    ?? { messages: [] };
 }
 
 export async function loadGrokPromptIndexAfterAssistant(
@@ -349,11 +417,40 @@ export async function loadGrokPromptIndexAfterAssistant(
   resumeAt: string,
 ): Promise<number | null> {
   try {
-    const content = await fs.readFile(path.join(sessionDirectory, 'updates.jsonl'), 'utf8');
-    return resolveGrokPromptIndexAfterAssistant(content, sessionId, resumeAt);
+    return await readGrokUpdates(
+      sessionDirectory,
+      createGrokPromptIndexResolver(sessionId, resumeAt),
+    );
   } catch {
+    // Fork checkpoint resolution is best-effort; callers treat null as an unknown index.
     return null;
   }
+}
+
+/** Cheap change token for the updates file hydration reads; null when it cannot be observed. */
+export function readGrokHistoryRevision(sessionDirectory: string): Promise<string | null> {
+  return readFileRevision(getGrokUpdatesPath(sessionDirectory));
+}
+
+function getGrokUpdatesPath(sessionDirectory: string): string {
+  return path.join(sessionDirectory, 'updates.jsonl');
+}
+
+/** Streams native updates; resolves null only when the session has no updates file. */
+async function readGrokUpdates<T>(
+  sessionDirectory: string,
+  consumer: GrokHistoryLineConsumer<T>,
+): Promise<T | null> {
+  try {
+    await forEachJSONLLine(
+      getGrokUpdatesPath(sessionDirectory),
+      line => consumer.pushLine(line),
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return null;
+    throw error;
+  }
+  return consumer.finish();
 }
 
 function createPendingTurn(
@@ -382,6 +479,13 @@ function reconcileToolUpdate(turn: PendingTurn, update: Record<string, unknown>)
     return;
   }
   const current = turn.tools.get(id);
+  // A backgrounded command completes its call, then reports task output on the same id.
+  if (
+    (current?.status === 'completed' || current?.status === 'error')
+    && normalizeToolStatus(readString(update.status), undefined) === 'running'
+  ) {
+    return;
+  }
   const rawNameResolution = resolveGrokRawToolName(current ? {
     provenance: current.rawNameProvenance,
     rawName: current.rawName,
@@ -390,9 +494,11 @@ function reconcileToolUpdate(turn: PendingTurn, update: Record<string, unknown>)
     title: readString(update.title),
   });
   const rawName = rawNameResolution.rawName;
-  const rawInput = update.rawInput !== undefined ? update.rawInput : current?.rawInput;
+  // ACP v1 treats null raw fields like omitted updates; an initial null remains native payload.
+  const rawInput = update.rawInput !== undefined && (update.rawInput !== null || !current)
+    ? update.rawInput : current?.rawInput;
   const renderedContent = renderToolContent(update.content);
-  const rawOutput = update.rawOutput !== undefined
+  const rawOutput = update.rawOutput !== undefined && (update.rawOutput !== null || !current)
     ? update.rawOutput
     : current?.rawOutput;
   const normalized = normalizeGrokToolCall({
@@ -402,9 +508,10 @@ function reconcileToolUpdate(turn: PendingTurn, update: Record<string, unknown>)
     title: rawName,
   }, rawNameResolution);
   const status = normalizeToolStatus(readString(update.status), current?.status);
-  const nativeToolUseResult = extractAcpDiffToolUseResult(update.content)
-    ?? current?.toolUseResult;
-  const output = renderedContent || (update.rawOutput === undefined
+  const acpResultDetails = extractACPDiffResultDetails(update.content)
+    ?? current?.acpResultDetails;
+  // Explicit text content is the presentation, even when empty (e.g. an image-only MCP result).
+  const output = hasTextContent(update.content) ? renderedContent : renderedContent || (update.rawOutput == null
     ? current?.output || normalized.output
     : normalized.output || current?.output) || '';
 
@@ -422,7 +529,7 @@ function reconcileToolUpdate(turn: PendingTurn, update: Record<string, unknown>)
     rawNameProvenance: rawNameResolution.provenance,
     rawOutput,
     status,
-    ...(nativeToolUseResult ? { toolUseResult: nativeToolUseResult } : {}),
+    ...(acpResultDetails ? { acpResultDetails } : {}),
   });
 }
 
@@ -439,7 +546,9 @@ function finalizeTurn(
   const assistantId = turn.assistantId
     ?? promptId
     ?? `grok-${scope}-turn-${turn.turnIndex}-assistant`;
+  const sessionMessage = decodeSessionMessage(turn.userContent);
   const user: ChatMessage = {
+    ...(sessionMessage ? { sessionMessage: { from: sessionMessage.from, sessionId: sessionMessage.sessionId } } : {}),
     content: turn.userContent,
     id: userId,
     role: 'user',
@@ -449,43 +558,53 @@ function finalizeTurn(
   };
 
   if (!turn.assistantContent && turn.blocks.length === 0 && turn.tools.size === 0) {
-    return [user];
+    // A turn stopped before any output keeps a bare marker, as the live Stop renders it.
+    return turn.interrupted
+      ? [user, { id: assistantId, role: 'assistant', content: '', timestamp: turn.startedAt, isInterrupt: true, turnId: promptId ?? assistantId }]
+      : [user];
   }
   const toolCalls = turn.toolOrder.flatMap((id) => {
     const tool = turn.tools.get(id);
     if (!tool) {
       return [];
     }
-    const providerToolUseResult = normalizeGrokToolUseResult(
-      tool.rawName,
-      tool.input,
-      tool.rawOutput,
-      tool.rawInput,
-    );
-    const toolUseResult: SDKToolUseResult = {
-      ...tool.toolUseResult,
-      ...providerToolUseResult,
-    };
+    const grokResultDetails = normalizeGrokToolResultDetails(tool.rawName, tool.input, tool.rawOutput);
+    const details = mergeToolResultDetails(tool.acpResultDetails, grokResultDetails);
     const toolCall: ToolCallInfo = {
       id: tool.id,
       input: tool.input,
       name: tool.name,
-      providerPayload: providerToolUseResult.providerPayload,
+      providerPayload: buildGrokToolProviderPayload({
+        rawInput: tool.rawInput,
+        rawName: tool.rawName,
+        rawOutput: tool.rawOutput,
+      }),
       ...(tool.output ? { result: tool.output } : {}),
       status: tool.status,
+      resultFormat: details?.resultFormat,
     };
-    if (toolCall.name === TOOL_ASK_USER_QUESTION && providerToolUseResult.answers) {
-      toolCall.resolvedAnswers = providerToolUseResult.answers;
+    if (details?.webSearchResults) {
+      toolCall.webSearchResults = details.webSearchResults;
+      if (details.webSearchSummary) toolCall.webSearchSummary = details.webSearchSummary;
+    }
+    if (details?.resultImages) toolCall.resultImages = details.resultImages;
+    if (toolCall.name === TOOL_ASK_USER_QUESTION && grokResultDetails?.resolvedAnswers) {
+      toolCall.resolvedAnswers = grokResultDetails.resolvedAnswers;
     }
     if (toolCall.status === 'completed' && isWriteEditTool(toolCall.name)) {
-      const diffData = extractDiffData(toolUseResult, toolCall);
+      const diffData = resolveToolDiffData(details?.diff, toolCall);
       if (diffData) toolCall.diffData = diffData;
     }
     return [toolCall];
   });
   const assistant: ChatMessage = {
     assistantMessageId: assistantId,
+    // The native prompt ID its `turn_completed` reports.
+    turnId: promptId ?? assistantId,
     content: turn.assistantContent,
+    completedAt: turn.completedAt,
+    ...(turn.durationSeconds !== undefined ? { durationSeconds: turn.durationSeconds } : {}),
+    ...(turn.interrupted ? { isInterrupt: true } : {}),
     ...(turn.blocks.length > 0 ? { contentBlocks: turn.blocks } : {}),
     id: assistantId,
     role: 'assistant',
@@ -546,7 +665,7 @@ function extractImageAttachment(
   const content = readRecord(value);
   if (!content || content.type !== 'image') return null;
   const data = readString(content.data);
-  const mediaType = readImageMediaType(content.mimeType);
+  const mediaType = normalizeImageMediaType(content.mimeType);
   if (!data || !mediaType) return null;
   const extension = mediaType === 'image/jpeg' ? 'jpg' : mediaType.slice('image/'.length);
   return {
@@ -559,16 +678,8 @@ function extractImageAttachment(
   };
 }
 
-function readImageMediaType(value: unknown): ImageMediaType | null {
-  switch (value) {
-    case 'image/gif':
-    case 'image/jpeg':
-    case 'image/png':
-    case 'image/webp':
-      return value;
-    default:
-      return null;
-  }
+function hasTextContent(value: unknown): boolean {
+  return Array.isArray(value) && value.some(entry => readRecord(entry)?.type === 'content');
 }
 
 function renderToolContent(value: unknown): string {
@@ -608,7 +719,34 @@ export function resolveGrokUpdateMessageId(
   return readString(update.messageId)
     ?? readString(updateMetadata?.eventId)
     ?? readString(outerMetadata?.eventId)
-    ?? readString(updateMetadata?.promptId)
+    ?? readTurnMessageId(role, updateMetadata, outerMetadata);
+}
+
+/**
+ * Live Grok chunks carry a fresh eventId per streamed token, so the turn's promptId
+ * must win over eventId when deciding where a live message starts.
+ */
+export function resolveGrokLiveMessageId(
+  value: unknown,
+  role: 'assistant' | 'user',
+  notificationMetadata?: unknown,
+): string | undefined {
+  const update = readRecord(value);
+  if (!update) return undefined;
+  const updateMetadata = readRecord(update._meta);
+  const outerMetadata = readRecord(notificationMetadata);
+  return readString(update.messageId)
+    ?? readTurnMessageId(role, updateMetadata, outerMetadata)
+    ?? readString(updateMetadata?.eventId)
+    ?? readString(outerMetadata?.eventId);
+}
+
+function readTurnMessageId(
+  role: 'assistant' | 'user',
+  updateMetadata: Record<string, unknown> | null,
+  outerMetadata: Record<string, unknown> | null,
+): string | undefined {
+  return readString(updateMetadata?.promptId)
     ?? readString(outerMetadata?.promptId)
     ?? (typeof updateMetadata?.promptIndex === 'number'
       ? `${role}-${updateMetadata.promptIndex}`

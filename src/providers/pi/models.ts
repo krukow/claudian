@@ -1,6 +1,5 @@
 import {
   DEFAULT_REASONING_VALUE,
-  resolvePreferredReasoningDefault,
 } from '../../core/providers/reasoning';
 
 const PI_THINKING_LEVELS = [
@@ -25,6 +24,7 @@ export interface PiDiscoveredModel {
   maxTokens?: number;
   provider: string;
   reasoning: boolean;
+  reasoningMetadataResolved?: boolean;
   thinkingLevels: PiThinkingLevel[];
 }
 
@@ -84,6 +84,8 @@ export function normalizePiThinkingLevel(value: unknown): PiThinkingLevel | null
 
 export function getPiSupportedThinkingLevels(value: unknown): PiThinkingLevel[] {
   const record = isPlainObject(value) ? value : {};
+  // Pi offers only `off` to a model it marks non-reasoning, even when the model has a level map.
+  if (record.reasoning === false) return ['off'];
   const explicitLevels = collectExplicitThinkingLevels(record);
   const mappedLevels = collectThinkingLevelMapLevels(record);
   const reasoning = record.reasoning === true
@@ -128,7 +130,7 @@ export function normalizePiDiscoveredModels(value: unknown): PiDiscoveredModel[]
       continue;
     }
 
-    const provider = firstString(entry.provider, entry.providerId, entry.api)?.trim() ?? '';
+    const provider = firstString(entry.provider, entry.providerId)?.trim() ?? '';
     const id = firstString(entry.id, entry.modelId, entry.model, entry.name)?.trim() ?? '';
     if (!provider || !id) {
       continue;
@@ -173,6 +175,9 @@ export function normalizePiDiscoveredModels(value: unknown): PiDiscoveredModel[]
       provider,
       reasoning,
       thinkingLevels,
+      ...(entry.reasoningMetadataResolved === false
+        || (!Array.isArray(entry.thinkingLevels) || entry.thinkingLevels.length === 0)
+        ? { reasoningMetadataResolved: false } : {}),
     });
   }
 
@@ -195,27 +200,8 @@ export function clampPiThinkingLevel(
     return normalized;
   }
 
-  if (supportedLevels.length === 0) {
-    return 'off';
-  }
-
-  if (normalized) {
-    const requestedIndex = PI_THINKING_LEVELS.indexOf(normalized);
-    for (let index = requestedIndex + 1; index < PI_THINKING_LEVELS.length; index++) {
-      const candidate = PI_THINKING_LEVELS[index];
-      if (supportedLevels.includes(candidate)) {
-        return candidate;
-      }
-    }
-    for (let index = requestedIndex - 1; index >= 0; index--) {
-      const candidate = PI_THINKING_LEVELS[index];
-      if (supportedLevels.includes(candidate)) {
-        return candidate;
-      }
-    }
-  }
-
-  return resolvePreferredReasoningDefault(supportedLevels, 'medium') as PiThinkingLevel;
+  if (!supportedLevels.some(level => level !== 'off')) return 'off';
+  return DEFAULT_REASONING_VALUE;
 }
 
 function collectExplicitThinkingLevels(record: Record<string, unknown>): Array<PiThinkingLevel | null> {

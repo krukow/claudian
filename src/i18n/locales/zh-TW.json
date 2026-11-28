@@ -1,751 +1,1037 @@
 {
   "common": {
-    "save": "保存",
+    "inputSuggestions": "輸入建議",
+    "save": "儲存",
     "cancel": "取消",
     "delete": "刪除",
     "edit": "編輯",
-    "preview": "預覽",
-    "add": "添加",
-    "remove": "移除",
-    "clear": "清除",
+    "add": "新增",
     "clearAll": "清除全部",
-    "loading": "加載中",
     "error": "錯誤",
-    "success": "成功",
-    "warning": "警告",
     "confirm": "確認",
-    "settings": "設置",
-    "advanced": "高級",
-    "enabled": "已啟用",
-    "disabled": "已禁用",
-    "platform": "平台",
     "refresh": "重新整理",
-    "rewind": "回退"
+    "retry": "重試",
+    "none": "無"
   },
   "chat": {
+    "queue": {
+      "queued": "排隊中",
+      "steering": "引導中",
+      "steerNow": "立即引導",
+      "steerShortcut": "快捷鍵：{shortcut}",
+      "edit": "編輯排隊訊息",
+      "discard": "捨棄排隊訊息",
+      "images": "[圖片]"
+    },
+    "promptSuggestionHint": "按 Tab 接受",
+    "selectAvailableModel": "請先選擇可用的模型再傳送。",
+    "reloadingHistory": "此對話在 Claudian 之外有所變更，正在重新載入。載入完成後請重新傳送。",
+    "changedOutsideWithBackgroundTask": "此對話在 Claudian 之外繼續進行，而先前工作階段的背景任務仍在執行。請停止該任務或等待其完成，然後重新傳送。",
+    "selectAvailableTitleModel": "請在 Claudian 設定中選擇可用的標題產生模型。",
     "rewind": {
-      "confirmMessage": "回退到此處？此訊息之後的檔案變更可能被覆寫或刪除。此操作無法復原。",
-      "confirmMessageConflicts": "回退到此處？偵測到 {count} 個檔案在代理之外被修改，繼續操作將覆寫這些變更：\n{files}",
-      "confirmMessageConversationOnly": "將對話回退到此處？檔案變更將保留。",
+      "confirmMessage": "確定要回退到此處嗎？此訊息之後的檔案變更可能會被覆寫或移除，且無法復原。",
+      "confirmMessageConflicts": "回退到此處？偵測到 {count} 個檔案在 Agent 之外被修改，繼續操作將覆寫這些變更：\n{files}",
+      "confirmMessageConversationOnly": "確定要將對話回退到此處嗎？檔案變更將會保留。",
       "confirmButton": "回退",
       "inProgress": "請等待目前的回退操作完成。",
       "ariaLabel": "回退到此處",
       "menuConversationOnly": "僅回退對話",
       "menuCodeAndConversation": "回退程式碼 + 對話",
-      "notice": "已回退：還原了 {count} 個檔案",
+      "notice": "已回退：已還原 {count} 個檔案",
       "noticeConversationOnly": "已回退對話；檔案變更已保留",
-      "noticeSaveFailed": "已回退：還原了 {count} 個檔案，但無法儲存狀態：{error}",
-      "noticeConversationOnlySaveFailed": "已回退對話，但無法儲存狀態：{error}",
+      "noticeSaveFailed": "已回退：已還原 {count} 個檔案，但儲存狀態失敗：{error}",
+      "noticeConversationOnlySaveFailed": "已回退對話，但儲存狀態失敗：{error}",
       "failed": "回退失敗：{error}",
       "cannot": "無法回退：{error}",
       "unavailableStreaming": "串流回應中無法回退",
       "unavailableNoUuid": "無法回退：缺少訊息識別碼"
     },
     "fork": {
-      "ariaLabel": "分叉對話",
-      "chooseTarget": "分叉對話",
+      "ariaLabel": "分支對話",
+      "chooseTarget": "分支對話",
       "targetNewTab": "新分頁",
       "targetCurrentTab": "目前分頁",
-      "notice": "已分叉到新分頁",
-      "noticeCurrentTab": "已在目前分頁分叉",
-      "failed": "分叉失敗：{error}",
-      "unavailableStreaming": "串流回應中無法分叉",
-      "unavailableNoUuid": "無法分叉：缺少訊息識別碼",
-      "unavailableNoResponse": "無法分叉：沒有可分叉的回應",
+      "notice": "已分支至新分頁",
+      "noticeCurrentTab": "已在目前分頁建立分支",
+      "failed": "分支失敗：{error}",
+      "unavailableStreaming": "串流回應中無法建立分支",
+      "unavailableNoUuid": "無法建立分支：缺少訊息識別碼",
       "errorMessageNotFound": "找不到訊息",
       "errorNoSession": "沒有可用的工作階段 ID",
-      "errorNoActiveTab": "沒有使用中的分頁",
-      "commandNoMessages": "無法分叉：對話中沒有訊息",
-      "commandNoAssistantUuid": "無法分叉：沒有帶識別碼的助手回覆"
+      "errorNoActiveTab": "沒有使用中的分頁"
     },
-    "bangBash": {
-      "placeholder": "> 執行 bash 指令...",
-      "commandPanel": "指令面板",
-      "copyAriaLabel": "複製最新的指令輸出",
-      "clearAriaLabel": "清除 bash 輸出",
-      "commandLabel": "{command}",
+    "quote": {
+      "buttonLabel": "引用"
+    },
+    "codeBlock": {
+      "copyAriaLabel": "複製 {language} 程式碼",
+      "copied": "已複製！"
+    },
+    "mermaid": {
+      "diagramAlt": "Mermaid 圖表",
+      "showSource": "顯示圖表原始碼"
+    },
+    "sideChat": {
+      "title": "側邊對話",
+      "collapse": "收合",
+      "fullHeight": "全高顯示",
+      "discard": "捨棄",
+      "statusPreparing": "準備中",
+      "statusQueued": "{count} 則排隊中",
+      "statusWorking": "處理中",
+      "statusError": "需要處理",
+      "statusActionRequired": "需要輸入",
+      "placeholder": "在側邊對話中繼續提問",
+      "composerLabel": "側邊對話訊息",
+      "needsPrompt": "請在 /side 後輸入提示詞以開始側邊對話。",
+      "unsupportedProvider": "此提供者不支援側邊對話。",
+      "unavailableBusy": "側邊對話需要一則已完成的回覆。請等待目前回合結束。",
+      "unavailableNoCheckpoint": "請先在此對話中完成一次回覆，再開始側邊對話。",
+      "unavailableNoSession": "側邊對話無法解析此對話的提供者工作階段。",
+      "alreadyExists": "此對話已有側邊對話。請先捨棄現有的側邊對話，再開始新的。",
+      "nestedUnavailable": "側邊對話中無法再開啟側邊對話。請先收合回到主對話。",
+      "mainOnlyCommand": "/{command} 僅能在主對話中使用。",
+      "startFailed": "側邊對話啟動失敗：{error}",
+      "queued": "已加入側邊對話佇列。",
+      "busySide": "側邊對話仍在回覆中，請稍候。"
+    },
+    "zen": {
+      "regionLabel": "Claudian 聊天",
+      "showHistory": "顯示對話",
+      "move": "移動聊天面板",
+      "working": "處理中…",
+      "thinking": "思考中…",
+      "interrupted": "已中斷",
+      "workedFor": "耗時 {duration}",
+      "workedForResult": "耗時 {duration} · {result}",
+      "actionRequired": "需要你的輸入",
+      "error": "錯誤：{message}",
+      "toolRunning": "{tool} · 執行中",
+      "toolCompleted": "{tool} · 已完成",
+      "toolFailed": "{tool} · 失敗",
+      "toolBlocked": "{tool} · 已阻擋"
+    },
+    "composer": {
+      "placeholder": "請輸入修改需求、以 @ 提及檔案，或執行 /指令",
+      "message": "訊息",
+      "dropImage": "將圖片拖曳至此",
+      "moreContext": "顯示另外 {count} 項上下文",
+      "showLess": "收合",
+      "moreItems": "+{count} 項"
+    },
+    "welcome": {
+      "sunday": "週日快樂",
+      "sundayNamed": "週日快樂，{name}",
+      "monday": "週一快樂",
+      "mondayNamed": "週一快樂，{name}",
+      "tuesday": "週二快樂",
+      "tuesdayNamed": "週二快樂，{name}",
+      "wednesday": "週三快樂",
+      "wednesdayNamed": "週三快樂，{name}",
+      "thursday": "週四快樂",
+      "thursdayNamed": "週四快樂，{name}",
+      "friday": "週五快樂",
+      "fridayNamed": "週五快樂，{name}",
+      "saturday": "週六快樂！",
+      "saturdayNamed": "週六快樂，{name}",
+      "backAtIt": "繼續加油！",
+      "backAtItNamed": "{name}，繼續加油！",
+      "fridayFeeling": "週五的感覺真好",
+      "fridayFeelingNamed": "週五的感覺真好，{name}",
+      "weekend": "週末到了",
+      "weekendNamed": "{name}，週末到了",
+      "sundaySession": "週日來開工？",
+      "morning": "早安",
+      "morningNamed": "早安，{name}",
+      "coffee": "來杯咖啡，配點 {brand}？",
+      "afternoon": "午安",
+      "afternoonNamed": "午安，{name}",
+      "hey": "嗨，你好",
+      "heyNamed": "嗨，{name}",
+      "howGoing": "最近好嗎？",
+      "howGoingNamed": "{name}，最近好嗎？",
+      "evening": "晚安",
+      "eveningNamed": "晚安，{name}",
+      "eveningShort": "晚安呀",
+      "eveningShortNamed": "晚安呀，{name}",
+      "howDay": "今天過得如何？",
+      "howDayNamed": "{name}，今天過得如何？",
+      "nightOwl": "你好，夜貓子",
+      "hiHow": "嗨，你好嗎？",
+      "hiHowNamed": "{name}，你好嗎？",
+      "welcomeBack": "歡迎回來！",
+      "welcomeBackNamed": "歡迎回來，{name}！",
+      "whatsNew": "有什麼新鮮事？",
+      "whatsNewNamed": "{name}，有什麼新鮮事？",
+      "returnsNamed": "{name} 回來了！",
+      "right": "你說得完全正確！"
+    },
+    "worked": "處理完成",
+    "taskNotification": "任務通知",
+    "stopHook": "Stop 掛鉤",
+    "copyMessage": "複製訊息",
+    "showEarlierMessages": "顯示較早的訊息",
+    "renderFailed": "訊息內容呈現失敗。",
+    "interruptedHint": "· 你希望 Claudian 改做什麼？",
+    "sessions": {
+      "empty": "尚無對話",
+      "noMatch": "沒有符合的工作階段",
+      "resume": "繼續對話",
+      "loading": "正在載入對話…",
+      "current": "目前的工作階段",
+      "loadFailed": "載入對話失敗",
+      "search": "搜尋工作階段",
+      "searchArchived": "搜尋已封存的工作階段",
+      "clearSearch": "清除搜尋",
+      "showArchive": "顯示已封存的工作階段",
+      "showSessions": "顯示使用中的工作階段"
+    },
+    "linkedContent": {
+      "label": "關聯內容：",
+      "choices": "關聯內容選項",
+      "noMatch": "沒有符合的檔案或資料夾",
+      "missing": "內容遺失",
+      "path": "關聯內容：{path}",
+      "missingPath": "關聯內容：{path}。內容遺失",
+      "noContent": "無關聯內容",
+      "missingNotice": "關聯內容遺失：{path}",
+      "openFailed": "開啟關聯內容失敗：{error}"
+    },
+    "selectedContext": {
+      "line": "已選取 {count} 行",
+      "lines": "已選取 {count} 行",
+      "node": "已選取 {count} 個節點",
+      "nodes": "已選取 {count} 個節點"
+    },
+    "questions": {
+      "title": "問題",
+      "submit": "送出",
+      "review": "檢查你的回答",
+      "ready": "準備好送出回答了嗎？",
+      "sending": "正在傳送…",
+      "submitAnswers": "送出回答",
+      "notAnswered": "未回答",
+      "customAnswer": "輸入你的回答…",
+      "secret": "輸入機密內容…",
+      "editAnswer": "修改「{question}」的回答",
+      "waiting": "等待回答…",
+      "noOptions": "未記錄選項",
+      "sendFailed": "無法傳送回答，請重試。",
+      "answerBelow": "請在下方的問題面板中回答。",
+      "expired": "問題已過期。",
+      "notSent": "回答未傳送，請重試。",
+      "unsupportedReply": "此問題不接受這種回答。",
+      "uncertainDelivery": "無法確認回答是否送達。為避免重複傳送，未將其重新加入佇列。",
+      "differentConversation": "此問題屬於另一段對話。",
+      "sideUnavailable": "此側邊對話已無法使用。"
+    },
+    "tools": {
+      "calls": "工具呼叫",
+      "output": "輸出",
+      "noResult": "無結果",
+      "noMatches": "找不到符合項目",
+      "tasksUpdated": "任務已更新",
+      "noChanges": "無變更",
+      "moreLines": "…還有 {count} 行",
+      "moreCharacters": "…還有 {count} 個字元",
+      "running": "執行中…",
+      "noOutput": "無輸出",
+      "status": {
+        "running": "狀態：執行中",
+        "completed": "狀態：已完成",
+        "error": "狀態：錯誤",
+        "cancelled": "狀態：已取消",
+        "blocked": "狀態：已阻擋"
+      },
+      "inProgress": "狀態：進行中",
+      "writing": "正在寫入…",
+      "done": "已完成",
+      "errorResult": "錯誤",
+      "tasks": "任務",
+      "taskProgress": "任務 {completed}/{total}",
+      "taskProgressLabel": "任務（{completed}/{total}）",
+      "changes": "變更：+{added} -{removed}",
+      "fileDeleted": "檔案已刪除",
+      "noTextDiff": "沒有可用的文字差異",
+      "patch": "修補檔",
+      "files": "{count} 個檔案",
+      "file": "檔案",
+      "enteringPlan": "正在進入規劃模式",
+      "planComplete": "規劃完成",
+      "messageAgent": "向 Agent 傳送訊息",
+      "listDestinations": "列出目標",
+      "messageSession": "向工作階段傳送訊息",
+      "stopSession": "停止工作階段",
+      "readSession": "讀取工作階段",
+      "continueAgent": "繼續 Agent 任務",
+      "listAgents": "列出 Agents",
+      "interruptAgent": "中斷 Agent",
+      "startAgent": "啟動 Agent",
+      "closeAgent": "關閉 Agent",
+      "allAgents": "所有 Agents",
+      "commandPlaceholder": "指令",
+      "filesPlaceholder": "檔案",
+      "patternPlaceholder": "比對模式",
+      "toolsPlaceholder": "工具",
+      "agentCount": "{count} 個 Agent",
+      "agentCountPlural": "{count} 個 Agent"
+    },
+    "subagentUI": {
+      "prompt": "提示詞",
+      "result": "結果",
+      "taskLabel": "Subagent 任務：{description} - {status}",
+      "backgroundTaskLabel": "背景任務：{description} - {status}",
       "statusLabel": "狀態：{status}",
-      "collapseOutput": "摺疊指令輸出",
-      "expandOutput": "展開指令輸出",
-      "running": "執行中...",
-      "copyFailed": "複製到剪貼簿失敗"
-    }
-  },
-  "collab": {
-    "surfaceGroupLabel": "側邊欄檢視",
-    "sessionsSurfaceLabel": "工作階段",
-    "commands": {
-      "open": "開啟協作",
-      "createProject": "建立協作專案",
-      "joinProject": "加入協作專案",
-      "resumeSetup": "繼續協作專案設定"
+      "initializing": "初始化中",
+      "error": "錯誤",
+      "orphaned": "未完成",
+      "completed": "已完成",
+      "runningInBackground": "背景執行中",
+      "running": "執行中",
+      "orphanedResult": "對話在任務完成前已結束",
+      "lastTool": "最後使用的工具：{name}",
+      "toolUse": "{count} 次工具呼叫",
+      "toolUses": "{count} 次工具呼叫",
+      "tokens": "{value} 個 token",
+      "compactTokens": "{value}k 個 token",
+      "previousRuns": "先前的執行（{count}）",
+      "runLabel": "第 {number} 次執行 · {status}"
     },
-    "notices": {
-      "desktopRequired": "協作功能需要本機桌面 vault。",
-      "createRequiresGit": "建立協作專案前需要先設定 Native Git。",
-      "joinRequiresGit": "加入協作專案前需要先設定 Native Git。",
-      "initializationFailed": "協作功能無法初始化。請開啟協作面板查看復原選項。",
-      "setupReady": "協作專案「{name}」已準備完成。",
-      "setupNeedsAttention": "協作專案設定仍需處理。",
-      "noInterruptedSetup": "找不到中斷的協作專案設定。",
-      "projectFilesAvailable": "專案檔案位於 {path}。",
-      "conflictUnavailable": "協作衝突解決目前無法使用。",
-      "reviewUnavailable": "協作請求審查目前無法使用。"
+    "citations": {
+      "memoryUsed": "引用的記憶",
+      "source": "{count} 個來源",
+      "sources": "{count} 個來源"
     },
-    "surfaceLabel": "協作",
-    "gitSetup": {
-      "title": "需要 Native Git",
-      "ready": "Native Git {version} 已就緒。",
-      "missing": "請安裝 Native Git 2.38 或更新版本以使用協作功能。",
-      "incompatible": "目前的 Git 安裝不符合協作功能需求。",
-      "officialGuide": "開啟 Git 官方安裝指南",
-      "agentPrompt": "交給 Agent 的安裝提示詞",
-      "copyPrompt": "複製提示詞",
-      "rescan": "重新偵測",
-      "manualPath": "進階 Git 路徑",
-      "savePath": "儲存路徑"
+    "web": {
+      "findInPage": "在頁面中尋找",
+      "openPage": "開啟頁面",
+      "urlUnavailable": "網址無法使用",
+      "clickLink": "點選連結 {id}",
+      "pattern": "比對模式：{pattern}",
+      "query": "查詢：{query}",
+      "altQuery": "替代查詢：{query}",
+      "search": "搜尋網頁",
+      "moreQueries": "…還有 {count} 個查詢",
+      "clickInPage": "在 {url} 中點選連結 {id}",
+      "open": "開啟 {url}",
+      "find": "尋找「{pattern}」",
+      "inPage": "在 {url} 中{action}",
+      "operations": "{count} 個網頁操作",
+      "searchTerm": "搜尋"
     },
-    "createProject": {
-      "title": "建立協作專案",
-      "projectName": "專案名稱",
-      "projectNamePlaceholder": "研究筆記",
-      "memberName": "你的顯示名稱",
-      "memberNamePlaceholder": "Alice",
-      "create": "建立專案",
-      "creating": "正在建立專案…",
-      "createFailed": "無法建立專案。",
-      "resumeRequired": "專案 authority 已儲存，但 setup 尚未完成。",
-      "resume": "繼續 setup",
-      "resumeFailed": "Setup 仍需處理，請再次嘗試繼續。"
-    },
-    "joinProject": {
-      "title": "加入協作專案",
-      "invitation": "邀請字串",
-      "invitationPlaceholder": "貼上邀請字串",
-      "memberName": "你的顯示名稱",
-      "memberNamePlaceholder": "Alice",
-      "join": "加入專案",
-      "joining": "正在加入專案…",
-      "joinFailed": "無法加入專案。",
-      "resumeRequired": "成員身分已儲存，但 setup 尚未完成。",
-      "resume": "繼續加入",
-      "resumeFailed": "加入流程仍需處理，請重試。"
-    },
-    "reconnectProject": {
-      "title": "重新連線專案",
-      "description": "貼上 Host 新產生的邀請字串，以重新連線 {name}。",
-      "invitation": "邀請字串",
-      "invitationPlaceholder": "貼上新的邀請字串",
-      "reconnect": "重新連線",
-      "reconnecting": "正在重新連線專案…",
-      "failed": "無法重新連線專案，請檢查邀請字串後再試一次。"
-    },
-    "panel": {
-      "title": "協作",
-      "addProject": "新增專案",
-      "createProject": "建立",
-      "projectPicker": "選擇專案",
-      "emptyDescription": "建立本機專案，或加入其他 Claudian 使用者的專案。",
-      "joinProject": "加入",
-      "reconnectProject": "重新連線專案…",
-      "joinUnavailable": "區域網路協作完成後即可加入專案。",
-      "openProject": "開啟專案",
-      "setupIncomplete": "專案 setup 尚未完成，已儲存的 authority 不會遺失。",
-      "workingCopyMissing": "本機工作副本遺失，但已儲存的專案未被刪除。",
-      "myChanges": "我的變更",
-      "myChangesReady": "專案已就緒；變更發佈將在下一個里程碑加入。",
-      "membersAccess": "成員與權限",
-      "lanHost": "區域網路 Host",
-      "startHost": "啟動區域網路 Host",
-      "stopHost": "停止 Host",
-      "createInvitation": "建立邀請",
-      "invitation": "邀請字串",
-      "hostUnavailable": "只有專案 Host 可以啟動區域網路共享。",
-      "hostRunning": "Host 執行中",
-      "hostStopped": "Host 已停止",
-      "offline": "離線",
-      "manager": "Manager",
-      "member": "成員",
-      "loading": "正在載入協作…",
-      "loadFailed": "協作功能需要處理後才能繼續。",
-      "retry": "重試"
-    },
-    "projectManagement": {
-      "title": "專案管理"
-    },
-    "access": {
-      "memberCount": "{count} 位成員",
-      "noMembers": "目前沒有成員。",
-      "loading": "正在載入成員…",
-      "loadFailed": "無法載入成員。",
-      "retry": "重試",
-      "invitations": "邀請",
-      "createInvitation": "建立邀請",
-      "creatingInvitation": "正在建立邀請…",
-      "invitation": "邀請字串",
-      "copyInvitation": "複製邀請",
-      "revokeInvitation": "撤銷邀請",
-      "invitationCopied": "邀請已複製。",
-      "invitationRevoked": "邀請已撤銷。",
-      "invitationFailed": "無法完成邀請操作。",
-      "copyFailed": "無法複製邀請。",
-      "manager": "Manager",
-      "managerCount": "Manager：{count}",
-      "host": "Host",
-      "you": "你",
-      "status": {
-        "active": "已加入",
-        "pending": "等待加入",
-        "revoked": "已移除",
-        "left": "已退出"
+    "permissionMode": {
+      "label": "權限模式",
+      "current": "權限模式：{mode}",
+      "changeFailed": "切換權限模式失敗",
+      "antigravity": {
+        "autoDesc": "核准沙盒指令與編輯（包含部分儲存庫外的編輯）；審查風險較高的存取"
       },
-      "makeManager": "設為 Manager",
-      "makeMember": "設為一般成員",
-      "completePromotion": "完成提升",
-      "promotionPending": "等待確認",
-      "cancelPromotion": "取消提升",
-      "cancelManagerSuccession": "取消選擇繼任者",
-      "removeMember": "移除",
-      "leaveProject": "退出專案",
-      "hostRemovalBlocked": "無法移除區域網路 Host 的成員身分。",
-      "confirmPromote": "將 {name} 設為 Manager？你們兩人都會保留 Manager 身分。",
-      "confirmDemote": "將 {name} 設為一般成員？",
-      "demoteHostUnchanged": "這只會變更其角色。如果對方是區域網路 Host，Host 職責仍由對方承擔。",
-      "confirmRemove": "從協作中移除 {name}？",
-      "confirmLeave": "退出此協作？",
-      "removedFilesRetained": "對方裝置上的本地專案檔案與歷史記錄會繼續保留。",
-      "confirm": "確認",
-      "actionFailed": "無法完成權限變更，可以安全地重試。",
-      "transferHost": "Transfer Host",
-      "acceptHost": "Accept Host",
-      "decline": "Decline",
-      "cancelTransfer": "Cancel transfer",
-      "managerSuccessorRequired": "Choose a successor before leaving.",
-      "lastManagerRequired": "必須至少保留一名 Manager。",
-      "chooseManagerSuccessor": "Choose a successor to receive Manager responsibility.",
-      "waitingForManagerAcknowledgement": "正在等待 {name} 確認 Manager 職責。",
-      "managerSuccessorAcknowledged": "繼任者已確認。你現在可以退出。",
-      "hostTransferRequired": "Transfer Host before leaving.",
-      "retireProject": "Retire project",
-      "confirmRetire": "Retire this project for everyone?",
-      "leaveCleanupWarning": "Choose what happens to this local copy. Git history and unpublished Git-only work cannot be recovered after cleanup.",
-      "retireWarning": "This ends collaboration for every Member. Visible files remain on each device, but collaboration history and Git-only work are not recoverable.",
-      "actionComplete": "權限已更新。"
-    },
-    "host": {
-      "summary": "區域網路 Host",
-      "hostedHere": "託管於此裝置",
-      "hostedElsewhere": "託管於另一台裝置",
-      "legacyClaimConfirmation": "使用此裝置作為 Host 擁有者？",
-      "legacyClaimAction": "使用此裝置",
-      "status": {
-        "stopped": "已停止",
-        "starting": "正在啟動",
-        "running": "執行中",
-        "stopping": "正在停止",
-        "needsAttention": "需要處理"
+      "claude": {
+        "autoDesc": "由 Claude 決定是否授權",
+        "manualDesc": "修改前一律詢問",
+        "acceptEditsDesc": "自動接受所有檔案編輯",
+        "yoloDesc": "無須詢問，允許所有操作"
       },
-      "start": "啟動 Host",
-      "starting": "正在啟動 Host…",
-      "stop": "停止 Host",
-      "stopping": "正在停止 Host…",
-      "diagnostics": "診斷",
-      "copyDiagnostics": "複製診斷資訊",
-      "diagnosticsCopied": "已複製診斷資訊。",
-      "diagnosticsCopyFailed": "無法複製診斷資訊。",
-      "retry": "重試",
-      "startFailed": "無法啟動 Host，請查看診斷後重試。",
-      "stopFailed": "無法正常停止 Host，請查看診斷後重試。"
-    },
-    "publish": {
-      "title": "我的變更",
-      "loading": "正在檢查變更…",
-      "updateAvailable": "有可用更新",
-      "clean": "已是最新",
-      "changedFiles": "{count} 個檔案有變更",
-      "action": "發佈",
-      "publishing": "正在發佈…",
-      "offline": "離線 · 變更已儲存在本機",
-      "pushed": "變更已傳送到 Host",
-      "awaitingRequest": "正在等待同步協作請求",
-      "conflict": "衝突需要審閱",
-      "cancelled": "發佈已取消",
-      "error": "發佈需要處理",
-      "description": "說明",
-      "descriptionRequired": "發佈前請先新增說明。",
-      "descriptionPlaceholder": "描述本次審閱節點。使用 #171 關聯 Ticket，或使用 Fixes #171 解決它。",
-      "saveDescription": "儲存說明",
-      "savingDescription": "正在儲存說明…",
-      "descriptionSaved": "說明已儲存。",
-      "descriptionNotSynced": "本機草稿 — 尚未同步。",
-      "descriptionSaveFailed": "無法儲存說明。",
-      "references": "關聯",
-      "resolves": "解決",
-      "fileKind": {
-        "added": "新增",
-        "modified": "修改",
-        "deleted": "刪除",
-        "renamed": "重新命名",
-        "copied": "複製",
-        "typeChanged": "類型變更"
+      "codex": {
+        "autoReviewDesc": "自動審查額外存取權限。",
+        "readOnlyDesc": "編輯或連線至網路前先詢問。",
+        "normalDesc": "需要額外存取權限前先詢問。",
+        "yoloDesc": "不限制檔案和網路存取。"
       }
     },
-    "review": {
-      "title": "審閱修改",
-      "publicationTitle": "發布前審閱",
-      "reviewAndPublish": "審閱並發布",
-      "confirmPublish": "確認並發布",
-      "confirmingPublish": "正在發布…",
-      "confirmPublishFailed": "無法發布修改",
-      "readyToPublish": "可以發布",
-      "openRequest": "開啟一項團隊修改以進行審閱。",
-      "loading": "正在載入審閱…",
-      "loadFailed": "這項修改已變更或無法載入，請重新開啟。",
-      "fileCount": "{count} 個檔案有修改",
-      "sections": "審查區段",
-      "overview": "概覽",
-      "changes": "變更 ({count})",
-      "scope": "檔案範圍",
-      "currentFile": "目前檔案",
-      "allFiles": "所有檔案",
-      "openFile": "開啟此檔案",
-      "layout": "差異版面",
-      "unified": "統一檢視",
-      "split": "左右並排",
-      "clean": "可以接受",
-      "conflicting": "需要解決衝突",
-      "stale": "成員已發佈更新的修改",
-      "noFiles": "沒有修改的檔案",
-      "loadingFile": "正在載入檔案…",
-      "accept": "接受修改",
-      "acceptRequiresSync": "請先重新連線並與 Host 同步，再接受修改。",
-      "largeText": "此文字檔案過大，無法逐行審閱。",
-      "binary": "二進位檔案",
-      "fileSize": "修改前：{oldSize} · 修改後：{newSize}",
-      "fileLoadFailed": "無法載入此檔案進行審閱。",
-      "accepting": "正在接受…",
-      "accepted": "修改已接受",
-      "acceptFailed": "無法接受修改"
+    "thinking": {
+      "active": "思考中（{seconds} 秒）…",
+      "completed": "思考了 {seconds} 秒",
+      "label": "思考過程"
     },
-    "tickets": {
-      "editorTitle": "Ticket",
-      "sectionTitle": "Tickets",
-      "open": "Open",
-      "closed": "Closed",
-      "add": "新增 Ticket",
-      "loading": "正在載入 Ticket…",
-      "loadMore": "載入更多",
-      "offlineReadOnly": "離線 · 正在以唯讀方式顯示已儲存的 Ticket",
-      "offlineCreateUnavailable": "重新連線後才能建立 Ticket。",
-      "offlineCacheUnavailable": "離線狀態下沒有可用的已儲存 Ticket。",
-      "loadFailed": "無法載入 Ticket。",
-      "empty": "沒有 Ticket",
-      "createTitle": "新增 Ticket",
-      "create": "建立 Ticket",
-      "title": "標題",
-      "body": "說明",
-      "save": "儲存",
-      "saving": "正在儲存…",
-      "saveFailed": "無法儲存 Ticket。",
-      "close": "關閉",
-      "reopen": "重新開啟",
-      "acceptedChanges": "已接受的修改",
-      "noAcceptedChanges": "尚無已接受的修改關聯此 Ticket。",
-      "resolvedBy": "解決於",
-      "referencedBy": "關聯於",
-      "activity": "動態（{count}）",
-      "comments": "評論（{count}）",
-      "addComment": "新增評論",
-      "comment": "評論"
-    },
-    "conflict": {
-      "title": "查看衝突",
-      "requestTitle": "請求存在衝突",
-      "myChangesTitle": "我的變更存在衝突",
-      "fileCount": "{count} 個衝突檔案",
-      "editAndPublish": "修改專案檔案，然後再次發佈。",
-      "loading": "正在載入衝突…",
-      "loadFailed": "無法載入這些衝突，請重試。",
-      "loadingFile": "正在載入檔案版本…",
-      "fileLoadFailed": "無法載入此檔案。",
-      "kind": {
-        "text": "文字衝突",
-        "binary": "二進位檔案",
-        "deleteModify": "其中一側已刪除",
-        "renameDelete": "其中一側已重新命名",
-        "directoryFile": "檔案與資料夾衝突",
-        "portability": "檔名衝突"
+    "busyIndicator": {
+      "flavors": {
+        "thinking": "思考中…",
+        "pondering": "琢磨中…",
+        "processing": "處理中…",
+        "analyzing": "分析中…",
+        "considering": "考量中…",
+        "workingOnIt": "正在處理…",
+        "vibing": "漸入佳境…",
+        "oneMoment": "稍等一下…",
+        "onIt": "馬上處理…",
+        "ruminating": "反覆推敲中…",
+        "contemplating": "沉思中…",
+        "reflecting": "反思中…",
+        "mullingItOver": "仔細斟酌中…",
+        "letMeThink": "讓我想想…",
+        "hmm": "嗯…",
+        "cogitating": "動腦中…",
+        "deliberating": "審慎思考中…",
+        "weighingOptions": "權衡選項中…",
+        "gatheringThoughts": "整理思緒中…",
+        "brewingIdeas": "醞釀點子中…",
+        "connectingDots": "串連線索中…",
+        "assemblingThoughts": "彙整想法中…",
+        "spinningUpNeurons": "啟動神經元中…",
+        "loadingBrilliance": "載入靈感中…",
+        "consultingTheOracle": "向神諭請教…",
+        "summoningKnowledge": "召喚知識中…",
+        "crunchingThoughts": "腦力全開中…",
+        "dustingOffNeurons": "喚醒神經元中…",
+        "wranglingIdeas": "梳理點子中…",
+        "herdingThoughts": "收攏思緒中…",
+        "jugglingConcepts": "在腦中拋接概念…",
+        "untanglingThis": "釐清頭緒中…",
+        "piecingItTogether": "拼湊線索中…",
+        "sippingCoffee": "喝口咖啡…",
+        "warmingUp": "暖身中…",
+        "gettingCozyWithThis": "慢慢進入狀態…",
+        "settlingIn": "安頓思緒中…",
+        "makingTea": "泡杯茶…",
+        "grabbingASnack": "吃個點心…",
+        "parsing": "解析中…",
+        "compilingThoughts": "編譯思緒中…",
+        "runningInference": "推論運算中…",
+        "queryingTheVoid": "向虛空查詢…",
+        "defragmentingBrain": "重組大腦磁區中…",
+        "allocatingMemory": "配置記憶體中…",
+        "optimizing": "最佳化中…",
+        "indexing": "建立索引中…",
+        "syncingNeurons": "同步神經元中…",
+        "breathing": "深呼吸…",
+        "findingClarity": "尋找清晰思路…",
+        "channelingFocus": "集中注意力…",
+        "centering": "凝神靜心…",
+        "aligningChakras": "調整脈輪中…",
+        "meditatingOnThis": "靜心思考中…",
+        "askingTheStars": "向星辰提問…",
+        "readingTeaLeaves": "茶葉占卜中…",
+        "shakingTheMagic8Ball": "搖一搖魔法八號球…",
+        "consultingAncientScrolls": "查閱古老卷軸…",
+        "decodingTheMatrix": "解碼矩陣中…",
+        "communingWithTheEther": "感應以太中…",
+        "peeringIntoTheAbyss": "凝望深淵中…",
+        "channelingTheCosmos": "連結宇宙靈感…",
+        "divingIn": "深入探索中…",
+        "rollingUpSleeves": "捲起袖子…",
+        "gettingToWork": "開始動工…",
+        "tacklingThis": "著手解決中…",
+        "onTheCase": "正在追查…",
+        "investigating": "探究中…",
+        "exploring": "探索中…",
+        "diggingDeeper": "深入追查中…",
+        "bearWithMe": "請稍候…",
+        "hangTight": "稍等一下喔…",
+        "justASec": "馬上就好…",
+        "workingMyMagic": "施展魔法中…",
+        "almostThere": "快好了…",
+        "giveMeAMoment": "給我一點時間…"
       },
-      "mine": "我的版本",
-      "accepted": "已接受的版本",
-      "deleted": "已刪除",
-      "sideSummary": "{path} · {size}",
-      "blocking": "此衝突無法自動解決。請在協作功能外重新命名受影響的檔案，然後重試。",
-      "reload": "重新載入衝突"
+      "hint": "（按 Esc 中斷 · {duration}）"
     },
-    "team": {
-      "title": "團隊變更",
-      "loading": "正在載入變更請求…",
-      "loadFailed": "無法載入變更請求。",
-      "retry": "重試",
-      "stale": "正在顯示已儲存的變更請求 · 離線",
-      "empty": "暫無開放變更",
-      "unknownMember": "未知成員",
-      "ownMember": "你",
-      "comments": "{count} 則評論"
+    "contextUsage": {
+      "label": "上下文用量",
+      "details": "上下文用量：{details}",
+      "nearLimit": "（接近上限，執行 {command} 以繼續）"
     },
-    "comments": {
-      "title": "評論（{count}）",
-      "empty": "暫無評論",
-      "input": "新增評論",
-      "placeholder": "新增背景資訊或回饋…",
-      "required": "請輸入評論。",
-      "tooLarge": "評論內容過大。",
-      "submitFailed": "無法新增評論。",
-      "submit": "評論",
-      "submitting": "正在新增…",
-      "retry": "重試評論",
-      "outdated": "已過時"
+    "suggestions": {
+      "loading": "正在載入…",
+      "noMatches": "無符合項目",
+      "loadFailed": "無法載入建議",
+      "retryHint": "再次輸入以重試",
+      "providerLoading": "正在載入提供者指令…",
+      "providerRetry": "重新偵測提供者指令",
+      "builtInDescriptions": {
+        "new": "開始新對話",
+        "compact": "壓縮對話紀錄",
+        "sessions": "繼續先前的對話",
+        "fast": "切換快速模式",
+        "side": "根據最新回覆提出臨時問題"
+      }
     },
-    "retired": {
-      "title": "Retired",
-      "ended": "Collaboration ended on {date}.",
-      "unknownDate": "an unknown date",
-      "files": "Your current files are still in {path}.",
-      "keepFiles": "Keep files",
-      "deleteFiles": "Delete files",
-      "retryCleanup": "Retry cleanup",
-      "finishingCleanup": "Finishing local cleanup…",
-      "cleanupFailed": "Project cleanup needs attention. Retry when ready."
+    "approval": {
+      "title": "需要授權",
+      "question": "允許此操作嗎？",
+      "deny": "拒絕",
+      "allowOnce": "允許一次",
+      "alwaysAllow": "一律允許",
+      "alwaysAllowActionInProject": "在此專案中一律允許 {action}。",
+      "alwaysAllowPatternsInProject": "在此專案中一律允許以下模式：{patterns}",
+      "mcpRequest": "MCP 請求",
+      "mcpServer": "MCP 伺服器：{server}",
+      "decline": "拒絕",
+      "allow": "允許",
+      "cancelRequest": "取消此請求。",
+      "declineRequest": "拒絕此請求。",
+      "acceptRequest": "接受此請求。",
+      "fileChange": "檔案修改",
+      "fileChangeReason": "檔案修改：{reason}",
+      "permissionRequest": "權限請求",
+      "permissionReason": "權限請求：{reason}",
+      "permissionRead": "讀取：{paths}",
+      "permissionWrite": "寫入：{paths}",
+      "permissionDenyRead": "禁止讀取：{paths}",
+      "permissionNetwork": "網路存取",
+      "permissionFullDisk": "整個檔案系統",
+      "permissionMinimalPaths": "最少系統路徑",
+      "permissionProjectRoots": "專案根目錄",
+      "permissionProjectRootsSubpath": "專案根目錄中的 {subpath}",
+      "networkAccess": "允許透過 {protocol} 存取 {host}",
+      "execute": "執行：{command}",
+      "executeCommand": "執行指令",
+      "allowSimilar": "允許類似指令",
+      "execPolicy": "核准並儲存執行原則變更。",
+      "host": "主機",
+      "allowHost": "一律允許 {host}",
+      "denyHost": "一律封鎖 {host}",
+      "allowRule": "對 {host} 套用允許規則。",
+      "denyRule": "對 {host} 套用拒絕規則。",
+      "allowStrictTurn": "本輪允許，並啟用嚴格自動審查",
+      "review": {
+        "inProgress": "正在審查：{action}",
+        "approved": "自動審查已核准：{action}",
+        "denied": "自動審查已拒絕：{action}",
+        "timedOut": "自動審查逾時：{action}",
+        "aborted": "自動審查已中斷：{action}",
+        "retryHint": "此工作階段保持連線時，可使用 /approve 授權重試一次。",
+        "terminalInput": "傳送至 {process} 的終端輸入：{input}",
+        "risk": "風險：{level}",
+        "riskLevels": {
+          "low": "低",
+          "medium": "中",
+          "high": "高",
+          "critical": "嚴重"
+        },
+        "strictRequired": "本輪需要嚴格自動審查。",
+        "noDenials": "目前工作階段近期沒有遭自動審查拒絕的操作。",
+        "chooseRetry": "選擇一項遭拒絕的操作，授權重試一次。",
+        "pickerSubtitle": "核准後可重試一次，重試仍會經過自動審查。",
+        "pickerTitle": "核准遭拒絕的操作",
+        "selectHint": "選擇",
+        "approveHint": "核准",
+        "cancelHint": "取消",
+        "retryUnconfirmed": "無法確認 Codex 是否已記錄此次核准。",
+        "retryRecorded": "已授權重試一次。Codex 將審查本次重試。"
+      },
+      "allowForTurn": "在此回合中允許",
+      "allowForSession": "在此工作階段中允許",
+      "allowFilesForSession": "在此工作階段中允許變更這些檔案",
+      "denyAndStop": "拒絕並停止此回合",
+      "execPolicyPrefix": "儲存規則，允許以下列內容開頭的指令：{prefix}",
+      "details": "{tool} 授權詳細資訊",
+      "unexpectedSelection": "非預期的授權選項：「{value}」",
+      "runCommand": "執行指令：{pattern}",
+      "readFile": "讀取檔案：{pattern}",
+      "writeFile": "寫入檔案：{pattern}",
+      "editFile": "編輯檔案：{pattern}",
+      "searchFiles": "搜尋符合的檔案：{pattern}",
+      "searchContent": "搜尋符合的內容：{pattern}",
+      "unknownPattern": "（未知）",
+      "deepseekRequest": "DeepSeek 請求授權。",
+      "deepseekTool": "DeepSeek 工具"
+    },
+    "disclosure": {
+      "expand": "{label} - 點選展開",
+      "collapse": "{label} - 點選收合"
+    },
+    "removeItem": "移除{item}",
+    "agent": "Agent：{agent}",
+    "promptLine": "提示詞：{prompt}",
+    "executionNotices": {
+      "initializeFailed": "無法初始化 Agent 執行。請重試。",
+      "unavailable": "Agent 執行無法使用。請重新載入外掛。",
+      "sessionUnavailable": "此對話的原生工作階段在目前的 CLI 設定下無法使用。請開始新的聊天以繼續。",
+      "unsentFallback": "訊息未傳送。請重試。",
+      "providerRetry": "供應商發生錯誤，正在重試（第 {attempt} 次）：{message}"
+    },
+    "images": {
+      "unsupportedProvider": "此提供者不支援圖片附件。",
+      "tooLarge": "圖片超過 {size} 的大小限制。",
+      "unsupportedType": "不支援的圖片格式。",
+      "attachFailed": "新增圖片附件失敗。",
+      "label": "圖片",
+      "numbered": "圖片 {number}",
+      "attachment": "圖片附件：{name} · {size}",
+      "fileNotFound": "{message}（檔案不存在）",
+      "permissionDenied": "{message}（無存取權限）",
+      "preview": "圖片預覽：{name}",
+      "closePreview": "關閉圖片預覽",
+      "previewImage": "預覽 {name}",
+      "zoomLevel": "{percent}%"
+    },
+    "pi": {
+      "extension": "Pi 擴充功能",
+      "notification": "Pi 擴充功能通知。",
+      "retrying": "Pi 正在重試本輪（第 {attempt} 次，共 {maxAttempts} 次）。",
+      "retryingUnknownAttempt": "Pi 正在重試本輪。",
+      "retryFinished": "Pi 重試已完成。",
+      "compacting": "Pi 正在壓縮對話上下文。"
+    },
+    "sessionMessage": {
+      "undelivered": "無法傳遞來自 {senders} 的訊息。",
+      "fromLabel": "來自工作階段："
+    },
+    "lifecycleFeedback": {
+      "runningArchive": "無法封存執行中的工作階段",
+      "archiveSkippedOne": "已跳過 {count} 個已開啟或執行中的工作階段",
+      "archiveSkippedOther": "已跳過 {count} 個已開啟或執行中的工作階段",
+      "runningDelete": "無法刪除執行中的工作階段",
+      "deleteSkippedOne": "已跳過 {count} 個執行中的工作階段",
+      "deleteSkippedOther": "已跳過 {count} 個執行中的工作階段",
+      "deletedCloseFallback": "無法關閉已刪除的工作階段",
+      "autoFailed": "無法自動封存閒置的工作階段",
+      "autoOne": "已自動封存 {count} 個閒置的工作階段",
+      "autoOther": "已自動封存 {count} 個閒置的工作階段",
+      "nativeFailure": "{provider} 無法封存或還原其工作階段：{reason}"
+    },
+    "sessionTools": {
+      "noSessions": "沒有工作階段",
+      "thisSession": "此工作階段",
+      "truncated": "還有更多工作階段未顯示",
+      "recipient": "接收者",
+      "model": "模型",
+      "reasoning": "推理",
+      "message": "訊息",
+      "openSession": "開啟工作階段 {sessionId}",
+      "openProviderSession": "開啟 {provider} 工作階段 {sessionId}",
+      "sessionMissing": "該工作階段已不存在。",
+      "openFailed": "無法開啟工作階段：{message}",
+      "openUnavailable": "無法從這裡開啟工作階段。",
+      "providersIncluded": "已包含可用的提供者和模型",
+      "newSession": "新工作階段",
+      "session": "工作階段",
+      "turns": "回合",
+      "turnRange": "{from}–{to}，共 {total}",
+      "noTurns": "尚無",
+      "mode": "傳遞方式",
+      "modeSteer": "引導進行中的回合",
+      "modeInterrupt": "中斷目前工作"
+    },
+    "modelPicker": {
+      "options": "模型選項",
+      "provider": "提供者",
+      "modelLabel": "模型：{label}",
+      "unavailable": "模型無法使用",
+      "setup": "設定模型",
+      "guidance": "請在提供者設定中選擇已啟用的模型。若探索失敗，請重新整理模型清單。",
+      "model": "模型",
+      "empty": "沒有可用模型。請檢查提供者設定；若探索失敗，請重新整理模型清單。",
+      "changeModelFailed": "無法切換模型",
+      "defaultEffort": "預設",
+      "effortLabel": "思考強度 {label}",
+      "thinking": "思考",
+      "changeEffortFailed": "無法變更思考強度",
+      "fastActive": "快速模式已開啟",
+      "fast": "快速",
+      "fastLabel": "快速模式：{label}",
+      "speed": "速度",
+      "speedActive": "速度 {label}",
+      "standard": "標準",
+      "changeTierFailed": "無法變更服務層級"
+    },
+    "navigation": {
+      "scrollToTop": "捲動至頂端",
+      "previousMessage": "上一則訊息",
+      "directory": "對話目錄",
+      "nextMessage": "下一則訊息",
+      "scrollToBottom": "捲動至底端",
+      "emptyDirectory": "此對話中尚無使用者提示詞"
+    },
+    "tabNavigation": {
+      "tabName": "分頁名稱",
+      "renameTab": "重新命名分頁…",
+      "resetName": "重設分頁名稱",
+      "showNumber": "顯示編號",
+      "showName": "顯示名稱",
+      "showTitle": "顯示標題",
+      "moveLeft": "向左移動",
+      "moveRight": "向右移動",
+      "closeTab": "關閉分頁",
+      "active": "目前",
+      "needsInput": "需要你輸入",
+      "working": "處理中",
+      "errorReview": "因錯誤而停止，可供檢閱",
+      "finishedReview": "已完成，可供檢閱",
+      "idle": "閒置",
+      "badge": "{title}，{status}",
+      "namedBadge": "{label}（{title}），{status}",
+      "newTab": "新增分頁",
+      "newConversation": "新增對話",
+      "showWideFailed": "無法在寬版配置中顯示工作階段",
+      "createTabFailed": "無法建立分頁",
+      "createConversationFailed": "無法建立對話",
+      "startConversationFailed": "無法開始新對話",
+      "switchFailed": "無法切換分頁",
+      "closeFailed": "無法關閉分頁",
+      "resize": "調整對話區域大小",
+      "previewCloseFailed": "無法關閉暫時的工作階段預覽",
+      "commandNew": "新增",
+      "commandReplace": "取代目前的對話",
+      "commandClose": "關閉目前的分頁",
+      "commandRename": "重新命名目前的分頁"
+    },
+    "projects": {
+      "header": "專案",
+      "noSessions": "沒有工作階段",
+      "newSessionIn": "在 {name} 中新增工作階段",
+      "actionsFor": "{name} 的操作",
+      "newProjectAction": "新增專案",
+      "chipLabel": "專案：{name}",
+      "noProject": "無專案",
+      "menu": {
+        "edit": "編輯專案",
+        "openMemory": "開啟專案記憶",
+        "archive": "封存專案",
+        "restore": "還原專案",
+        "pin": "釘選專案",
+        "unpin": "取消釘選專案",
+        "delete": "刪除專案",
+        "moveTo": "移動到專案…",
+        "moveSelectionTo": "將 {count} 個工作階段移動到專案…",
+        "removeFrom": "從專案中移除",
+        "removeSelectionFrom": "從專案中移除 {count} 個工作階段",
+        "removeSelectionFromPlural": "從專案中移除 {count} 個工作階段",
+        "newProject": "新增專案…"
+      },
+      "deleteConfirm": "刪除專案「{name}」並將其記憶檔案移到垃圾桶？工作階段會保留，但不再屬於任何專案。",
+      "errors": {
+        "create": "建立專案失敗",
+        "update": "更新專案失敗",
+        "delete": "刪除專案失敗",
+        "archive": "無法封存專案",
+        "restore": "無法還原專案",
+        "pin": "更新專案釘選狀態失敗",
+        "reorder": "重新排序專案失敗",
+        "move": "將工作階段移動到專案失敗",
+        "remove": "從專案中移除工作階段失敗",
+        "start": "在此專案中新增工作階段失敗"
+      },
+      "editor": {
+        "titleNew": "新增專案",
+        "titleEdit": "編輯專案",
+        "name": "名稱",
+        "nameDesc": "顯示在工作階段管理員和成員工作階段中。",
+        "namePlaceholder": "專案名稱",
+        "iconButton": "專案圖示：{icon}",
+        "iconDefault": "預設資料夾",
+        "iconPicker": "選擇專案圖示",
+        "iconSearch": "搜尋圖示",
+        "iconNoMatches": "沒有相符的圖示。",
+        "instructions": "指示",
+        "instructionsDesc": "從下一輪起加入每個成員工作階段的系統提示詞。",
+        "memoryPath": "記憶檔案",
+        "memoryPathDesc": "專案記憶檔案在儲存庫中的路徑。若缺少 .md 副檔名會自動補上；變更路徑將會移動該檔案。",
+        "memoryPathPlaceholder": "資料夾/MEMORY.md",
+        "memoryPathInvalid": "請輸入儲存庫內的檔案路徑，例如 Projects/MEMORY.md。",
+        "memoryPathTaken": "{path} 已被某個檔案或其他專案使用。",
+        "openMemory": "開啟",
+        "nameRequired": "請輸入專案名稱。"
+      },
+      "memory": {
+        "title": "專案記憶：{name}",
+        "reload": "重新載入",
+        "overwrite": "覆寫",
+        "recreate": "從範本重新建立",
+        "edit": "編輯",
+        "preview": "預覽",
+        "missing": "專案記憶檔案不存在。",
+        "conflict": "記憶檔案在載入後已被修改。重新載入會捨棄你的編輯，覆寫則保留你的編輯。",
+        "loadFailed": "載入專案記憶失敗",
+        "saveFailed": "儲存專案記憶失敗",
+        "saved": "專案記憶已儲存",
+        "loading": "載入中…",
+        "updated": "更新於 {time}",
+        "changedOutside": "記憶檔案已在此視窗之外被更新，可能是由 Agent 修改的。",
+        "keepMine": "保留我的編輯",
+        "discardConfirm": "要捨棄專案記憶中未儲存的變更嗎？",
+        "discard": "捨棄",
+        "emptyHint": "Agent 會隨著專案進展自動填寫此處。"
+      }
     }
   },
+  "inlineEdit": {
+    "commandName": "行內編輯",
+    "viewUnavailable": "行內編輯無法使用：無法存取目前的 Markdown 檢視。",
+    "inserted": "已插入",
+    "applied": "已套用編輯",
+    "editorUnavailable": "行內編輯無法使用：無法存取目前的編輯器。請試著重新開啟筆記。",
+    "stale": "來源文件或選取範圍已變更，未套用行內編輯。",
+    "initialProviderFailed": "行內編輯無法使用：無法啟動 {provider} 提供者。",
+    "vaultFailed": "無法載入儲存庫檔案。儲存庫的 @ 提及功能可能無法使用。",
+    "editLabel": "編輯指令",
+    "insertLabel": "插入指令",
+    "editPlaceholder": "編輯指令…",
+    "insertPlaceholder": "插入指令…",
+    "modelUnavailable": "請在 Claudian 設定中選取可用的模型。",
+    "providerFailed": "無法啟動 {provider} 提供者。",
+    "actionsLabel": "行內編輯操作",
+    "lineOne": "行",
+    "lineOther": "行",
+    "reject": "拒絕",
+    "accept": "接受",
+    "rejectLabel": "拒絕行內編輯",
+    "acceptLabel": "接受行內編輯",
+    "retryFallback": "發生錯誤，請重試",
+    "replyPlaceholder": "回覆以繼續…",
+    "noResponseFallback": "Agent 未回覆",
+    "followUpPlaceholder": "提出修改要求，或按 Enter 接受"
+  },
   "settings": {
-    "title": "Claudian 設定",
     "tabs": {
       "general": "一般",
-      "collab": "協作",
       "providers": "提供者",
-      "claude": "Claude",
-      "codex": "Codex"
+      "skills": "技能"
+    },
+    "providerSettings": {
+      "unavailable": "無法使用提供者設定。",
+      "loadFailed": "無法載入提供者設定：{message}"
     },
     "display": "顯示",
     "conversations": "對話",
     "content": "內容",
     "input": "輸入",
-    "setup": "設定",
     "models": "模型",
+    "responses": "回覆",
     "experimental": "實驗性功能",
     "userName": {
-      "name": "Claudian 應該如何稱呼您？",
-      "desc": "用於個人化問候的使用者名稱（留空使用通用問候）"
+      "name": "希望 Claudian 如何稱呼你？",
+      "desc": "用於個人化問候的名稱（留空則使用一般問候）"
     },
     "excludedTags": {
       "name": "排除的標籤",
-      "desc": "包含這些標籤的筆記不會自動載入為上下文（每行一個，不帶 #）"
+      "desc": "包含這些標籤的筆記不會自動載入為上下文（每行一個，不需加 #）"
     },
     "mediaFolder": {
       "name": "媒體資料夾",
-      "desc": "存放附件/圖片的資料夾。當筆記使用 ![[image.jpg]] 時，Claude 會在此查找。留空使用儲存庫根目錄。"
+      "desc": "存放附件/圖片的資料夾。當筆記使用 ![[image.jpg]] 時，Claude 會在此尋找。留空則使用儲存庫根目錄。"
     },
     "systemPrompt": {
       "name": "自訂系統提示詞",
       "desc": "附加到預設系統提示詞的額外指令"
     },
+    "showTabTitlesByDefault": {
+      "name": "預設顯示分頁標題",
+      "desc": "新開啟的聊天分頁將顯示對話標題而非編號。已開啟的分頁維持原本顯示方式，且所有分頁仍可隨時切換。"
+    },
+    "chatFontScale": {
+      "name": "聊天字型大小",
+      "desc": "依筆記字型大小的比例縮放聊天文字。100% 與筆記相同。"
+    },
     "autoTitle": {
-      "name": "自動生成對話標題",
-      "desc": "在使用者送出第一則訊息後自動生成對話標題。"
+      "name": "自動產生對話標題",
+      "desc": "在使用者送出第一則訊息後自動產生對話標題。"
     },
     "titleLanguage": {
-      "name": "標題生成語言",
-      "desc": "自動生成對話標題時使用的語言。",
-      "followInterface": "跟隨介面語言"
+      "name": "標題產生語言",
+      "desc": "自動產生對話標題時使用的語言。",
+      "followInterface": "與介面語言相同"
     },
     "titleModel": {
-      "name": "標題生成模型",
-      "desc": "用於自動生成對話標題的模型。",
-      "auto": "自動 (Haiku)"
+      "name": "標題產生模型",
+      "desc": "用於自動產生對話標題的模型。",
+      "select": "選擇模型",
+      "unavailableWarning": "自動產生標題已暫停。請選擇一個可用的標題模型。"
     },
     "navMappings": {
-      "name": "Vim 風格導航映射",
-      "desc": "每行一個映射。格式：\"map <鍵> <動作>\"（動作：scrollUp, scrollDown, focusInput）。"
+      "name": "Vim 風格導覽對應",
+      "desc": "每行一個對應。格式：\"map <鍵> <動作>\"（動作：scrollUp、scrollDown、focusInput）。"
     },
     "requireCommandOrControlEnterToSend": {
       "name": "需要 Command/Ctrl+Enter 才能傳送",
-      "desc": "啟用後，Enter 會插入換行。macOS 使用 Command+Enter 傳送；Windows 和 Linux 使用 Ctrl+Enter 傳送。"
-    },
-    "hotkeys": "快捷鍵",
-    "inlineEditHotkey": {
-      "name": "內嵌編輯",
-      "descWithKey": "目前快捷鍵：{hotkey}",
-      "descNoKey": "未設定快捷鍵",
-      "btnChange": "變更",
-      "btnSet": "設定快捷鍵"
-    },
-    "openChatHotkey": {
-      "name": "開啟聊天",
-      "descWithKey": "目前快捷鍵：{hotkey}",
-      "descNoKey": "未設定快捷鍵",
-      "btnChange": "變更",
-      "btnSet": "設定快捷鍵"
-    },
-    "newSessionHotkey": {
-      "name": "取代目前對話",
-      "descWithKey": "目前快捷鍵：{hotkey}",
-      "descNoKey": "未設定快捷鍵",
-      "btnChange": "變更",
-      "btnSet": "設定快捷鍵"
-    },
-    "newTabHotkey": {
-      "name": "新增",
-      "descWithKey": "目前快捷鍵：{hotkey}",
-      "descNoKey": "未設定快捷鍵",
-      "btnChange": "變更",
-      "btnSet": "設定快捷鍵"
-    },
-    "closeTabHotkey": {
-      "name": "關閉分頁",
-      "descWithKey": "目前快捷鍵：{hotkey}",
-      "descNoKey": "未設定快捷鍵",
-      "btnChange": "變更",
-      "btnSet": "設定快捷鍵"
-    },
-    "slashCommands": {
-      "name": "命令與技能",
-      "desc": "管理儲存在 .claude/commands/ 和 .claude/skills/ 中的 Vault 級命令與技能。由 /名稱 觸發。"
-    },
-    "hiddenSlashCommands": {
-      "name": "隱藏命令與技能",
-      "desc": "從下拉選單中隱藏特定的命令與技能。適用於隱藏與 Claudian 無關的 Claude Code 項目。每行輸入一個名稱，無需前導斜線。",
-      "placeholder": "commit\nbuild\ntest"
-    },
-    "mcpServers": {
-      "name": "MCP 伺服器",
-      "descBeforeCommand": "Claude Code 透過自己的 CLI 管理 MCP 伺服器。請使用 ",
-      "descAfterCommand": " 進行設定，它們會在 Claudian 中可用。",
-      "learnMore": "了解更多"
-    },
-    "plugins": {
-      "name": "Claude Code 外掛程式",
-      "desc": "管理從 ~/.claude/plugins 發現的 Claude Code 外掛程式。已啟用的外掛程式按 Vault 儲存在 .claude/settings.json 中。"
-    },
-    "subagents": {
-      "name": "子代理",
-      "desc": "管理儲存在 .claude/agents/ 中的 Vault 級子代理。每個 Markdown 檔案定義一個自訂代理。",
-      "noAgents": "尚未設定子代理。點擊 + 建立一個。",
-      "deleteConfirm": "刪除子代理「{name}」？",
-      "saveFailed": "儲存子代理失敗：{message}",
-      "refreshFailed": "重新整理子代理失敗：{message}",
-      "deleteFailed": "刪除子代理失敗：{message}",
-      "renameCleanupFailed": "警告：無法移除「{name}」的舊檔案",
-      "created": "已建立子代理「{name}」",
-      "updated": "已更新子代理「{name}」",
-      "deleted": "已刪除子代理「{name}」",
-      "duplicateName": "已存在名為「{name}」的代理",
-      "descriptionRequired": "描述為必填",
-      "promptRequired": "系統提示詞為必填",
-      "modal": {
-        "titleEdit": "編輯子代理",
-        "titleAdd": "新增子代理",
-        "name": "名稱",
-        "nameDesc": "僅限小寫字母、數字與連字號",
-        "namePlaceholder": "code-reviewer",
-        "description": "描述",
-        "descriptionDesc": "此代理的簡短描述",
-        "descriptionPlaceholder": "檢查程式碼中的錯誤與風格問題",
-        "advancedOptions": "進階選項",
-        "model": "模型",
-        "modelDesc": "此代理的模型覆寫",
-        "tools": "工具",
-        "toolsDesc": "允許工具的逗號分隔清單（留空 = 全部）",
-        "disallowedTools": "禁用工具",
-        "disallowedToolsDesc": "要禁用的工具清單，以逗號分隔",
-        "skills": "技能",
-        "skillsDesc": "技能清單，以逗號分隔",
-        "prompt": "系統提示詞",
-        "promptDesc": "給代理的指示",
-        "promptPlaceholder": "你是一名程式碼審查員。請分析給定的程式碼..."
-      }
+      "descByDefault": "Enter 傳送，Shift+Enter 換行，Cmd/Ctrl+Enter 引導正在執行的回合。",
+      "descWhenRequired": "Enter 換行，Cmd/Ctrl+Enter 傳送，Cmd/Ctrl+Shift+Enter 引導正在執行的回合。"
     },
     "safety": "安全",
     "loadUserSettings": {
-      "name": "載入使用者 Claude 設定",
-      "desc": "載入 ~/.claude/settings.json。啟用後，使用者的 Claude Code 權限規則可能繞過安全模式。"
+      "name": "載入使用者 Claude Code 設定",
+      "desc": "從 ~/.claude 載入使用者層級的 Claude Code 設定：settings.json、技能、指令、Agents 與外掛。停用時僅使用儲存庫層級設定。啟用後，使用者的權限規則也會生效，可能無須詢問即允許操作。"
     },
-    "claudeSafeMode": {
-      "name": "安全模式",
-      "desc": "啟用 Safe 開關時使用的權限模式。"
-    },
-    "codexSafeMode": {
-      "name": "安全模式",
-      "desc": "啟用 Safe 開關時使用的沙盒模式。"
+    "codexSandbox": {
+      "name": "沙盒",
+      "desc": "「Approve for me」與「Ask for approval」模式下的檔案存取權限。「唯讀」會在每次編輯前詢問確認；「Full access」會忽略此設定。"
     },
     "environment": "環境",
+    "sharedEnvironment": {
+      "name": "共用環境",
+      "desc": "與提供者無關、所有提供者共用的執行階段變數。用於 PATH、Proxy、憑證和暫存目錄變數。"
+    },
     "customVariables": {
       "name": "自訂變數",
-      "desc": "Claude SDK 的環境變數（KEY=VALUE 格式，每行一個）。支援 export 前綴。"
+      "desc": "僅限 Claude Code 使用的執行階段變數，用於 ANTHROPIC_* 及 Claude Code 專屬設定。"
     },
     "envSnippets": {
       "name": "片段",
       "addBtn": "新增片段",
-      "noSnippets": "尚無保存的環境變數片段。點擊 + 保存當前配置。",
+      "saveCurrent": "將目前環境儲存為片段",
       "nameRequired": "請輸入片段名稱",
+      "insert": "插入",
       "modal": {
         "titleEdit": "編輯片段",
-        "titleSave": "保存片段",
+        "titleSave": "儲存片段",
         "name": "名稱",
-        "namePlaceholder": "此配置的描述性名稱",
+        "namePlaceholder": "此環境設定的描述名稱",
         "description": "描述",
-        "descPlaceholder": "可選描述",
+        "descPlaceholder": "選填描述",
         "envVars": "環境變數",
         "envVarsPlaceholder": "KEY=VALUE 格式，每行一個（支援 export 前綴）",
-        "save": "保存",
+        "save": "儲存",
         "update": "更新",
         "cancel": "取消"
-      }
-    },
-    "customModelOverrides": {
-      "name": "自訂模型覆寫",
-      "desc": "為自訂模型設定模型選擇器別名和上下文視窗大小。"
+      },
+      "insertFailed": "無法插入片段",
+      "deleteConfirm": "要刪除環境變數片段「{name}」嗎？",
+      "deleteFailed": "無法刪除片段"
     },
     "customModelAliases": {
-      "placeholder": "別名"
-    },
-    "customContextLimits": {
-      "name": "自訂上下文限制",
-      "desc": "為您的自訂模型設定上下文視窗大小。留空使用預設值（200k 權杖）。",
-      "invalid": "格式無效。使用：256k、1m 或精確數量（1000-10000000）。"
-    },
-    "customModels": {
-      "name": "自訂模型",
-      "desc": "向選擇器追加額外的 Claude 模型 ID，每行一個。環境中的模型覆寫仍會取代選擇器。",
-      "placeholder": "claude-opus-4-6\nclaude-opus-4-5-20251101"
+      "ariaLabel": "{model} 的別名",
+      "ariaDescription": "顯示在模型選擇器中的自訂標籤。留空則使用預設值。"
     },
     "enableChrome": {
       "name": "啟用 Chrome 擴充功能",
-      "desc": "允許 Claude 透過 claude-in-chrome 擴充功能與 Chrome 互動。需要安裝該擴充功能。需要重新啟動工作階段。"
-    },
-    "enableBangBash": {
-      "name": "啟用 bash 模式 (!)",
-      "desc": "在空白輸入框中輸入 ! 以進入 bash 模式。透過 Node.js child_process 直接執行指令。需要重新開啟檢視。",
-      "validation": {
-        "noNode": "在 PATH 中找不到 Node.js。請安裝 Node.js 或檢查 PATH 設定。"
-      }
-    },
-    "maxWarmAgentProcesses": {
-      "name": "最大並行執行工作階段數",
-      "desc": "同時保持就緒的代理工作階段最大數量（5-10）。較早的閒置工作階段會自動暫停，並在使用時恢復。"
-    },
-    "collabGitInstallation": {
-      "summary": "Git 設定協助",
-      "requirement": "Claudian Collab 使用安裝在電腦上的 Native Git 2.38 或更新版本。",
-      "verify": "讓 Claudian 檢查並驗證你的安裝：",
-      "prompt": "請檢查這台電腦上的 Git 安裝。\n1. 回報是否已安裝 Git、執行檔路徑和版本。\n2. 如果尚未安裝 Git，請告訴我如何在這台裝置上安裝。\n3. 不要安裝或變更任何內容。"
-    },
-    "collabGitStatus": {
-      "checking": "正在檢查 Git…",
-      "available": "已偵測到 Git 執行檔",
-      "unavailable": "找不到 Git 執行檔"
-    },
-    "collabReadMore": "進一步瞭解 Claudian Collab 模式",
-    "collabGitPath": {
-      "name": "Native Git 路徑",
-      "desc": "Collab 使用的 Native Git 絕對路徑（選填）。留空時自動偵測 Git。",
-      "placeholder": "自動偵測 Git"
-    },
-    "collabEnabled": {
-      "name": "啟用 Collab",
-      "desc": "為此 Vault 啟用本機協作、Collab 引用與 Agent Runtime。"
-    },
-    "collabProjectsFolder": {
-      "name": "專案資料夾",
-      "desc": "供日後 Collab 專案使用的 Vault 相對路徑。無需預先建立；Claudian 會在下次建立或加入專案時建立或認領它。現有專案位置不會變更。",
-      "placeholder": "workspace"
+      "desc": "允許 Claude Code 透過 claude-in-chrome 擴充功能與 Chrome 互動。需要安裝該擴充功能。需要重新啟動工作階段。"
     },
     "enableDualPane": {
       "name": "啟用雙欄模式",
-      "desc": "當檢視寬度至少為 600 像素時，自動在聊天旁顯示工作階段管理器。"
+      "desc": "當檢視寬度至少為 600 像素時，自動在聊天旁顯示工作階段管理員。"
     },
     "restoreTabsOnStartup": {
       "name": "啟動時還原分頁",
       "desc": "單欄模式下重新開啟所有分頁，雙欄模式下僅重新開啟上次使用的分頁。"
     },
-    "enableFilePane": {
-      "name": "啟用檔案面板",
-      "desc": "在雙欄模式的工作階段管理器中顯示「檔案」分頁。"
+    "sessionAutoArchiveAfter": {
+      "name": "自動封存閒置的工作階段",
+      "desc": "封存在所選期間內沒有活動的未釘選工作階段。已開啟和正在執行的工作階段會被略過。",
+      "multiSelectHint": "按住 Option 鍵（Windows 和 Linux 上為 Alt 鍵）點選工作階段可多選，然後按右鍵即可釘選或封存。",
+      "off": "關閉",
+      "days7": "7 天後",
+      "days14": "14 天後",
+      "days30": "30 天後"
     },
     "dualPaneSide": {
       "name": "雙欄位置",
-      "desc": "選擇工作階段管理器顯示在聊天的哪一側。",
+      "desc": "選擇工作階段管理員顯示在聊天的哪一側。",
       "left": "左側",
       "right": "右側"
     },
     "enableAutoScroll": {
-      "name": "串流傳輸時自動捲動",
-      "desc": "在 Claude 串流傳輸回應時自動捲動到底部。停用後將停留在頂部，從頭開始閱讀。"
+      "name": "串流回應時自動捲動",
+      "desc": "在 Claude 串流回應時自動捲動至底部。停用後將停留在頂部，方便從頭閱讀。"
     },
     "deferMathRenderingDuringStreaming": {
-      "name": "串流傳輸時延遲渲染數學公式",
-      "desc": "回應串流傳輸時顯示原始 LaTeX，並在每個文字區塊完成後只渲染一次數學公式。"
+      "name": "串流回應時延遲渲染數學公式",
+      "desc": "回應串流時顯示原始 LaTeX，待每個文字區塊完成後再一次性渲染數學公式。"
+    },
+    "pluginRenderedFenceLanguages": {
+      "name": "由外掛渲染的程式碼區塊語言",
+      "desc": "每行一個程式碼區塊語言，交給在筆記中渲染它的外掛（例如 vega-lite）。在回覆完成後渲染。其他程式碼區塊一律以程式碼顯示。"
     },
     "expandFileEditsByDefault": {
       "name": "預設展開檔案編輯",
-      "desc": "Write 和 Edit diff 首次出現時以展開狀態顯示。"
+      "desc": "首次顯示 Write 與 Edit 的差異（diff）時預設展開。"
     },
     "chatViewPlacement": {
       "name": "Claudian 開啟位置",
-      "desc": "選擇新建聊天面板時的開啟位置",
+      "desc": "選擇建立新聊天面板時的開啟位置",
       "rightSidebar": "右側邊欄",
       "leftSidebar": "左側邊欄",
       "mainTab": "主編輯器分頁"
     },
+    "enableZenMode": {
+      "name": "啟用禪模式",
+      "desc": "側邊欄隱藏時，保持顯示精簡的聊天介面。"
+    },
+    "cliInstallation": {
+      "disclosure": "{name} 安裝",
+      "description": "此電腦的選用 CLI 路徑。留空以自動偵測。",
+      "checking": "正在偵測 CLI…",
+      "versionUnavailable": "版本未知",
+      "notFound": "找不到",
+      "custom": "自訂路徑",
+      "auto": "自動偵測",
+      "checkFailed": "無法偵測 CLI",
+      "saveFailed": "無法儲存路徑，請重試。"
+    },
     "cliPath": {
-      "name": "Claude CLI 路徑",
-      "desc": "Claude Code CLI 的自訂路徑。留空使用自動檢測。",
-      "descWindows": "對於原生安裝程式，使用 claude.exe。對於 npm/pnpm/yarn 或其他套件管理器安裝，使用 cli-wrapper.cjs 路徑（不是 claude.cmd）。",
-      "descUnix": "貼上 \"which claude\" 的輸出 - 適用於原生安裝和 npm/pnpm/yarn 安裝。",
+      "name": "Claude Code CLI 路徑",
+      "genericName": "CLI 路徑",
       "validation": {
         "notExist": "路徑不存在",
-        "isDirectory": "路徑是目錄，不是檔案"
+        "isDirectory": "路徑是目錄，不是檔案",
+        "mustBeAbsolute": "路徑必須是絕對路徑",
+        "notFile": "路徑必須指向檔案",
+        "notAccessible": "無法存取路徑",
+        "notExecutable": "路徑必須可執行"
       }
     },
     "language": {
       "name": "語言",
-      "desc": "更改插件介面的顯示語言"
+      "desc": "變更外掛介面的顯示語言"
     },
     "providerEnablement": {
       "name": "啟用 {provider}",
-      "desc": "讓已啟用的 {provider} 模型可用於新對話。停用後，現有工作階段仍會保留。",
       "lastProviderWarning": "至少需要啟用一個提供者，Claudian 才能正常運作。",
       "noModelsWarning": "未啟用任何 {provider} 模型。請前往下方的「模型」區段並至少啟用一個模型。"
     },
+    "modelPicker": {
+      "name": "顯示的模型",
+      "desc": "選擇在聊天選擇器中可用的模型。拖曳即可調整順序；提供者會將第一個目前可用的模型作為預設模型。至少選擇一個模型才能使用此提供者。",
+      "browse": "瀏覽模型",
+      "filterLabel": "篩選 {provider} 模型",
+      "searchPlaceholder": "依模型、提供者或 ID 篩選…",
+      "providerFilterLabel": "篩選模型提供者",
+      "allProviders": "所有提供者（{count}）",
+      "discover": "探索",
+      "visible": "顯示：",
+      "ofDiscovered": " / 已探索到 {count} 個",
+      "oneProvider": " | 1 個提供者",
+      "manyProviders": " | {count} 個提供者",
+      "loadingModels": "正在載入模型…",
+      "loading": "正在載入…",
+      "available": "{count} 個可用",
+      "noneDiscovered": "尚未探索到任何模型",
+      "selected": "已選取（{count}）",
+      "clearAllLabel": "清除所有已選取的 {provider} 模型",
+      "reorderLabel": "調整 {model} 的順序；拖曳或使用上、下方向鍵",
+      "default": "預設",
+      "unavailable": "無法使用",
+      "aliasLabel": "別名（選用）",
+      "removeLabel": "移除 {model}",
+      "noMatch": "沒有符合篩選條件的模型。",
+      "emptyCatalog": "{provider} 未回報任何模型。請檢查設定並點選「探索」。",
+      "loadingCatalog": "正在載入 {provider} 模型…",
+      "stale": "{provider} 模型目錄已過時。點選「探索」以重新整理。"
+    },
+    "claude": {
+      "promptSuggestions": {
+        "name": "提示詞建議",
+        "desc": "在空白輸入框中顯示 Claude 預測的下一則提示詞。每則建議都會在每輪對話後額外發送一次 Claude 請求，可能會更快耗盡用量額度。"
+      },
+      "configuration": "組態",
+      "responseStyle": {
+        "name": "回覆風格",
+        "desc": "Claude Code 回覆使用的輸出風格，包含自訂風格。「Claude Code 設定」會沿用你的 Claude Code 組態。重新整理模型或開始聊天時會更新清單。",
+        "default": "預設",
+        "inherit": "Claude Code 設定"
+      }
+    },
     "codex": {
-      "installationMethod": {
-        "name": "安裝方式",
-        "desc": "Claudian 在 Windows 上啟動 Codex 的方式。原生 Windows 使用 Windows 可執行檔路徑；WSL 會在所選發行版內啟動 Linux CLI。",
-        "nativeWindows": "原生 Windows",
-        "wsl": "WSL"
-      },
       "cliPath": {
-        "name": "Codex CLI 路徑",
-        "descUnix": "本機 Codex CLI 的自訂路徑。留空會優先使用已知 Codex 安裝，然後查找 PATH。",
-        "descWindows": "本機 Codex CLI 的自訂路徑。留空會從 PATH 自動偵測。請使用原生 Windows 可執行檔路徑，通常為 `codex.exe`。",
-        "descWsl": "在 WSL 內執行的 Linux 端 Codex 命令或絕對路徑。留空會在所選發行版內查找 PATH。",
-        "validation": {
-          "wslWindowsPath": "WSL 模式需要 Linux 命令或 Linux 絕對路徑，而不是 Windows 可執行檔路徑。"
-        }
-      },
-      "wslDistroOverride": {
-        "name": "WSL 發行版覆寫",
-        "desc": "可選進階覆寫。留空時會盡可能從 WSL 工作區路徑推斷發行版，否則使用預設 WSL 發行版。"
+        "name": "Codex CLI 路徑"
       },
       "safeMode": {
         "workspaceWrite": "工作區可寫",
         "readOnly": "唯讀"
       },
-      "customModels": {
-        "name": "自訂模型",
-        "desc": "向選擇器追加額外的 Codex 模型 ID，每行一個。設定 `OPENAI_MODEL` 時仍優先生效。",
-        "placeholder": "gpt-5.4\ngpt-5.3-codex-spark"
+      "responseStyle": {
+        "name": "回覆風格",
+        "desc": "選擇支援此功能的模型中 Codex 的溝通風格。",
+        "pragmatic": "務實",
+        "friendly": "友善",
+        "neutral": "中性"
+      },
+      "responseVerbosity": {
+        "name": "回覆詳細程度",
+        "desc": "選擇支援此功能的模型的回覆詳細程度。預設使用 Codex 設定。",
+        "default": "預設",
+        "low": "低",
+        "medium": "中",
+        "high": "高"
       },
       "reasoningSummary": {
         "name": "推理摘要",
@@ -759,101 +1045,197 @@
         "name": "啟用 Ultra 推理強度",
         "desc": "在支援 Ultra 的 Codex 模型的推理強度選擇器中顯示此選項。Ultra 使用最高推理強度並自動委派工作。"
       },
-      "skills": {
-        "name": "Codex 技能",
-        "desc": "Manage shared vault-level skills stored only in .agents/skills/.",
-        "hiddenName": "隱藏技能",
-        "hiddenDesc": "從下拉選單中隱藏特定 Codex 技能。每行輸入一個技能名稱，不帶前導 $。",
-        "hiddenPlaceholder": "analyze\nexplain\nfix"
-      },
-      "subagents": {
-        "name": "Codex 子代理",
-        "desc": "管理儲存在 .codex/agents/ 中的 Vault 層級 Codex 子代理。每個 TOML 檔案定義一個自訂代理。"
-      },
-      "mcp": {
-        "descBeforeCommand": "Codex 透過自己的 CLI 管理 MCP 伺服器。請使用 ",
-        "descAfterCommand": " 進行設定，它們會在 Claudian 中可用。",
-        "learnMore": "了解更多"
-      },
       "environment": {
         "name": "Codex 環境",
-        "desc": "僅限 Codex 擁有的執行階段變數。用於 OPENAI_* 和 CODEX_* 設定。如果 Codex 自動偵測需要協助，請把安裝目錄新增到共享 PATH，而不是此提供者環境。"
+        "desc": "僅限 Codex 使用的執行階段變數，用於 OPENAI_* 與 CODEX_* 設定。若 Codex 自動偵測需要協助，請將安裝目錄加入共用 PATH，而非此提供者環境。"
       }
     },
     "agentSkills": {
-      "sectionTitle": "Skills", "fixedRoot": "Managed in .agents/skills", "sharedExpectation": "Manage shared skills in .agents/skills/ for compatible providers.", "noSkills": "No shared skills configured. Click + to create one.", "skillBadge": "skill", "diagnosticsTitle": "Skills needing attention", "loadFailed": "Could not load shared skills.", "savedRefreshFailed": "Saved, but provider refresh failed.", "validationFailed": "Invalid skill: {message}", "collisionFailed": "A skill named \"{name}\" already exists.", "saveFailed": "Failed to save shared skill: {message}", "deleteFailed": "Failed to move shared skill to trash: {message}", "staleConflict": "This skill changed elsewhere; refresh before saving.", "created": "Shared skill \"{name}\" created.", "updated": "Shared skill \"{name}\" updated.", "deleted": "Shared skill \"{name}\" moved to trash.",
-      "modal": { "titleEdit": "Edit Shared Skill", "titleAdd": "Add Shared Skill", "name": "Skill name", "nameDesc": "Lowercase letters and numbers separated by single hyphens", "namePlaceholder": "code-reviewer", "description": "Description", "descriptionDesc": "Required portable description used by providers to select the skill", "descriptionPlaceholder": "Reviews code for correctness and maintainability", "instructions": "Instructions", "instructionsDesc": "Required SKILL.md instructions", "instructionsPlaceholder": "Review the supplied code and report actionable findings..." },
-      "delete": { "title": "Delete Shared Skill", "description": "The entire skill folder, including scripts, references, and assets, will be moved to trash.", "confirm": "Move to trash" }
-    },
-    "codexSkills": {
-      "modal": {
-        "titleEdit": "編輯 Codex 技能",
-        "titleAdd": "新增 Codex 技能",
-        "directory": "目錄",
-        "directoryDesc": "技能的儲存位置",
-        "skillName": "技能名稱",
-        "skillNameDesc": "在 $ 後使用的名稱（例如 $analyze 的名稱為「analyze」）",
-        "description": "描述",
-        "descriptionDesc": "下拉選單中顯示的可選描述",
-        "instructions": "指令",
-        "instructionsDesc": "技能指令（SKILL.md 內容）",
-        "instructionsPlaceholder": "Analyze the code for..."
-      },
-      "instructionsRequired": "指令為必填項",
-      "saveFailed": "儲存 Codex 技能失敗",
-      "header": "Codex 技能",
-      "noSkills": "Vault 中沒有 Codex 技能。點擊 + 建立一個。",
+      "sharedExpectation": "為相容的提供者管理 .agents/skills/ 中的共用技能。",
+      "noSkills": "尚未設定共用技能。點選 + 建立一個。",
       "skillBadge": "技能",
-      "deleted": "已刪除 Codex 技能「{name}」",
-      "deleteFailed": "刪除 Codex 技能失敗",
-      "created": "已建立 Codex 技能「{name}」",
-      "updated": "已更新 Codex 技能「{name}」"
-    },
-    "codexSubagents": {
+      "diagnosticsTitle": "需要處理的技能",
+      "loadFailed": "無法載入共用技能。",
+      "savedRefreshFailed": "已儲存，但重新整理提供者失敗。",
+      "validationFailed": "技能無效：{message}",
+      "collisionFailed": "名為「{name}」的技能已存在。",
+      "saveFailed": "無法儲存共用技能：{message}",
+      "deleteFailed": "無法將共用技能移至垃圾桶：{message}",
+      "staleConflict": "此技能已在其他地方變更；請先重新整理再儲存。",
+      "created": "已建立共用技能「{name}」。",
+      "updated": "已更新共用技能「{name}」。",
+      "deleted": "已將共用技能「{name}」移至垃圾桶。",
+      "fix": "修復",
+      "fixed": "已修復技能「{name}」。",
       "modal": {
-        "titleEdit": "編輯 Codex 子代理",
-        "titleAdd": "新增 Codex 子代理",
-        "nameDesc": "Codex 衍生代理時使用的代理名稱（小寫、連字符、底線）",
-        "descriptionDesc": "Codex 應在何時使用該代理",
-        "modelDesc": "模型覆寫（留空表示繼承）",
-        "namePlaceholder": "code_reviewer"
+        "titleEdit": "編輯共用技能",
+        "titleAdd": "新增共用技能",
+        "titleFix": "修復技能",
+        "name": "技能名稱",
+        "nameDesc": "小寫字母與數字，以單一連字號分隔",
+        "namePlaceholder": "code-reviewer",
+        "description": "描述",
+        "descriptionDesc": "必填的通用描述，供提供者選擇技能時使用",
+        "descriptionPlaceholder": "審查程式碼的正確性與可維護性",
+        "instructions": "指示",
+        "instructionsDesc": "必填的 SKILL.md 指示",
+        "instructionsPlaceholder": "審查提供的程式碼並回報需要處理的問題…"
       },
-      "reasoningEffort": {
-        "name": "推理強度",
-        "desc": "模型推理強度級別",
-        "inherit": "繼承",
-        "low": "低",
-        "medium": "中",
-        "high": "高",
-        "xhigh": "極高"
+      "delete": {
+        "title": "刪除共用技能",
+        "description": "整個技能資料夾（包括指令碼、參考資料與資源）將移至垃圾桶。",
+        "confirm": "移至垃圾桶"
+      }
+    },
+    "opencode": {
+      "emptyModels": "OpenCode 伺服器未針對此儲存庫傳回任何已啟用的模型。請檢查儲存庫中的 .opencode/opencode.json 與 OpenCode 記錄檔（可執行 opencode debug paths 查看位置）。使用 OpenCode v2 時，既有的 V1 外掛可能不相容。請在儲存庫中執行 opencode models --standalone 進行比對，然後點選「探索」。",
+      "environment": {
+        "name": "OpenCode 環境變數",
+        "desc": "傳遞給 OpenCode 的額外環境變數。"
       },
-      "sandboxMode": {
-        "name": "沙盒模式",
-        "desc": "該代理的沙盒限制",
-        "inherit": "繼承",
-        "readOnly": "唯讀",
-        "dangerFullAccess": "完整存取",
-        "workspaceWrite": "工作區可寫"
+      "migrationNotice": {
+        "text": "OpenCode v1 已不再受支援。請更新至 OpenCode v2 以在 Claudian 中使用。",
+        "link": "移轉至 OpenCode v2"
+      }
+    },
+    "pi": {
+      "environment": {
+        "name": "Pi 環境變數",
+        "desc": "僅傳遞給 Pi 的環境變數。"
       },
-      "nicknameCandidates": {
-        "name": "暱稱候選",
-        "desc": "顯示暱稱，使用逗號分隔（例如 atlas, delta, echo）"
+      "models": {
+        "desc": "Claudian 維護獨立於 Pi enabledModels 的模型清單。「探索」會列出 Pi 在目前環境中可驗證的所有模型，並依 Pi 實際呼叫的提供者路由分組。路由決定憑證與計費方式。"
+      }
+    },
+    "grok": {
+      "environment": {
+        "name": "Grok Build 環境變數",
+        "desc": "僅傳遞給 Grok Build 的環境變數。自訂模型的金鑰保留在此提供者範圍內，並在原生設定中透過 env_key 參照。"
+      }
+    },
+    "antigravity": {
+      "environment": {
+        "name": "Antigravity 環境變數",
+        "desc": "僅傳遞給 Antigravity（agy）的環境變數，例如 GEMINI_API_KEY。"
       },
-      "developerInstructions": {
-        "name": "開發者指令",
-        "desc": "定義代理行為的核心指令",
-        "placeholder": "Review code like an owner.\nPrioritize correctness, security, and missing test coverage.",
-        "required": "開發者指令為必填項"
+      "listModelsFailed": "無法取得 Antigravity 模型清單。請在終端機執行 agy models 查看詳細資訊。如需登入，請執行 agy acp --login。",
+      "updateReminder": "Claudian 僅支援 agy 的最新版本，且 agy 變化很快。請保持更新："
+    },
+    "deepseek": {
+      "installation": {
+        "desc": "自動模式優先使用 dsh，其次偵測 macOS 或 Windows 上的 Desktop。兩者都已安裝時，輸入 Desktop 的 .app 路徑或 Windows 安裝資料夾即可選擇它。請先開啟 Desktop 完成初始設定。",
+        "wslDesc": "WSL 需要在所選發行版中安裝 Linux Node.js 和 npm dsh，並設定其原生 Web 設定檔。DeepSeek Harness Desktop 無法作為 WSL 安裝使用。請在該發行版中安裝 @deepseek-ai/dsh，或選擇「原生 Windows」以使用 Desktop。"
       },
-      "validation": {
-        "nameRequired": "子代理名稱為必填項",
-        "nameTooLong": "子代理名稱必須不超過 {count} 個字元",
-        "nameInvalid": "子代理名稱只能包含小寫字母、數字、連字符和底線",
-        "nicknameInvalid": "暱稱候選只能包含 ASCII 字母、數字、空格、連字符和底線",
-        "nicknameDuplicate": "暱稱候選必須唯一"
+      "preset": "預設集",
+      "codeMode": {
+        "name": "啟用程式碼模式",
+        "desc": "從每個對話的下一輪開始生效，包括既有對話。模型透過原生 run_code 程式呼叫工具，而非直接呼叫。"
       },
-      "header": "Codex 子代理",
-      "noAgents": "Vault 中沒有 Codex 子代理。點擊 + 建立一個。"
+      "presetPlugins": {
+        "name": "附加預設集外掛",
+        "desc": "進階設定。以 YAML 清單（dsh 格式）列出要附加至 Claudian 聊天預設集的原生 dsh 外掛項目，每個項目都必須包含 \"id\" 與 \"name\"，且不可取代 Claudian 內建項目。儲存後會重新啟動 DeepSeek Harness，並中止進行中的回合。Claudian 尚未提供介面支援的外掛（例如規劃模式）可能無法正常運作。"
+      },
+      "presetPreview": "預設集預覽",
+      "environment": {
+        "name": "DeepSeek Harness 環境變數",
+        "desc": "僅傳遞給 DeepSeek Harness 的環境變數。使用所選的原生 Web 或 Desktop 設定檔、憑證、模型與 MCP 伺服器。"
+      }
+    },
+    "skills": {
+      "subTabs": {
+        "claude": "Claude Code",
+        "shared": "其他提供者"
+      },
+      "claudeHelp": ".claude/skills/ 中的 Claude Code 技能與 .claude/commands/ 中的指令。",
+      "sharedHelp": ".agents/skills/ 中供 Codex、OpenCode、Pi、Grok Build 與 DeepSeek Harness 使用的共用技能。",
+      "status": {
+        "error": "無法讀取技能資料夾：{message}"
+      },
+      "synced": "已同步",
+      "actions": {
+        "sync": "同步",
+        "resync": "重新同步"
+      },
+      "commands": {
+        "title": "Claude Code 指令",
+        "hint": "指令僅在 Claude Code 中可用。建議將其轉換為技能。",
+        "badge": "指令",
+        "empty": ".claude/commands 中沒有指令。",
+        "convert": "轉換為技能",
+        "editTitle": "編輯指令",
+        "convertTitle": "將指令轉換為技能",
+        "nameDesc": ".claude/commands 下不含 .md 副檔名的路徑；巢狀指令請使用 / 分隔",
+        "descriptionDesc": "顯示在指令選單中的選用描述",
+        "updated": "已更新指令「{name}」。",
+        "converted": "已將指令轉換為技能「{name}」。",
+        "deleted": "已將指令「{name}」移至垃圾桶。",
+        "deleteTitle": "刪除指令",
+        "deleteDescription": "指令檔案將移至垃圾桶。",
+        "collisionFailed": "名為「{name}」的指令已存在。"
+      },
+      "droppedFrontmatterWarning": "儲存後僅保留 name 與 description。以下欄位將被移除，提供者的行為可能會改變：{keys}",
+      "hidden": {
+        "name": "隱藏的指令與技能",
+        "desc": "在所有提供者的指令選單中隱藏指定的指令與技能。請輸入不含開頭斜線的確切名稱，每行一個（Pi 技能請使用 skill:name）。",
+        "placeholder": "commit\ncompact\nskill:review"
+      },
+      "sync": {
+        "title": "同步技能",
+        "repairTitle": "修復技能連結",
+        "loading": "正在檢查技能資料夾…",
+        "intro": "同步會將 Claude Code 的技能與指令合併至 .agents/skills，並將 .claude/skills 連結至該資料夾。",
+        "pros": {
+          "oneList": "所有提供者共用同一份清單。",
+          "newSkills": "新增的技能在所有提供者中皆可使用。"
+        },
+        "cons": {
+          "dropped": "僅保留 name 與 description；提供者專屬設定將會移除，行為可能會改變。",
+          "claudeSyntax": "僅 Claude Code 支援的語法無法在其他提供者中運作：{names}"
+        },
+        "attentionTitle": "需要處理",
+        "nothingNeedsAttention": "沒有需要處理的項目。",
+        "nameField": "名稱",
+        "descriptionField": "描述",
+        "ready": "已就緒",
+        "problems": {
+          "name": "名稱無效。請使用小寫字母、數字與連字號。",
+          "description": "缺少描述。",
+          "instructions": "沒有指示。請在檔案中補上後重新同步。",
+          "unreadable": "無法讀取其 frontmatter。請修正檔案後重新同步。",
+          "sharedConflict": "名為「{name}」的共用技能已存在。",
+          "itemConflict": "已有另一個名為「{name}」的項目。"
+        },
+        "options": {
+          "fix": "修正",
+          "replace": "取代共用技能",
+          "discard": "捨棄（移至垃圾桶）",
+          "keep": "保留為指令"
+        },
+        "continue": "繼續",
+        "confirmTitle": "確定要以連結取代 .claude/skills 嗎？",
+        "confirmBody": ".claude/skills 將被取代為指向 .agents/skills 的連結。此動作無法復原。",
+        "repairBody": ".claude/skills 將被取代為指向 .agents/skills 的連結。它目前指向的資料夾不會被修改。",
+        "linkBody": "將 .claude/skills 建立為指向 .agents/skills 的連結，讓 Claude Code 使用共用技能。此動作不會移動任何檔案。",
+        "linkWithItemsBody": "指令將轉換為技能，接著會將 .claude/skills 建立為指向 .agents/skills 的連結。此動作無法復原。",
+        "devicesWarning": "正在多台裝置間同步此儲存庫嗎？連結可能不會一併同步，請在每台裝置上各自執行一次同步。",
+        "confirm": "同步並連結",
+        "partial": "同步在建立連結前停止。請修正以下項目後重新同步。",
+        "failed": "同步失敗：{message}",
+        "summary": "已移動 {moved} 項、已轉換 {converted} 項、已移至垃圾桶 {trashed} 項、已移除 {unlinked} 個連結。"
+      }
+    },
+    "executionTarget": {
+      "installationMethod": {
+        "name": "安裝方式",
+        "desc": "Claudian 在 Windows 上啟動 {provider} 的方式。原生 Windows 使用 Windows 可執行檔路徑；WSL 會在所選發行版內啟動 Linux CLI。",
+        "nativeWindows": "原生 Windows",
+        "wsl": "WSL"
+      },
+      "wslDistroOverride": {
+        "name": "WSL 發行版覆寫",
+        "desc": "選填進階覆寫。留空時會盡可能從 WSL 工作區路徑推斷發行版，否則使用預設的 WSL 發行版。"
+      },
+      "wslWindowsPath": "WSL 模式需要 Linux 指令或 Linux 絕對路徑，而非 Windows 可執行檔路徑。"
     }
   }
 }

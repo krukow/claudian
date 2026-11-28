@@ -1,76 +1,34 @@
-import { Setting } from 'obsidian';
+import { Notice, Setting } from 'obsidian';
 
-import { scheduleAnimationFrame } from '@/utils/animationFrame';
+import type { ProviderCatalogModel, ProviderModelCatalogSnapshot, ProviderModelSelectionChange } from '../../core/providers/models/ProviderModelCatalog';
+import { t } from '../../i18n/i18n';
+import { LiveListSorter } from '../components/LiveListSorter';
 
-const ALL_PROVIDERS_KEY = 'all';
-const VISIBLE_MODELS_DESCRIPTION = 'Choose which models are available in the chat selector. Drag to reorder them; the provider uses the first currently usable model as its default. Select at least one model to use this provider.';
-
-export function reorderProviderModelIds(
-  selectedIds: readonly string[],
-  modelId: string,
-  targetIndex: number,
-): string[] {
-  const currentIndex = selectedIds.indexOf(modelId);
-  if (currentIndex < 0) {
-    return [...selectedIds];
-  }
-
-  const next = [...selectedIds];
-  next.splice(currentIndex, 1);
-  const boundedIndex = Math.max(0, Math.min(targetIndex, next.length));
-  next.splice(boundedIndex, 0, modelId);
-  return next;
-}
-
-export interface ProviderModelPickerModel {
-  aliasPlaceholder?: string;
-  catalogBadge?: string;
-  description?: string;
-  id: string;
-  isAvailable?: boolean;
-  name: string;
-  providerKey?: string;
-  providerLabel?: string;
-  unavailableMessage?: string;
-  unavailableTitle?: string;
-}
-
-export interface ProviderModelPickerState {
-  aliases: Record<string, string>;
-  defaultModelId?: string | null;
-  discoveredCount: number;
-  models: ProviderModelPickerModel[];
-  selectedIds: string[];
-}
+const ALL_PROVIDERS_KEY = '';
 
 export interface ProviderModelPickerController {
   refresh(): void;
+  dispose(): void;
 }
 
 export interface ProviderModelPickerOptions {
-  checkCatalogFreshnessWhenCached?: boolean;
   container: HTMLElement;
   emptyCatalogText: string;
-  failedCatalogText: string;
-  getState(): ProviderModelPickerState;
-  initiallyOpen?: boolean;
-  loadCatalog(force: boolean): Promise<'empty' | 'failed' | 'loaded'>;
-  loadCatalogOnRender?: boolean;
+  getState(): ProviderModelCatalogSnapshot;
+  loadCatalog(force: boolean): Promise<void>;
   loadingCatalogText: string;
   modifier: string;
-  onAliasesChange(aliases: Record<string, string>): Promise<void>;
-  onModelSelected?(model: ProviderModelPickerModel): Promise<void>;
-  onSelectedIdsChange(selectedIds: string[]): Promise<void>;
+  onAliasChange(modelId: string, alias: string): Promise<void>;
+  onSelectionChange(change: ProviderModelSelectionChange): Promise<void>;
   providerName: string;
-  searchPlaceholder?: string;
 }
 
 export function renderProviderModelPicker(
   options: ProviderModelPickerOptions,
 ): ProviderModelPickerController {
   const visibleModelsSetting = new Setting(options.container)
-    .setName('Visible models')
-    .setDesc(VISIBLE_MODELS_DESCRIPTION);
+    .setName(t('settings.modelPicker.name'))
+    .setDesc(t('settings.modelPicker.desc'));
   visibleModelsSetting.settingEl.addClass('claudian-provider-model-picker-setting');
 
   const pickerEl = options.container.createDiv({
@@ -78,30 +36,26 @@ export function renderProviderModelPicker(
   });
   let searchQuery = '';
   let providerFilter = ALL_PROVIDERS_KEY;
-  let loadingCatalog = false;
-  let catalogLoadFailed = false;
-  let catalogLoadAttempted = false;
-  let draggedModelId: string | null = null;
-
-  const statusEl = pickerEl.createDiv({ cls: 'claudian-provider-model-picker-status' });
-  statusEl.setAttribute('role', 'status');
-  statusEl.setAttribute('aria-live', 'polite');
+  let disposed = false;
+  const isLoading = () => options.getState().status === 'loading';
+  let renderingSelected = false;
+  const aliasDrafts = new Map<string, string>();
+  const sorter = new LiveListSorter({
+    ignoreSelector: '.claudian-provider-model-picker-selected-controls',
+    onDrop: (modelId, target, placement) => persistSelection({ type: 'move', modelId, target, placement }),
+  });
 
   const summaryEl = pickerEl.createDiv({ cls: 'claudian-provider-model-picker-summary' });
   const selectedEl = pickerEl.createDiv({ cls: 'claudian-provider-model-picker-selected' });
   const catalogEl = pickerEl.createEl('details', { cls: 'claudian-provider-model-picker-catalog' });
-  catalogEl.open = options.initiallyOpen ?? options.getState().selectedIds.length === 0;
+  catalogEl.open = options.getState().selectedIds.length === 0;
 
   const catalogSummaryEl = catalogEl.createEl('summary', {
     cls: 'claudian-provider-model-picker-catalog-summary',
   });
   catalogSummaryEl.createSpan({
-    cls: 'claudian-provider-model-picker-catalog-caret',
-    text: '▸',
-  });
-  catalogSummaryEl.createSpan({
     cls: 'claudian-provider-model-picker-catalog-title',
-    text: 'Browse models',
+    text: t('settings.modelPicker.browse'),
   });
   const catalogSummaryCountEl = catalogSummaryEl.createSpan({
     cls: 'claudian-provider-model-picker-catalog-count',
@@ -112,7 +66,8 @@ export function renderProviderModelPicker(
     cls: 'claudian-provider-model-picker-search',
     type: 'search',
   });
-  searchInput.placeholder = options.searchPlaceholder ?? 'Filter by model, provider, or ID...';
+  searchInput.setAttribute('aria-label', t('settings.modelPicker.filterLabel', { provider: options.providerName }));
+  searchInput.placeholder = t('settings.modelPicker.searchPlaceholder');
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value.trim().toLowerCase();
     renderList();
@@ -121,7 +76,7 @@ export function renderProviderModelPicker(
   const providerSelectEl = controlsEl.createEl('select', {
     cls: 'claudian-provider-model-picker-provider',
   });
-  providerSelectEl.setAttribute('aria-label', 'Filter by provider');
+  providerSelectEl.setAttribute('aria-label', t('settings.modelPicker.providerFilterLabel'));
   providerSelectEl.addEventListener('change', () => {
     providerFilter = providerSelectEl.value;
     renderList();
@@ -129,7 +84,7 @@ export function renderProviderModelPicker(
 
   const catalogActionEl = controlsEl.createEl('button', {
     cls: 'claudian-provider-model-picker-action',
-    text: 'Discover',
+    text: t('settings.modelPicker.discover'),
   });
   catalogActionEl.setAttribute('type', 'button');
   catalogActionEl.addEventListener('click', () => {
@@ -145,53 +100,51 @@ export function renderProviderModelPicker(
       state.models.map(model => model.providerKey).filter((key): key is string => Boolean(key)),
     ).size;
 
-    summaryEl.createSpan({ text: 'Visible: ' });
+    summaryEl.createSpan({ text: t('settings.modelPicker.visible') });
     summaryEl.createSpan({
       cls: 'claudian-provider-model-picker-summary-value',
       text: String(state.selectedIds.length),
     });
     summaryEl.createSpan({
-      text: providerCount > 0
-        ? ` of ${state.discoveredCount} discovered | ${providerCount} ${providerCount === 1 ? 'provider' : 'providers'}`
-        : ` of ${state.discoveredCount} discovered`,
+      text: t('settings.modelPicker.ofDiscovered', { count: state.discoveredCount }) + (
+        providerCount === 0
+          ? ''
+          : providerCount === 1
+          ? t('settings.modelPicker.oneProvider')
+          : t('settings.modelPicker.manyProviders', { count: providerCount })
+      ),
     });
 
     catalogSummaryCountEl.setText(
-      loadingCatalog
-        ? 'Loading models...'
+      isLoading()
+        ? t('settings.modelPicker.loadingModels')
         : state.discoveredCount > 0
-        ? `${state.discoveredCount} available`
-        : 'No models discovered yet',
+        ? t('settings.modelPicker.available', { count: state.discoveredCount })
+        : t('settings.modelPicker.noneDiscovered'),
     );
-    catalogActionEl.disabled = loadingCatalog;
+    catalogActionEl.disabled = isLoading();
     catalogActionEl.setText(
-      loadingCatalog
-        ? 'Loading...'
+      isLoading()
+        ? t('settings.modelPicker.loading')
         : state.discoveredCount > 0
-        ? 'Refresh'
-        : 'Discover',
+        ? t('common.refresh')
+        : t('settings.modelPicker.discover'),
     );
   };
 
   const persistAlias = async (modelId: string, value: string): Promise<void> => {
-    const state = options.getState();
-    const existing = state.aliases[modelId] ?? '';
-    const next = value.trim();
-    if (next === existing) {
-      return;
+    aliasDrafts.set(modelId, value);
+    try {
+      await options.onAliasChange(modelId, value);
+      if (aliasDrafts.get(modelId) === value) aliasDrafts.delete(modelId);
+    } catch {
+      new Notice('Could not save model alias. Try again.');
     }
-
-    const aliases = { ...state.aliases };
-    if (next) {
-      aliases[modelId] = next;
-    } else {
-      delete aliases[modelId];
-    }
-    await options.onAliasesChange(aliases);
     renderSelected();
   };
 
-  const renderSelected = (): void => {
+  const renderSelectedRows = (): void => {
+    sorter.beginRender();
     selectedEl.empty();
     const state = options.getState();
     if (state.selectedIds.length === 0) {
@@ -201,22 +154,20 @@ export function renderProviderModelPicker(
 
     selectedEl.toggleClass('claudian-hidden', false);
     const modelsById = new Map(state.models.map(model => [model.id, model] as const));
-    const defaultModelId = state.defaultModelId === undefined
-      ? state.selectedIds[0]
-      : state.defaultModelId;
+    const defaultModelId = state.defaultModelId;
     const headerEl = selectedEl.createDiv({ cls: 'claudian-provider-model-picker-selected-header' });
     headerEl.createSpan({
       cls: 'claudian-provider-model-picker-selected-label',
-      text: `Selected (${state.selectedIds.length})`,
+      text: t('settings.modelPicker.selected', { count: state.selectedIds.length }),
     });
     const clearAllButton = headerEl.createEl('button', {
       cls: 'claudian-provider-model-picker-selected-clear',
-      text: 'Clear all',
+      text: t('common.clearAll'),
     });
     clearAllButton.setAttribute('type', 'button');
-    clearAllButton.setAttribute('aria-label', `Clear all selected ${options.providerName} models`);
+    clearAllButton.setAttribute('aria-label', t('settings.modelPicker.clearAllLabel', { provider: options.providerName }));
     clearAllButton.addEventListener('click', () => {
-      void persistSelectedIds([]);
+      void persistSelection({ type: 'clear' });
     });
 
     const rowsEl = selectedEl.createDiv({ cls: 'claudian-provider-model-picker-selected-rows' });
@@ -226,39 +177,12 @@ export function renderProviderModelPicker(
         isAvailable: false,
         name: modelId,
       };
-      const defaultLabel = model.aliasPlaceholder
-        ?? (model.providerLabel ? `${model.providerLabel}/${model.name}` : model.name);
+      const defaultLabel = model.providerLabel ? `${model.providerLabel}/${model.name}` : model.name;
       const rowEl = rowsEl.createDiv({ cls: 'claudian-provider-model-picker-selected-row' });
       rowEl.setAttribute('data-model-id', modelId);
       if (model.isAvailable === false) {
         rowEl.classList.add('claudian-provider-model-picker-selected-row--unavailable');
       }
-
-      rowEl.addEventListener('dragover', (event) => {
-        if (!draggedModelId || draggedModelId === modelId) {
-          return;
-        }
-        event.preventDefault();
-        rowEl.classList.add('claudian-provider-model-picker-selected-row--drop-target');
-      });
-      rowEl.addEventListener('dragleave', () => {
-        rowEl.classList.remove('claudian-provider-model-picker-selected-row--drop-target');
-      });
-      rowEl.addEventListener('drop', (event) => {
-        event.preventDefault();
-        rowEl.classList.remove('claudian-provider-model-picker-selected-row--drop-target');
-        const sourceModelId = draggedModelId ?? event.dataTransfer?.getData('text/plain') ?? '';
-        draggedModelId = null;
-        if (!sourceModelId || sourceModelId === modelId) {
-          return;
-        }
-        const targetIndex = options.getState().selectedIds.indexOf(modelId);
-        void persistSelectedIds(reorderProviderModelIds(
-          options.getState().selectedIds,
-          sourceModelId,
-          targetIndex,
-        ));
-      });
 
       const dragHandle = rowEl.createEl('button', {
         cls: 'claudian-provider-model-picker-selected-drag',
@@ -267,22 +191,10 @@ export function renderProviderModelPicker(
       dragHandle.setAttribute('type', 'button');
       dragHandle.setAttribute(
         'aria-label',
-        `Reorder ${defaultLabel}; drag or use the Up and Down Arrow keys`,
+        t('settings.modelPicker.reorderLabel', { model: defaultLabel }),
       );
-      dragHandle.setAttribute('title', 'Drag or use arrow keys to reorder');
-      dragHandle.draggable = state.selectedIds.length > 1;
-      dragHandle.addEventListener('dragstart', (event) => {
-        draggedModelId = modelId;
-        rowEl.classList.add('claudian-provider-model-picker-selected-row--dragging');
-        event.dataTransfer?.setData('text/plain', modelId);
-        if (event.dataTransfer) {
-          event.dataTransfer.effectAllowed = 'move';
-        }
-      });
-      dragHandle.addEventListener('dragend', () => {
-        draggedModelId = null;
-        rowEl.classList.remove('claudian-provider-model-picker-selected-row--dragging');
-      });
+      // Pressing anywhere on the row outside its controls drags it.
+      sorter.attach([rowEl], { id: modelId });
       dragHandle.addEventListener('keydown', (event) => {
         const offset = event.key === 'ArrowUp'
           ? -1
@@ -294,17 +206,7 @@ export function renderProviderModelPicker(
         }
 
         event.preventDefault();
-        const selectedIds = options.getState().selectedIds;
-        const currentIndex = selectedIds.indexOf(modelId);
-        const targetIndex = currentIndex + offset;
-        if (currentIndex < 0 || targetIndex < 0 || targetIndex >= selectedIds.length) {
-          return;
-        }
-        void persistSelectedIds(reorderProviderModelIds(
-          selectedIds,
-          modelId,
-          targetIndex,
-        ));
+        void persistSelection({ type: 'move', modelId, target: offset });
       });
 
       const infoEl = rowEl.createDiv({ cls: 'claudian-provider-model-picker-selected-info' });
@@ -322,7 +224,7 @@ export function renderProviderModelPicker(
       if (modelId === defaultModelId) {
         titleEl.createSpan({
           cls: 'claudian-provider-model-picker-selected-default',
-          text: 'Default',
+          text: t('settings.modelPicker.default'),
         });
       }
       if (model.isAvailable === false && model.unavailableMessage) {
@@ -342,26 +244,33 @@ export function renderProviderModelPicker(
       });
       aliasFieldEl.createSpan({
         cls: 'claudian-provider-model-picker-selected-alias-label',
-        text: 'Alias (optional)',
+        text: t('settings.modelPicker.aliasLabel'),
       });
       const aliasInput = aliasFieldEl.createEl('input', {
         cls: 'claudian-provider-model-picker-selected-alias',
         type: 'text',
       });
       aliasInput.placeholder = defaultLabel;
-      aliasInput.value = state.aliases[model.id] ?? '';
-      aliasInput.setAttribute('aria-label', `Alias for ${defaultLabel}`);
-      aliasInput.title = 'Custom label shown in the model selector. Leave empty to use the default.';
+      aliasInput.value = aliasInput.defaultValue = Object.hasOwn(state.aliases, model.id) ? state.aliases[model.id] : '';
+      aliasInput.value = aliasDrafts.get(model.id) ?? aliasInput.value;
+      aliasInput.setAttribute('aria-label', t('settings.customModelAliases.ariaLabel', { model: defaultLabel }));
+      aliasInput.setAttribute('aria-description', t('settings.customModelAliases.ariaDescription'));
+      aliasInput.addEventListener('input', () => {
+        aliasDrafts.set(model.id, aliasInput.value);
+      });
       aliasInput.addEventListener('blur', () => {
-        void persistAlias(model.id, aliasInput.value);
+        if (!renderingSelected) void persistAlias(model.id, aliasInput.value);
       });
       aliasInput.addEventListener('keydown', (event) => {
+        if (event.isComposing) return;
         if (event.key === 'Enter') {
           event.preventDefault();
           aliasInput.blur();
         } else if (event.key === 'Escape') {
           event.preventDefault();
-          aliasInput.value = options.getState().aliases[model.id] ?? '';
+          const aliases = options.getState().aliases;
+          aliasDrafts.delete(model.id);
+          aliasInput.value = Object.hasOwn(aliases, model.id) ? aliases[model.id] : '';
           aliasInput.blur();
         }
       });
@@ -371,10 +280,41 @@ export function renderProviderModelPicker(
         text: '×',
       });
       removeButton.setAttribute('type', 'button');
-      removeButton.setAttribute('aria-label', `Remove ${defaultLabel}`);
+      removeButton.setAttribute('aria-label', t('settings.modelPicker.removeLabel', { model: defaultLabel }));
       removeButton.addEventListener('click', () => {
-        void persistSelectedIds(options.getState().selectedIds.filter(id => id !== model.id));
+        void persistSelection({ type: 'set', modelId: model.id, selected: false });
       });
+    }
+  };
+
+  const renderSelected = (): void => {
+    if (disposed || sorter.deferRender(renderSelected)) return;
+    // Read current focus at render time, never from an earlier asynchronous action.
+    const active = selectedEl.contains(selectedEl.ownerDocument.activeElement)
+      ? selectedEl.ownerDocument.activeElement as HTMLElement : null;
+    const modelId = active?.closest('[data-model-id]')?.getAttribute('data-model-id');
+    const control = ['alias', 'drag', 'remove', 'clear'].find(kind =>
+      active?.classList.contains(`claudian-provider-model-picker-selected-${kind}`));
+    const input = control === 'alias' ? active as HTMLInputElement : null;
+    const selection = input ? [input.selectionStart, input.selectionEnd, input.selectionDirection] as const : null;
+
+    // Native removal can blur a dirty input; a render must not commit its draft.
+    renderingSelected = true;
+    try {
+      renderSelectedRows();
+      const row = modelId ? [...selectedEl.querySelectorAll<HTMLElement>('[data-model-id]')]
+        .find(element => element.getAttribute('data-model-id') === modelId) : selectedEl;
+      const replacement = control
+        ? row?.querySelector<HTMLElement>(`.claudian-provider-model-picker-selected-${control}`) : null;
+      if (replacement?.isConnected && !disposed) {
+        if (control === 'alias' && selection) {
+          const alias = replacement as HTMLInputElement;
+          alias.setSelectionRange(selection[0], selection[1], selection[2] ?? undefined);
+        }
+        replacement.focus({ preventScroll: true });
+      }
+    } finally {
+      renderingSelected = false;
     }
   };
 
@@ -396,7 +336,7 @@ export function renderProviderModelPicker(
     providerSelectEl.toggleClass('claudian-hidden', providers.size === 0);
     providerSelectEl.empty();
     providerSelectEl.createEl('option', {
-      text: `All providers (${models.length})`,
+      text: t('settings.modelPicker.allProviders', { count: models.length }),
       value: ALL_PROVIDERS_KEY,
     });
     for (const [key, { count, label }] of Array.from(providers.entries())
@@ -413,7 +353,7 @@ export function renderProviderModelPicker(
     providerSelectEl.value = providerFilter;
   };
 
-  const matchesFilter = (model: ProviderModelPickerModel): boolean => {
+  const matchesFilter = (model: ProviderCatalogModel): boolean => {
     if (providerFilter !== ALL_PROVIDERS_KEY && model.providerKey !== providerFilter) {
       return false;
     }
@@ -425,27 +365,34 @@ export function renderProviderModelPicker(
       .some(value => value.toLowerCase().includes(searchQuery));
   };
 
-  const persistSelectedIds = async (selectedIds: string[]): Promise<void> => {
-    await options.onSelectedIdsChange(selectedIds);
+  const persistSelection = async (change: ProviderModelSelectionChange): Promise<void> => {
+    try {
+      await options.onSelectionChange(change);
+    } catch {
+      new Notice('Could not save model selection. Try again.');
+    }
     renderAll();
   };
 
   const renderList = (): void => {
+    const active = listEl.ownerDocument.activeElement;
+    const focusedModelId = active && listEl.contains(active) && active.matches('input[type="checkbox"]')
+      ? (active as HTMLInputElement).value : null;
     listEl.empty();
     const state = options.getState();
     const selectedIds = new Set(state.selectedIds);
     const models = state.models.filter(matchesFilter);
 
     if (models.length === 0) {
+      // The status above owns failed discovery; an empty-catalog hint would imply success.
+      if (state.status === 'failed' && state.models.length === 0) return;
       listEl.createDiv({
         cls: 'claudian-provider-model-picker-empty',
-        text: loadingCatalog
+        text: isLoading()
           ? options.loadingCatalogText
-          : catalogLoadFailed
-          ? options.failedCatalogText
           : state.models.length === 0
           ? options.emptyCatalogText
-          : 'No models match your filter.',
+          : t('settings.modelPicker.noMatch'),
       });
       return;
     }
@@ -456,23 +403,12 @@ export function renderProviderModelPicker(
       if (isSelected) {
         rowEl.classList.add('claudian-provider-model-picker-row--selected');
       }
-      rowEl.title = model.id;
 
       const checkboxEl = rowEl.createEl('input', { type: 'checkbox' });
       checkboxEl.checked = isSelected;
-      const persistSelection = async (): Promise<void> => {
-        const selecting = checkboxEl.checked;
-        const currentIds = options.getState().selectedIds;
-        const nextIds = selecting
-          ? [...currentIds, model.id]
-          : currentIds.filter(id => id !== model.id);
-        await persistSelectedIds(nextIds);
-        if (selecting) {
-          await options.onModelSelected?.(model);
-        }
-      };
+      checkboxEl.value = model.id;
       checkboxEl.addEventListener('change', () => {
-        void persistSelection();
+        void persistSelection({ type: 'set', modelId: model.id, selected: checkboxEl.checked });
       });
 
       const textEl = rowEl.createDiv({ cls: 'claudian-provider-model-picker-row-text' });
@@ -482,8 +418,8 @@ export function renderProviderModelPicker(
         text: model.name,
       });
       const badgeLabel = model.isAvailable === false
-        ? 'Unavailable'
-        : model.catalogBadge ?? model.providerLabel;
+        ? t('settings.modelPicker.unavailable')
+        : model.providerLabel;
       if (badgeLabel) {
         const badgeEl = headerEl.createSpan({
           cls: 'claudian-provider-model-picker-row-badge',
@@ -491,7 +427,6 @@ export function renderProviderModelPicker(
         });
         if (model.isAvailable === false) {
           badgeEl.classList.add('claudian-provider-model-picker-row-badge--unavailable');
-          badgeEl.title = model.unavailableTitle ?? `Configured model not currently reported by ${options.providerName}`;
         }
       }
       textEl.createDiv({
@@ -505,34 +440,14 @@ export function renderProviderModelPicker(
         });
       }
     }
-  };
-
-  const statusMessage = (state: ProviderModelPickerState): string => {
-    if (loadingCatalog) {
-      return options.loadingCatalogText;
-    }
-    if (catalogLoadFailed) {
-      return options.failedCatalogText;
-    }
-    if (!catalogLoadAttempted) {
-      return '';
-    }
-    if (state.discoveredCount <= 0) {
-      return options.emptyCatalogText;
-    }
-    return `Loaded ${state.discoveredCount} ${state.discoveredCount === 1 ? 'model' : 'models'}.`;
-  };
-
-  const renderStatus = (): void => {
-    const message = statusMessage(options.getState());
-    if (statusEl.textContent !== message) {
-      statusEl.setText(message);
+    if (focusedModelId !== null) {
+      [...listEl.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+        .find(checkbox => checkbox.value === focusedModelId)?.focus({ preventScroll: true });
     }
   };
 
   const renderAll = (): void => {
-    catalogEl.setAttribute('aria-busy', String(loadingCatalog));
-    renderStatus();
+    if (disposed) return;
     renderSummary();
     renderSelected();
     renderProviderSelect();
@@ -540,54 +455,17 @@ export function renderProviderModelPicker(
   };
 
   const loadCatalog = async (force: boolean): Promise<void> => {
-    if (
-      loadingCatalog
-      || (
-        !force
-        && !options.checkCatalogFreshnessWhenCached
-        && options.getState().discoveredCount > 0
-      )
-    ) {
-      return;
-    }
-
-    loadingCatalog = true;
-    catalogLoadFailed = false;
-    renderAll();
-    try {
-      await waitForNextPaint(pickerEl);
-      catalogLoadFailed = await options.loadCatalog(force) === 'failed';
-    } catch {
-      catalogLoadFailed = true;
-    } finally {
-      loadingCatalog = false;
-      catalogLoadAttempted = true;
-      renderAll();
-    }
+    if (disposed || isLoading()) return;
+    await options.loadCatalog(force);
   };
 
   renderAll();
-  catalogEl.addEventListener('toggle', () => {
-    if (catalogEl.open) {
-      void loadCatalog(false);
-    }
-  });
-  if (options.loadCatalogOnRender) {
-    void loadCatalog(false);
-  }
-  return { refresh: renderAll };
-}
-
-/**
- * Resolves after two animation frames so the loading state paints before discovery starts.
- * A single frame runs before paint, letting an immediately-resolving load erase the state
- * unseen.
- */
-function waitForNextPaint(element: HTMLElement): Promise<void> {
-  const ownerWindow = element.ownerDocument.defaultView;
-  return new Promise(resolve => {
-    scheduleAnimationFrame(() => {
-      scheduleAnimationFrame(() => resolve(), ownerWindow);
-    }, ownerWindow);
-  });
+  void loadCatalog(false);
+  return {
+    refresh: renderAll,
+    dispose() {
+      disposed = true;
+      sorter.dispose();
+    },
+  };
 }

@@ -13,12 +13,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # PR and push CI runs native WSL suites only for WSL-related changes; the full reusable CI here
+  # runs every WSL suite weekly so a WSL regression outside that selection surfaces within a week.
+  full-ci:
+    if: github.repository == 'YishenTu/claudian'
+    uses: ./.github/workflows/ci.yml
+
   full-platform:
-    name: Full suite (${{ matrix.os }})
+    if: github.repository == 'YishenTu/claudian'
+    name: Full suite (${{ matrix.os }}, ${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            shard: 1/1
+          - os: macos-latest
+            shard: 1/1
+          - os: windows-latest
+            shard: 1/3
+          - os: windows-latest
+            shard: 2/3
+          - os: windows-latest
+            shard: 3/3
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -34,12 +51,39 @@ jobs:
         run: npm ci
 
       - name: Run full test suite
-        run: npm run test
+        id: tests
+        shell: bash
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
+          SCRIPT_SELECTION: ${{ startsWith(matrix.shard, '1/') && 'null' || '[]' }}
+        run: |
+          worker_args=()
+          if [[ "$RUNNER_OS" == "Windows" ]]; then worker_args=(--maxWorkers=4); fi
+          npm run test -- --script-selection "$SCRIPT_SELECTION" "${worker_args[@]}" --shard="$TEST_SHARD" --reporter=default --reporter=json --outputFile=test-results/vitest.json
 
-      - name: Build production plugin
-        run: npm run build
+      - name: Summarize test timings
+        if: always() && steps.tests.outcome != 'skipped'
+        run: node scripts/summarize-vitest-results.mjs test-results/vitest.json test-results/timings
+
+      - name: Upload test timings
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: vitest-full-timings-${{ runner.os }}-${{ strategy.job-index }}
+          path: test-results/timings/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Check shared state with shuffled files and tests
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          SHUFFLE_SEED: ${{ github.run_id }}
+        run: |
+          echo "Vitest shuffle seed: $SHUFFLE_SEED"
+          npm run test:unit -- --sequence.shuffle --sequence.seed="$SHUFFLE_SEED"
 
   open-handles:
+    if: github.repository == 'YishenTu/claudian'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -54,23 +98,5 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Detect Jest lifecycle leaks
+      - name: Detect Vitest lifecycle leaks
         run: npm run check:open-handles
-
-  production-audit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high

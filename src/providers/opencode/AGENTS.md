@@ -1,47 +1,23 @@
-# OpenCode Provider
+# OpenCode constraints
 
-`src/providers/opencode/` adapts OpenCode through Agent Client Protocol over an `opencode acp` subprocess.
+## Verification
 
-## Dependency Boundary
+- Verify changes to the undocumented plugin tool bridge against a real installed `opencode serve` with an isolated database and fake LLM; mocks cannot establish native registration or caller identity.
 
-- ACP transport, session, and interaction mechanics may be shared. OpenCode launch artifacts, config layering, database semantics, modes, tools, agents, and metadata policy remain provider-owned.
-- Managed launch files live under `.claudian/opencode/`; user OpenCode config and the native history database remain outside Claudian ownership.
+## Native storage and discovery
 
-## Ownership
+- Preserve the conversation's trusted database path across session updates until a typed history/environment transition replaces it. Recovery locators cannot become live bindings.
+- Only OpenCode v2 runs; any other installed major is rejected. Claudian records carry no native version, and only `opencode serve` decides whether a session exists, never OpenCode's storage directly.
+- A recorded database never silently moves. History, model recovery, forks and execution resolve it through one policy (`OpencodeBindingDatabase`) that may refuse access (missing file, or neither in a trusted data root nor the configured `OPENCODE_DB`) but never rewrites the locator; only a binding without one, or with no session left to locate, starts on the current database.
+- Execution refuses to resume or fork on a refused database before launching any server: a resume reports the session missing and keeps the binding with its recorded database, and a deferred fork fails with its source kept.
+- A missing or refused session keeps its locator (live binding or previous session) so it reads again once accessible or migrated; retired sessions are read only from their recorded database.
+- Model/command probes may query native catalog endpoints with the native database to retain saved credentials, but must never create a session. Discovery must not create a real chat session for history-backed conversations lacking a native binding.
+- Environment/CLI fingerprint changes fence discovery publication; keep model catalog rows until explicit refresh. They keep every binding and let old native work and cleanup drain before retiring its server; a binding without a recorded database resumes against the current one. Previous sessions written by earlier versions stay recovery-only.
+- OpenCode keeps saved credentials in its native database, so executions that request in-memory storage run against the native database and delete their native session on disposal.
 
-| Component or area | Owns |
-| --- | --- |
-| `OpencodeExecutionSession` | Provider execution binding, request lifecycle, normalized events, provider snapshots, and recovery |
-| `OpencodeAcpSessionKernel` | Managed ACP process, native session, config options, file requests, and working-directory enforcement |
-| `OpencodeMetadataService` | Detached model and command metadata probes plus current-device discovery snapshots |
-| `history/` | Read-only SQLite history discovery, replay projection, and historical model recovery |
-| `OpencodeAgentStorage` | Claudian-supported parsing and serialization of vault OpenCode agent definitions |
-| `runtime/` | Managed config/system-prompt artifacts, environment construction, and path resolution |
+## Runtime, turns, and tools
 
-## Protocol Rules
-
-- Live output comes from ACP session notifications and is normalized through `AcpSessionUpdateNormalizer` plus OpenCode tool normalization.
-- History hydration reads OpenCode's native SQLite database.
-- Historical selected-model recovery reads the session row's stored provider/model identifiers from the trusted database path. Preserve the raw historical selection even when it is no longer in the current model catalog, and never promote a recovery-only locator into a live ACP binding.
-- `providerState.databasePath` preserves the database used for a conversation until a typed history or environment transition replaces it. Keep it when building session updates.
-- File requests are resolved and permission-checked against the kernel's configured vault working directory; do not recreate path policy in feature code.
-
-## Launch and Settings
-
-- `prepareOpencodeLaunchArtifacts()` writes managed config and system prompt files under `.claudian/opencode/`.
-- Preserve user OpenCode config by loading `OPENCODE_CONFIG` and layering Claudian-managed agent config over it.
-- Runtime fingerprint changes invalidate OpenCode sessions. The fingerprint includes `OPENCODE_CONFIG`, `OPENCODE_DB`, `OPENCODE_DISABLE_PROJECT_CONFIG`, `XDG_DATA_HOME`, `PATH`, and explicit/host CLI-path inputs.
-- OpenCode mode IDs map to shared permission modes. Keep this mapping in `modes.ts`, not feature code.
-
-## Commands and Agents
-
-- Runtime commands are read from the OpenCode session and exposed through `OpencodeCommandCatalog`.
-- Command discovery warmup for blank tabs should use the isolated metadata database, not a persisted conversation session.
-- Do not let command discovery create a real session for history-backed conversations that have messages but no provider session yet.
-- OpenCode agent definition parsing and serialization stays in `OpencodeAgentStorage`.
-
-## Gotchas
-
-- File read/write permission requests may target paths outside the session working directory. Preserve the existing approval mapping and path checks.
-- SQLite reading uses `OpencodeSqliteReader` fallbacks because runtime environments may not expose the same SQLite API.
-- OpenCode metadata warmup intentionally uses an in-memory or metadata database to avoid binding tab state to discovery work.
+- Managed launch artifacts may layer over user configuration, never replace it.
+- Consumers may share a process for a compatible environment and persistent database, including auxiliary sessions. Sessions still own cancellation and interactions independently; in-memory execution and different database bindings require separate processes. Dynamic system instructions must use distinct agent definitions, never mutate an agent used by another session.
+- Steers enter the native session inbox and are accepted only on inbox delivery, after the submitted prompt's own user boundary; the requested run stays open until each admitted steer is delivered or recalled. Interrupts leave undelivered inbox items queued, so any path that ends the run must recall them.
+- Session tools use a module plugin folder in private managed storage; the native tool API requires `codemode: false` for direct tools. Keep the per-process call route outside the server-sharing key. Resolve native callers through kernel ownership, including children; a child must never inherit a later run's tool policy or cancellation lifetime. Auxiliary agents retain their deny-all policy.

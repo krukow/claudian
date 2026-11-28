@@ -1,8 +1,11 @@
-import { Setting } from 'obsidian';
+import { Notice } from 'obsidian';
+
+import { AccessibleSetting } from '@/shared/settings/AccessibleSetting';
 
 import { getEnvironmentReviewKeysForScope } from '../../core/providers/providerEnvironment';
 import type { ProviderHost } from '../../core/providers/ProviderHost';
 import type { EnvironmentScope } from '../../core/types/settings';
+import { refreshCLIInstallations } from './CLIInstallationSetting';
 import { EnvSnippetManager } from './EnvSnippetManager';
 
 interface EnvironmentSettingsSectionOptions {
@@ -13,7 +16,6 @@ interface EnvironmentSettingsSectionOptions {
   name: string;
   desc: string;
   placeholder: string;
-  renderCustomContextLimits?: (container: HTMLElement) => void;
 }
 
 export function renderEnvironmentSettingsSection(
@@ -27,12 +29,15 @@ export function renderEnvironmentSettingsSection(
     name,
     desc,
     placeholder,
-    renderCustomContextLimits,
   } = options;
 
   if (heading) {
-    new Setting(container).setName(heading).setHeading();
+    new AccessibleSetting(container).setName(heading).setHeading();
   }
+
+  const refreshInstallations = (): void => {
+    refreshCLIInstallations(container.closest('.claudian-settings') ?? container);
+  };
 
   let envTextarea: HTMLTextAreaElement | null = null;
   const reviewEl = container.createDiv({
@@ -51,9 +56,10 @@ export function renderEnvironmentSettingsSection(
     reviewEl.toggleClass('claudian-hidden', false);
   };
 
-  new Setting(container)
+  new AccessibleSetting(container)
     .setName(name)
     .setDesc(desc)
+    .setClass('claudian-settings-textarea')
     .addTextArea((text) => {
       text
         .setPlaceholder(placeholder)
@@ -61,13 +67,18 @@ export function renderEnvironmentSettingsSection(
       text.inputEl.rows = 6;
       text.inputEl.cols = 50;
       text.inputEl.addClass('claudian-settings-env-textarea');
+      text.inputEl.setAttribute('aria-label', name);
       text.inputEl.dataset.envScope = scope;
       text.inputEl.addEventListener('input', () => updateReviewWarning());
       text.inputEl.addEventListener('blur', () => {
         void (async (): Promise<void> => {
-          await plugin.applyEnvironmentVariables(scope, text.inputEl.value);
-          renderCustomContextLimits?.(contextLimitsContainer);
-          updateReviewWarning();
+          try {
+            await plugin.applyEnvironmentVariables(scope, text.inputEl.value);
+            refreshInstallations();
+            updateReviewWarning();
+          } catch {
+            new Notice('Could not complete environment update.');
+          }
         })();
       });
       envTextarea = text.inputEl;
@@ -75,11 +86,8 @@ export function renderEnvironmentSettingsSection(
 
   updateReviewWarning();
 
-  const contextLimitsContainer = container.createDiv({ cls: 'claudian-context-limits-container' });
-  renderCustomContextLimits?.(contextLimitsContainer);
-
   const envSnippetsContainer = container.createDiv({ cls: 'claudian-env-snippets-container' });
   new EnvSnippetManager(envSnippetsContainer, plugin, scope, () => {
-    renderCustomContextLimits?.(contextLimitsContainer);
+    refreshInstallations();
   });
 }

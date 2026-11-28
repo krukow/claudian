@@ -1,31 +1,49 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import type { ExecutionTarget } from '@/core/process/execution-target/types';
+import { copyProviderHistoryState } from '@/core/providers/providerHistory';
+import { readFileRevision } from '@/utils/fileRevision';
+
 import { mergePersistedProviderState } from '../../../core/providers/providerState';
 import type {
   ProviderConversationHistoryService,
-  ProviderHistoryPathContext,
+  ProviderHistoryInput,
+  ProviderHistoryState,
+  ProviderHistoryUpdate,
 } from '../../../core/providers/types';
-import type { ChatMessage, Conversation } from '../../../core/types';
+import type { ChatMessage } from '../../../core/types';
+import { decodePiConfig } from '../config';
+import { findPiModel } from '../models';
+import { piHostPath } from '../runtime/piTargetPaths';
 import {
-  addPiPreviousSession,
   buildPersistedPiState,
-  clearPiResumeState,
   getPiState,
   type PiPreviousSession,
 } from '../types';
+import { PiHistoryContextResolver } from './PiHistoryContextResolver';
 import {
   isPiSessionPathReference,
+  type PiHistoryPathContext,
+  resolvePiHistoryTarget,
   resolvePiSessionFileHint,
 } from './PiHistoryPathResolver';
 import {
+  followPiLeafAppends,
+  type ParsedPiSessionEntries,
   parsePiSessionContent,
-  parsePiSessionEntries,
   parsePiSessionModel,
+  PI_VIRTUAL_MODEL_API,
+  readPiSessionEntries,
   readPiSessionHeader,
+  resolvePiForkCheckpoint,
+  resolvePiTreeCursor,
 } from './PiHistoryStore';
 
 const PI_PROVIDER_STATE_KEYS = [
+  'bindingRetired', // Retired marker written by earlier versions; dropped on the next write.
+  'treeCursor',
+  'treeSelections',
   'forkSource',
   'forkSourceSessionFile',
   'leafEntryId',
@@ -36,9 +54,9 @@ const PI_PROVIDER_STATE_KEYS = [
 ] as const;
 
 export class PiConversationHistoryService implements ProviderConversationHistoryService {
-  private hydratedKeys = new Map<string, string>();
+  private readonly contextResolver = new PiHistoryContextResolver();
 
-  hasConversationModelRecoverySource(conversation: Conversation): boolean {
+  hasConversationModelRecoverySource(conversation: ProviderHistoryInput): boolean {
     const state = getPiState(conversation.providerState);
     return !!(
       state.sessionFile
@@ -50,10 +68,11 @@ export class PiConversationHistoryService implements ProviderConversationHistory
   }
 
   async recoverConversationModelSelection(
-    conversation: Conversation,
+    conversation: ProviderHistoryInput,
     vaultPath: string | null,
-    pathContext?: ProviderHistoryPathContext,
+    pathContext?: PiHistoryPathContext,
   ): Promise<string | null> {
+    if (pathContext) pathContext = await this.contextResolver.resolve(vaultPath, pathContext);
     const state = getPiState(conversation.providerState);
     const isPendingFork = this.isPendingForkConversation(conversation);
     const sessionId = isPendingFork
@@ -68,23 +87,31 @@ export class PiConversationHistoryService implements ProviderConversationHistory
     if (!sessionFile) return null;
 
     try {
-      return parsePiSessionModel(
-        await fs.readFile(sessionFile, 'utf8'),
-        isPendingFork ? state.forkSource!.resumeAt : state.leafEntryId,
-      );
+      const content = await readPiSessionEntries(sessionFile);
+      const cursor = state.treeCursor ? resolvePiTreeCursor(content.entries, state.treeCursor) : undefined;
+      // The same leaf hydration shows: a turn leaf follows turns other Pi clients appended to it.
+      const leafEntryId = cursor ? cursor.leafId
+        : state.leafEntryId ? followPiLeafAppends(content.entries, state.leafEntryId) : state.leafEntryId;
+      const { discoveredModels } = decodePiConfig(pathContext?.config ?? {}, { referencedModelIds: [] });
+      const isVirtualModel = (encodedId: string) => findPiModel({ discoveredModels }, encodedId)?.api === PI_VIRTUAL_MODEL_API;
+      return parsePiSessionModel(content, isPendingFork ? state.forkSource!.resumeAt : leafEntryId, isVirtualModel);
     } catch {
       return null;
     }
   }
 
   async hydrateConversationHistory(
-    conversation: Conversation,
+    input: ProviderHistoryInput,
     vaultPath: string | null,
-    pathContext?: ProviderHistoryPathContext,
-  ): Promise<void> {
+    pathContext?: PiHistoryPathContext,
+  ): Promise<ProviderHistoryUpdate> {
+    const conversation = copyProviderHistoryState(input);
     const state = getPiState(conversation.providerState);
+    if (!state.sessionId && !conversation.sessionId && !state.sessionFile && !state.forkSource && !state.previousSessions?.length) return conversation;
+    if (pathContext) pathContext = await this.contextResolver.resolve(vaultPath, pathContext);
+    const executionTarget = pathContext ? resolvePiHistoryTarget(vaultPath, pathContext) : undefined;
     if (this.isPendingForkConversation(conversation)) {
-      const sourceSessionFile = await this.resolvePreviousSessionFile(
+      const sourceSessionFile = await this.#resolvePreviousSessionFile(
         {
           leafEntryId: state.forkSource!.resumeAt,
           sessionFile: state.forkSourceSessionFile,
@@ -94,38 +121,36 @@ export class PiConversationHistoryService implements ProviderConversationHistory
         pathContext,
         true,
       );
-      this.replaceResolvedPath(
+      this.#replaceResolvedPath(
         conversation,
         'forkSourceSessionFile',
         state.forkSourceSessionFile,
         sourceSessionFile,
+        executionTarget,
       );
       if (conversation.messages.length > 0) {
-        return;
+        return conversation;
       }
       if (!sourceSessionFile) {
-        this.hydratedKeys.delete(conversation.id);
-        return;
+        return conversation;
       }
 
       try {
-        const content = await fs.readFile(sourceSessionFile, 'utf-8');
+        const content = await readPiSessionEntries(sourceSessionFile);
         const messages = parsePiSessionContent(content, {
-          leafEntryId: state.forkSource!.resumeAt,
+          leafEntryId: resolvePiForkCheckpoint(content.entries, state.forkSource!.resumeAt),
           requireLeafEntryId: true,
           syntheticIdNamespace: sourceSessionFile,
         });
         if (messages.length === 0) {
-          this.hydratedKeys.delete(conversation.id);
-          return;
+          return conversation;
         }
 
         conversation.messages = messages;
-        this.hydratedKeys.set(conversation.id, `fork::${sourceSessionFile}::${state.forkSource!.resumeAt}`);
       } catch {
-        this.hydratedKeys.delete(conversation.id);
+        // Retain the existing history when a native transcript cannot be read.
       }
-      return;
+      return conversation;
     }
 
     const currentSession: PiPreviousSession = {
@@ -146,8 +171,7 @@ export class PiConversationHistoryService implements ProviderConversationHistory
         : []),
     ];
     if (sources.length === 0) {
-      this.hydratedKeys.delete(conversation.id);
-      return;
+      return conversation;
     }
 
     const resolvedSources: Array<{
@@ -159,7 +183,7 @@ export class PiConversationHistoryService implements ProviderConversationHistory
     }> = [];
     for (const item of sources) {
       const sessionFile = item.kind === 'previous'
-        ? await this.resolvePreviousSessionFile(
+        ? await this.#resolvePreviousSessionFile(
           item.source,
           vaultPath,
           pathContext,
@@ -171,11 +195,12 @@ export class PiConversationHistoryService implements ProviderConversationHistory
           pathContext,
         );
       if (item.kind === 'current') {
-        this.replaceResolvedPath(
+        this.#replaceResolvedPath(
           conversation,
           'sessionFile',
           item.source.sessionFile,
           sessionFile,
+          executionTarget,
         );
       }
       if (sessionFile) {
@@ -189,27 +214,43 @@ export class PiConversationHistoryService implements ProviderConversationHistory
       }
     }
     if (resolvedSources.length === 0) {
-      this.hydratedKeys.delete(conversation.id);
-      return;
+      return conversation;
     }
 
-    const hydrationKey = JSON.stringify(resolvedSources);
-    if (
-      conversation.messages.length > 0
-      && this.hydratedKeys.get(conversation.id) === hydrationKey
-    ) {
-      return;
-    }
+
 
     const messages: ChatMessage[] = [];
+    let readCurrent = false;
     for (const source of resolvedSources) {
+      let content: ParsedPiSessionEntries;
       try {
-        const content = await fs.readFile(source.sessionFile, 'utf-8');
+        content = await readPiSessionEntries(source.sessionFile);
+      } catch (error) {
+        // Previous segments may be unavailable; an unreadable current transcript must surface.
+        if (source.kind === 'current' && !isMissingFileError(error)) throw error;
+        continue;
+      }
+      try {
+        const cursor = source.kind === 'current' && state.treeCursor
+          ? resolvePiTreeCursor(content.entries, state.treeCursor) : undefined;
+        // An explicit branch selection keeps its cursor rules; a turn leaf follows turns other Pi clients append.
+        const leafEntryId = !cursor && source.kind === 'current' && source.leafEntryId
+          ? followPiLeafAppends(content.entries, source.leafEntryId) : source.leafEntryId;
         const sourceMessages = parsePiSessionContent(content, {
-          leafEntryId: source.leafEntryId,
-          requireLeafEntryId: source.kind === 'previous' && !!source.leafEntryId,
+          leafEntryId: cursor ? cursor.leafId : leafEntryId,
+          includeBranches: source.kind === 'current',
+          requireLeafEntryId: !!source.leafEntryId || !!state.treeCursor,
           syntheticIdNamespace: source.sessionFile,
         });
+        if (source.kind === 'current') readCurrent = true;
+        if (leafEntryId !== source.leafEntryId) {
+          conversation.providerState = { ...conversation.providerState, leafEntryId };
+        }
+        if (cursor) {
+          conversation.providerState = { ...conversation.providerState, treeCursor: cursor };
+          if (cursor.leafId === null) delete conversation.providerState.leafEntryId;
+          else conversation.providerState.leafEntryId = cursor.leafId;
+        }
         messages.push(...sourceMessages);
         if (
           source.kind === 'previous'
@@ -217,7 +258,7 @@ export class PiConversationHistoryService implements ProviderConversationHistory
           && source.index !== undefined
           && source.sessionFile !== source.persistedPath
         ) {
-          this.replacePreviousSessionPath(
+          this.#replacePreviousSessionPath(
             conversation,
             source.index,
             source.sessionFile,
@@ -227,16 +268,34 @@ export class PiConversationHistoryService implements ProviderConversationHistory
         // One unavailable segment must not hide the remaining replayable history.
       }
     }
-    if (messages.length === 0) {
-      this.hydratedKeys.delete(conversation.id);
-      return;
+    if (messages.length === 0 && !readCurrent) {
+      return conversation;
     }
 
     conversation.messages = dedupeMessages(messages);
-    this.hydratedKeys.set(conversation.id, hydrationKey);
+    return conversation;
   }
 
-  resolveSessionIdForConversation(conversation: Conversation | null): string | null {
+  /** Revision of the live session file; previous sessions are frozen and pending forks have none. */
+  async readNativeHistoryRevision(
+    conversation: ProviderHistoryInput,
+    vaultPath: string | null,
+    pathContext?: PiHistoryPathContext,
+  ): Promise<string | null> {
+    if (this.isPendingForkConversation(conversation)) return null;
+    const state = getPiState(conversation.providerState);
+    const sessionId = state.sessionId ?? conversation.sessionId;
+    if (!state.sessionFile && !sessionId) return null;
+    try {
+      if (pathContext) pathContext = await this.contextResolver.resolve(vaultPath, pathContext);
+      const sessionFile = resolvePiSessionFileHint(state.sessionFile, sessionId, vaultPath, pathContext);
+      return sessionFile ? await readFileRevision(sessionFile) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  resolveSessionIdForConversation(conversation: ProviderHistoryInput | null): string | null {
     const state = getPiState(conversation?.providerState);
     return state.sessionFile
       ?? state.sessionId
@@ -246,59 +305,7 @@ export class PiConversationHistoryService implements ProviderConversationHistory
       ?? null;
   }
 
-  async resolveMissingConversationSession(
-    conversation: Conversation,
-    _vaultPath: string | null,
-    missingProviderSessionId?: string,
-  ): Promise<'delete' | 'reset' | 'preserve'> {
-    const state = getPiState(conversation.providerState);
-    const currentTarget = state.sessionFile
-      ?? state.sessionId
-      ?? conversation.sessionId
-      ?? null;
-    if (
-      !missingProviderSessionId
-      || !currentTarget
-      || missingProviderSessionId !== currentTarget
-    ) {
-      return 'preserve';
-    }
-
-    const hasFallbackTarget = Boolean(
-      (state.sessionFile && state.sessionFile !== currentTarget)
-      || (state.sessionId && state.sessionId !== currentTarget)
-      || (conversation.sessionId && conversation.sessionId !== currentTarget),
-    );
-    if (!hasFallbackTarget) {
-      clearPiResumeState(conversation);
-    } else {
-      const providerState = { ...(conversation.providerState ?? {}) };
-      providerState.previousSessions = addPiPreviousSession(
-        state.previousSessions,
-        {
-          ...(state.leafEntryId ? { leafEntryId: state.leafEntryId } : {}),
-          ...(state.sessionFile === currentTarget
-            ? { sessionFile: state.sessionFile }
-            : {}),
-          ...(state.sessionId === currentTarget
-            ? { sessionId: state.sessionId }
-            : conversation.sessionId === currentTarget
-              ? { sessionId: conversation.sessionId }
-              : {}),
-        },
-      );
-      if (state.sessionFile === currentTarget) delete providerState.sessionFile;
-      if (state.sessionId === currentTarget) delete providerState.sessionId;
-      if (conversation.sessionId === currentTarget) conversation.sessionId = null;
-      conversation.providerState = Object.keys(providerState).length > 0
-        ? providerState
-        : undefined;
-    }
-    this.hydratedKeys.delete(conversation.id);
-    return 'reset';
-  }
-
-  isPendingForkConversation(_conversation: Conversation): boolean {
+  isPendingForkConversation(_conversation: ProviderHistoryInput): boolean {
     const state = getPiState(_conversation.providerState);
     return !!state.forkSource && !state.sessionId && !state.sessionFile && !_conversation.sessionId;
   }
@@ -308,8 +315,9 @@ export class PiConversationHistoryService implements ProviderConversationHistory
     resumeAt: string,
     sourceProviderState?: Record<string, unknown>,
     vaultPath: string | null = null,
-    pathContext?: ProviderHistoryPathContext,
+    pathContext?: PiHistoryPathContext,
   ): Promise<Record<string, unknown>> {
+    if (pathContext) pathContext = await this.contextResolver.resolve(vaultPath, pathContext);
     const sourceState = getPiState(sourceProviderState);
     const candidates: PiForkSourceCandidate[] = [];
     const addCandidate = (source: PiPreviousSession, sessionFile: string | null): void => {
@@ -340,7 +348,7 @@ export class PiConversationHistoryService implements ProviderConversationHistory
       };
       addCandidate(
         pendingSource,
-        await this.resolvePreviousSessionFile(
+        await this.#resolvePreviousSessionFile(
           pendingSource,
           vaultPath,
           pathContext,
@@ -351,10 +359,13 @@ export class PiConversationHistoryService implements ProviderConversationHistory
     for (const source of [...(sourceState.previousSessions ?? [])].reverse()) {
       addCandidate(
         source,
-        await this.resolvePreviousSessionFile(source, vaultPath, pathContext),
+        await this.#resolvePreviousSessionFile(source, vaultPath, pathContext),
       );
     }
     const dedupedCandidates = dedupeForkSources(candidates);
+    if (dedupedCandidates.length === 0 && pathContext && resolvePiHistoryTarget(vaultPath, pathContext).method === 'wsl') {
+      throw new Error('Cannot fork Pi session: the source file is unavailable in the current WSL store.');
+    }
     const matchingSource = await findForkSourceContainingCheckpoint(dedupedCandidates, resumeAt)
       ?? dedupedCandidates[0]
       ?? { sessionId: sourceSessionId };
@@ -367,7 +378,7 @@ export class PiConversationHistoryService implements ProviderConversationHistory
   }
 
   buildPersistedProviderState(
-    conversation: Conversation,
+    conversation: ProviderHistoryInput,
   ): Record<string, unknown> | undefined {
     return mergePersistedProviderState(
       conversation.providerState,
@@ -378,22 +389,18 @@ export class PiConversationHistoryService implements ProviderConversationHistory
     );
   }
 
-  private replaceResolvedPath(
-    conversation: Conversation,
+  #replaceResolvedPath(
+    conversation: ProviderHistoryState,
     field: 'forkSourceSessionFile' | 'sessionFile',
     persistedPath: string | undefined,
     resolvedPath: string | null,
+    executionTarget?: ExecutionTarget,
   ): void {
-    if (!persistedPath || persistedPath === resolvedPath) {
+    // An unresolved path stays recorded: history reads never change the binding.
+    if (!persistedPath || !resolvedPath || persistedPath === resolvedPath) {
       return;
     }
-
-    const nextState = { ...getPiState(conversation.providerState) };
-    if (resolvedPath) {
-      nextState[field] = resolvedPath;
-    } else {
-      delete nextState[field];
-    }
+    const nextState = { ...getPiState(conversation.providerState), [field]: resolvedPath };
     conversation.providerState = mergePersistedProviderState(
       conversation.providerState,
       PI_PROVIDER_STATE_KEYS,
@@ -401,10 +408,10 @@ export class PiConversationHistoryService implements ProviderConversationHistory
     );
   }
 
-  private async resolvePreviousSessionFile(
+  async #resolvePreviousSessionFile(
     source: PiPreviousSession,
     vaultPath: string | null,
-    pathContext?: ProviderHistoryPathContext,
+    pathContext?: PiHistoryPathContext,
     preferResolvedPath = false,
   ): Promise<string | null> {
     const resolved = resolvePiSessionFileHint(
@@ -419,24 +426,25 @@ export class PiConversationHistoryService implements ProviderConversationHistory
     if (
       preferResolvedPath
       && resolved
-      && await isMatchingArchivedPiSession(resolved, source, vaultPath)
+      && await isMatchingArchivedPiSession(resolved, source, vaultPath, pathContext)
     ) {
       return resolved;
     }
     if (
-      source.sessionFile
-      && await isMatchingArchivedPiSession(source.sessionFile, source, vaultPath)
+      (!pathContext || resolvePiHistoryTarget(vaultPath, pathContext).method !== 'wsl')
+      && source.sessionFile
+      && await isMatchingArchivedPiSession(source.sessionFile, source, vaultPath, pathContext)
     ) {
       return source.sessionFile;
     }
-    if (resolved && await isMatchingArchivedPiSession(resolved, source, vaultPath)) {
+    if (resolved && await isMatchingArchivedPiSession(resolved, source, vaultPath, pathContext)) {
       return resolved;
     }
     return null;
   }
 
-  private replacePreviousSessionPath(
-    conversation: Conversation,
+  #replacePreviousSessionPath(
+    conversation: ProviderHistoryState,
     index: number,
     sessionFile: string,
   ): void {
@@ -477,8 +485,8 @@ async function findForkSourceContainingCheckpoint(
 ): Promise<PiForkSourceCandidate | null> {
   for (const candidate of candidates) {
     try {
-      const content = await fs.readFile(candidate.sessionFile!, 'utf-8');
-      if (parsePiSessionEntries(content).entries.some(entry => entry.id === resumeAt)) {
+      const content = await readPiSessionEntries(candidate.sessionFile!);
+      if (content.entries.some(entry => entry.id === resumeAt)) {
         return candidate;
       }
     } catch {
@@ -486,6 +494,10 @@ async function findForkSourceContainingCheckpoint(
     }
   }
   return null;
+}
+
+function isMissingFileError(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT';
 }
 
 function getLastPreviousSessionTarget(
@@ -510,6 +522,7 @@ async function isMatchingArchivedPiSession(
   sessionFile: string,
   source: PiPreviousSession,
   vaultPath: string | null,
+  pathContext?: PiHistoryPathContext,
 ): Promise<boolean> {
   const header = await readPiSessionHeader(sessionFile);
   if (!header) {
@@ -533,7 +546,8 @@ async function isMatchingArchivedPiSession(
     return false;
   }
 
-  return await resolveRealPath(header.cwd) === await resolveRealPath(vaultPath);
+  const target = pathContext ? resolvePiHistoryTarget(vaultPath, pathContext) : undefined;
+  return await resolveRealPath(piHostPath(header.cwd, target)) === await resolveRealPath(vaultPath);
 }
 
 async function resolveRealPath(value: string): Promise<string> {

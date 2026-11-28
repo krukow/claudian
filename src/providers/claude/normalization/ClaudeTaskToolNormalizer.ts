@@ -19,9 +19,11 @@ interface StoredTask extends TodoItem {
 interface TaskCallState {
   rawName: ClaudeTaskToolName;
   rawInput: Record<string, unknown>;
+  settled?: boolean;
   taskKey?: string;
   updateTaskId?: string;
   updateTaskBefore?: StoredTask;
+  updateTaskAfter?: StoredTask;
 }
 
 export interface NormalizedClaudeTaskToolCall {
@@ -38,8 +40,9 @@ export interface ClaudeTaskToolResultOptions {
 }
 
 /**
- * Reduces Claude Code's incremental task tools into the full-list TodoWrite
- * snapshots consumed by the provider-neutral chat UI.
+ * Reduces the incremental task tools recorded in Claude Code transcripts into the full-list
+ * TodoWrite snapshots consumed by the provider-neutral chat UI. Live sessions disallow these
+ * tools (`DISABLED_BUILTIN_TASK_TOOLS`), so only history replay uses this.
  */
 export class ClaudeTaskToolNormalizer {
   private readonly calls = new Map<string, TaskCallState>();
@@ -52,22 +55,22 @@ export class ClaudeTaskToolNormalizer {
   ): NormalizedClaudeTaskToolCall | null {
     if (!isClaudeTaskToolName(rawName)) return null;
 
-    const call = this.getOrCreateCall(toolCallId, rawName);
+    const call = this.#getOrCreateCall(toolCallId, rawName);
     call.rawInput = { ...rawInput };
 
     switch (rawName) {
       case 'TaskCreate':
-        this.applyCreate(toolCallId, call, rawInput);
+        this.#applyCreate(toolCallId, call, rawInput);
         break;
       case 'TaskUpdate':
-        this.applyUpdate(call, rawInput);
+        this.#applyUpdate(call, rawInput);
         break;
       case 'TaskGet':
       case 'TaskList':
         break;
     }
 
-    return this.buildNormalizedCall(call);
+    return this.#buildNormalizedCall(call);
   }
 
   normalizeToolResult(
@@ -87,33 +90,29 @@ export class ClaudeTaskToolNormalizer {
         if (failed) {
           if (call.taskKey) this.tasks.delete(call.taskKey);
         } else {
-          this.bindCreatedTask(call, effectiveOutput, options.fallbackContent);
+          this.#bindCreatedTask(call, effectiveOutput, options.fallbackContent);
         }
         break;
       case 'TaskUpdate':
         if (failed) {
-          this.restoreUpdate(call);
+          this.#restoreUpdate(call);
         } else {
-          this.applyAuthoritativeUpdate(call, outputRecord);
+          this.#applyAuthoritativeUpdate(call, outputRecord);
         }
         break;
       case 'TaskList':
-        if (!failed) this.applyTaskList(outputRecord);
+        if (!failed) this.#applyTaskList(outputRecord);
         break;
       case 'TaskGet':
-        if (!failed) this.applyTaskGet(call, outputRecord);
+        if (!failed) this.#applyTaskGet(call, outputRecord);
         break;
     }
 
-    return this.buildNormalizedCall(call, effectiveOutput);
+    call.settled = true;
+    return this.#buildNormalizedCall(call, effectiveOutput);
   }
 
-  reset(): void {
-    this.calls.clear();
-    this.tasks.clear();
-  }
-
-  private getOrCreateCall(toolCallId: string, rawName: ClaudeTaskToolName): TaskCallState {
+  #getOrCreateCall(toolCallId: string, rawName: ClaudeTaskToolName): TaskCallState {
     const existing = this.calls.get(toolCallId);
     if (existing?.rawName === rawName) return existing;
 
@@ -125,7 +124,7 @@ export class ClaudeTaskToolNormalizer {
     return call;
   }
 
-  private applyCreate(
+  #applyCreate(
     toolCallId: string,
     call: TaskCallState,
     input: Record<string, unknown>,
@@ -144,13 +143,13 @@ export class ClaudeTaskToolNormalizer {
     });
   }
 
-  private applyUpdate(call: TaskCallState, input: Record<string, unknown>): void {
+  #applyUpdate(call: TaskCallState, input: Record<string, unknown>): void {
     const taskId = readNonEmptyString(input.taskId);
     if (!taskId) return;
 
     if (call.updateTaskId !== taskId) {
       call.updateTaskId = taskId;
-      call.updateTaskBefore = cloneTask(this.tasks.get(taskId));
+      call.updateTaskBefore = this.tasks.get(taskId);
     }
 
     const before = call.updateTaskBefore;
@@ -158,21 +157,24 @@ export class ClaudeTaskToolNormalizer {
 
     const status = readTaskUpdateStatus(input.status);
     if (status === 'deleted') {
+      call.updateTaskAfter = undefined;
       this.tasks.delete(taskId);
       return;
     }
 
     const subject = readNonEmptyString(input.subject);
     const activeForm = readNonEmptyString(input.activeForm);
-    this.tasks.set(taskId, {
+    const updated = {
       ...before,
       ...(subject ? { content: subject } : {}),
       ...(activeForm ? { activeForm } : {}),
       ...(status ? { status } : {}),
-    });
+    };
+    call.updateTaskAfter = updated;
+    this.tasks.set(taskId, updated);
   }
 
-  private bindCreatedTask(
+  #bindCreatedTask(
     call: TaskCallState,
     output: unknown,
     fallbackContent?: string,
@@ -194,20 +196,20 @@ export class ClaudeTaskToolNormalizer {
       id: taskId,
       ...(subject ? { content: subject } : {}),
     };
-    this.replaceTaskKey(call.taskKey, taskId, createdTask);
+    this.#replaceTaskKey(call.taskKey, taskId, createdTask);
     call.taskKey = taskId;
   }
 
-  private restoreUpdate(call: TaskCallState): void {
-    if (!call.updateTaskId) return;
+  #restoreUpdate(call: TaskCallState): void {
+    if (!call.updateTaskId || this.tasks.get(call.updateTaskId) !== call.updateTaskAfter) return;
     if (call.updateTaskBefore) {
-      this.tasks.set(call.updateTaskId, cloneTask(call.updateTaskBefore)!);
+      this.tasks.set(call.updateTaskId, call.updateTaskBefore);
     } else {
       this.tasks.delete(call.updateTaskId);
     }
   }
 
-  private applyAuthoritativeUpdate(
+  #applyAuthoritativeUpdate(
     call: TaskCallState,
     output: Record<string, unknown> | null,
   ): void {
@@ -216,15 +218,16 @@ export class ClaudeTaskToolNormalizer {
 
     const statusChange = toRecord(output?.statusChange);
     const status = readTaskUpdateStatus(statusChange?.to);
-    if (status === 'deleted') {
+    if (status === 'deleted' || (status === null && output?.success === true && call.rawInput.status === 'deleted')) {
       this.tasks.delete(taskId);
+      this.#rebasePendingUpdates(taskId);
     } else if (status) {
       const task = this.tasks.get(taskId);
       if (task) this.tasks.set(taskId, { ...task, status });
     }
   }
 
-  private applyTaskList(output: Record<string, unknown> | null): void {
+  #applyTaskList(output: Record<string, unknown> | null): void {
     if (!Array.isArray(output?.tasks)) return;
 
     const nextTasks = new Map<string, StoredTask>();
@@ -246,9 +249,10 @@ export class ClaudeTaskToolNormalizer {
 
     this.tasks.clear();
     for (const [taskId, task] of nextTasks) this.tasks.set(taskId, task);
+    this.#rebasePendingUpdates();
   }
 
-  private applyTaskGet(
+  #applyTaskGet(
     call: TaskCallState,
     output: Record<string, unknown> | null,
   ): void {
@@ -256,7 +260,10 @@ export class ClaudeTaskToolNormalizer {
 
     const requestedTaskId = readNonEmptyString(call.rawInput.taskId);
     if (output.task === null) {
-      if (requestedTaskId) this.tasks.delete(requestedTaskId);
+      if (requestedTaskId) {
+        this.tasks.delete(requestedTaskId);
+        this.#rebasePendingUpdates(requestedTaskId);
+      }
       return;
     }
 
@@ -273,9 +280,19 @@ export class ClaudeTaskToolNormalizer {
       activeForm: current?.activeForm ?? subject,
       status,
     });
+    this.#rebasePendingUpdates(taskId);
   }
 
-  private replaceTaskKey(oldKey: string, newKey: string, task: StoredTask): void {
+  /** A native read supersedes rollback snapshots, including a confirmed missing task. */
+  #rebasePendingUpdates(taskId?: string): void {
+    for (const call of this.calls.values()) {
+      if (!call.settled && call.updateTaskId && (taskId === undefined || call.updateTaskId === taskId)) {
+        call.updateTaskBefore = this.tasks.get(call.updateTaskId);
+      }
+    }
+  }
+
+  #replaceTaskKey(oldKey: string, newKey: string, task: StoredTask): void {
     const entries = [...this.tasks.entries()];
     this.tasks.clear();
     for (const [key, value] of entries) {
@@ -283,7 +300,7 @@ export class ClaudeTaskToolNormalizer {
     }
   }
 
-  private buildNormalizedCall(
+  #buildNormalizedCall(
     call: TaskCallState,
     rawOutput?: unknown,
   ): NormalizedClaudeTaskToolCall {
@@ -322,10 +339,6 @@ function readNonEmptyString(value: unknown): string | null {
 
 function extractCreatedTaskId(content: string | undefined): string | null {
   return content?.match(/Task #([^\s]+) created successfully/i)?.[1] ?? null;
-}
-
-function cloneTask(task: StoredTask | undefined): StoredTask | undefined {
-  return task ? { ...task } : undefined;
 }
 
 function toRecord(value: unknown): Record<string, unknown> | null {

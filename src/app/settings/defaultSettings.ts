@@ -1,31 +1,35 @@
-import { DEFAULT_COLLAB_PROJECTS_FOLDER } from '../../core/collab/CollabProjectsFolder';
-import { getDefaultHiddenProviderCommands } from '../../core/providers/commands/hiddenCommands';
 import { DEFAULT_REASONING_VALUE } from '../../core/providers/reasoning';
-import { type ClaudianSettings } from '../../core/types/settings';
-import { getBuiltInProviderDefaultConfigs } from '../../providers/defaultProviderConfigs';
+import type { ClaudianSettings, ProviderConfigMap } from '../../core/types/settings';
 
+/**
+ * Application defaults. Provider-owned defaults are assembled by the composition
+ * root and injected, so app settings never import concrete providers.
+ */
+export function createDefaultClaudianSettings(providerConfigs: ProviderConfigMap): ClaudianSettings {
+  return structuredClone({ ...DEFAULT_CLAUDIAN_SETTINGS, providerConfigs });
+}
+
+/** Provider-neutral defaults; `providerConfigs` stays empty until providers inject theirs. */
 export const DEFAULT_CLAUDIAN_SETTINGS: ClaudianSettings = {
   userName: '',
 
-  permissionMode: 'yolo',
+  permissionMode: 'auto',
 
   model: 'haiku',
-  thinkingBudget: 'off',
   effortLevel: DEFAULT_REASONING_VALUE,
   serviceTier: 'default',
   enableAutoTitleGeneration: true,
   titleGenerationLocale: '',
   titleGenerationModel: '',
+  showTabTitlesByDefault: true,
+  chatFontScale: 100,
 
   excludedTags: [],
   mediaFolder: '',
   systemPrompt: '',
-  persistentExternalContextPaths: [],
 
   sharedEnvironmentVariables: '',
   envSnippets: [],
-  customContextLimits: {},
-  customModelAliases: {},
 
   keyboardNavigation: {
     scrollUpKey: 'w',
@@ -36,33 +40,31 @@ export const DEFAULT_CLAUDIAN_SETTINGS: ClaudianSettings = {
 
   locale: 'en',
 
-  providerConfigs: getBuiltInProviderDefaultConfigs(),
+  providerConfigs: {},
 
   settingsProvider: 'claude',
   lastSelectedChatModel: null,
+  inlineEditModel: null,
   savedProviderModel: {},
   savedProviderEffort: {},
   savedProviderServiceTier: {},
-  savedProviderThinkingBudget: {},
   savedProviderPermissionMode: {},
-  pendingProviderSessionInvalidations: {},
 
-  lastCustomModel: '',
-
-  maxWarmAgentProcesses: 5,
   enableAutoScroll: true,
   deferMathRenderingDuringStreaming: true,
+  pluginRenderedFenceLanguages: [],
   expandFileEditsByDefault: false,
   chatViewPlacement: 'right-sidebar',
+  enableZenMode: true,
+  zenModePosition: null,
   enableDualPane: true,
   dualPaneSide: 'right',
   restoreTabsOnStartup: true,
-  collabEnabled: false,
-  collabProjectsFolder: DEFAULT_COLLAB_PROJECTS_FOLDER,
-  collabGitPath: '',
+  skillsSynced: false,
   sessionManagerOrganization: 'list',
   sessionManagerSort: 'last-updated',
+  sessionAutoArchiveAfter: 'off',
   pinnedLinkedContentPaths: [],
 
-  hiddenProviderCommands: getDefaultHiddenProviderCommands(),
+  hiddenCommands: [],
 };

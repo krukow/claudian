@@ -1,5 +1,30 @@
-import type { AppTabManagerState } from '../providers/types';
-import { isValidSessionMetadataId } from './SessionStorage';
+import type { ProviderId } from '../types/provider';
+import { isValidSessionMetadataId } from './storagePaths';
+
+/** Chat tab workspace state persisted per view across restarts. */
+export interface AppTabManagerState {
+  openTabs: Array<{
+    tabId: string;
+    conversationId: string | null;
+    draftModel?: string;
+    providerId?: ProviderId | null;
+    /** User-chosen tab label; independent of the bound conversation's title. */
+    label?: string;
+    /** The active entry was the wide viewer's replaceable preview, not a retained tab. */
+    preview?: true;
+  }>;
+  activeTabId: string | null;
+  expandedTitleTabIds?: string[];
+}
+
+/** Longest custom tab label, in Unicode code points. */
+export const TAB_LABEL_MAX_LENGTH = 32;
+
+/** Trims and bounds a user-entered tab label; null clears the label. */
+export function normalizeTabLabel(value: string): string | null {
+  const label = Array.from(value.trim()).slice(0, TAB_LABEL_MAX_LENGTH).join('').trim();
+  return label.length > 0 ? label : null;
+}
 
 export const TAB_WORKSPACE_VIEW_STATE_KEY = 'tabWorkspace';
 export const TAB_WORKSPACE_VIEW_STATE_VERSION = 1;
@@ -47,6 +72,12 @@ export function decodeTabWorkspaceViewState(data: unknown): AppTabManagerState |
         typeof tab.conversationId === 'string'
         && 'draftModel' in tab
       )
+      || ('providerId' in tab && (
+        (!isNonBlankString(tab.providerId) && tab.providerId !== null)
+        || tab.conversationId !== null || !isNonBlankString(tab.draftModel)
+      ))
+      || ('label' in tab && (typeof tab.label !== 'string' || normalizeTabLabel(tab.label) !== tab.label))
+      || ('preview' in tab && (tab.preview !== true || tab.tabId !== data.activeTabId))
     ) {
       return null;
     }
@@ -55,6 +86,9 @@ export function decodeTabWorkspaceViewState(data: unknown): AppTabManagerState |
       tabId: tab.tabId,
       conversationId: tab.conversationId,
       ...(typeof tab.draftModel === 'string' ? { draftModel: tab.draftModel } : {}),
+      ...('providerId' in tab ? { providerId: tab.providerId as string | null } : {}),
+      ...(typeof tab.label === 'string' ? { label: tab.label } : {}),
+      ...(tab.preview === true ? { preview: true as const } : {}),
     });
     openTabIds.add(tab.tabId);
   }
@@ -88,91 +122,5 @@ export function decodeTabWorkspaceViewState(data: unknown): AppTabManagerState |
     openTabs,
     activeTabId: data.activeTabId,
     ...(expandedTitleTabIds.length > 0 ? { expandedTitleTabIds } : {}),
-  };
-}
-
-export function normalizeTabManagerState(data: unknown): AppTabManagerState | null {
-  if (!isRecord(data) || !Array.isArray(data.openTabs)) {
-    return null;
-  }
-
-  const openTabs: AppTabManagerState['openTabs'] = [];
-  const openTabIds = new Set<string>();
-  for (const tab of data.openTabs) {
-    if (
-      !isRecord(tab)
-      || typeof tab.tabId !== 'string'
-      || openTabIds.has(tab.tabId)
-    ) {
-      continue;
-    }
-
-    openTabs.push({
-      tabId: tab.tabId,
-      conversationId: typeof tab.conversationId === 'string' ? tab.conversationId : null,
-      ...(typeof tab.draftModel === 'string'
-        ? { draftModel: tab.draftModel }
-        : {}),
-    });
-    openTabIds.add(tab.tabId);
-  }
-
-  const expandedTitleTabIds: string[] = [];
-  const seenExpandedTabIds = new Set<string>();
-  if (Array.isArray(data.expandedTitleTabIds)) {
-    for (const tabId of data.expandedTitleTabIds) {
-      if (
-        typeof tabId !== 'string'
-        || !openTabIds.has(tabId)
-        || seenExpandedTabIds.has(tabId)
-      ) {
-        continue;
-      }
-
-      expandedTitleTabIds.push(tabId);
-      seenExpandedTabIds.add(tabId);
-    }
-  }
-
-  return {
-    openTabs,
-    activeTabId: typeof data.activeTabId === 'string' ? data.activeTabId : null,
-    ...(expandedTitleTabIds.length > 0 ? { expandedTitleTabIds } : {}),
-  };
-}
-
-export function resolveTabRestorePlan(
-  state: AppTabManagerState | null,
-  options: {
-    restoreTabsOnStartup: boolean;
-    isDualPane: boolean;
-  },
-): AppTabManagerState {
-  if (!state || !options.restoreTabsOnStartup) {
-    return { openTabs: [], activeTabId: null };
-  }
-
-  if (options.isDualPane) {
-    const activeTab = state.openTabs.find(tab => tab.tabId === state.activeTabId);
-    return activeTab
-      ? {
-          openTabs: [activeTab],
-          activeTabId: activeTab.tabId,
-          ...(state.expandedTitleTabIds?.includes(activeTab.tabId)
-            ? { expandedTitleTabIds: [activeTab.tabId] }
-            : {}),
-        }
-      : { openTabs: [], activeTabId: null };
-  }
-
-  const activeTabId = state.openTabs.some(tab => tab.tabId === state.activeTabId)
-    ? state.activeTabId
-    : state.openTabs[0]?.tabId ?? null;
-  return {
-    openTabs: [...state.openTabs],
-    activeTabId,
-    ...(state.expandedTitleTabIds?.length
-      ? { expandedTitleTabIds: [...state.expandedTitleTabIds] }
-      : {}),
   };
 }

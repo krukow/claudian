@@ -1,3 +1,5 @@
+import { getInstallationKey } from '@/core/device/InstallationKey';
+import { grokModelPolicy } from '@/providers/grok/GrokModelPolicy';
 import { getGrokProviderSettings } from '@/providers/grok/settings';
 import { grokChatUIConfig } from '@/providers/grok/ui/GrokChatUIConfig';
 import { GROK_PROVIDER_ICON } from '@/shared/icons';
@@ -36,7 +38,7 @@ function makeSettings(overrides: Record<string, unknown> = {}): Record<string, u
     providerConfigs: {
       grok: {
         catalogsByHost: {
-          'device:current': catalog,
+          [getInstallationKey()]: catalog,
         },
         modelAliases: {
           'grok-4': 'Fast Grok',
@@ -51,16 +53,11 @@ function makeSettings(overrides: Record<string, unknown> = {}): Record<string, u
   };
 }
 
-jest.mock('@/utils/env', () => ({
-  ...jest.requireActual('@/utils/env'),
-  getHostnameKey: () => 'device:current',
-}));
-
 describe('GrokChatUIConfig', () => {
-  it('owns only enabled provider-qualified Grok models and resolves the enabled default', () => {
+  it('owns unavailable provider-qualified Grok models and resolves the enabled default', () => {
     expect(grokChatUIConfig.ownsModel('grok', {})).toBe(false);
     expect(grokChatUIConfig.ownsModel('grok/grok-4', makeSettings())).toBe(true);
-    expect(grokChatUIConfig.ownsModel('grok/kimi-coding', makeSettings())).toBe(false);
+    expect(grokChatUIConfig.ownsModel('grok/kimi-coding', makeSettings())).toBe(true);
     expect(grokChatUIConfig.ownsModel('grok/', {})).toBe(false);
     expect(grokChatUIConfig.ownsModel('grok-4', {})).toBe(false);
     expect(grokChatUIConfig.getDefaultModel?.({})).toBeNull();
@@ -80,13 +77,34 @@ describe('GrokChatUIConfig', () => {
     expect(grokChatUIConfig.getModelOptions(makeSettings({
       providerConfigs: {
         grok: {
-          catalogsByHost: { 'device:current': catalog },
+          catalogsByHost: { [getInstallationKey()]: catalog },
           visibleModels: null,
         },
       },
     })).map(option => option.value)).toEqual([
-      'grok/kimi-coding',
       'grok/grok-4',
+      'grok/kimi-coding',
+    ]);
+  });
+
+  it('formats raw Grok ids as display names when the catalog has no richer name', () => {
+    const models = [
+      { displayName: 'grok-4.7', rawId: 'grok-4.7', reasoningEfforts: [], supportsReasoning: false },
+      { displayName: 'grok-code-fast-1', rawId: 'grok-code-fast-1', reasoningEfforts: [], supportsReasoning: false },
+      { displayName: 'kimi-coding', rawId: 'kimi-coding', reasoningEfforts: [], supportsReasoning: false },
+      { displayName: 'Grok 4 Heavy', rawId: 'grok-4-heavy', reasoningEfforts: [], supportsReasoning: false },
+    ];
+
+    expect(grokChatUIConfig.getModelOptions(makeSettings({
+      providerConfigs: {
+        grok: {
+          catalogsByHost: { [getInstallationKey()]: { ...catalog, models } },
+          visibleModels: null,
+        },
+      },
+    })).map(option => [option.label, option.description])).toEqual([
+      // A model the catalog does not describe has no description line.
+      ['Grok 4.7', undefined], ['Grok Code Fast 1', undefined], ['kimi-coding', undefined], ['Grok 4 Heavy', undefined],
     ]);
   });
 
@@ -111,7 +129,7 @@ describe('GrokChatUIConfig', () => {
     const settings = makeSettings({
       providerConfigs: {
         grok: {
-          catalogsByHost: { 'device:current': catalog },
+          catalogsByHost: { [getInstallationKey()]: catalog },
           visibleModels: ['kimi-coding'],
         },
       },
@@ -126,7 +144,7 @@ describe('GrokChatUIConfig', () => {
     const settings = makeSettings({
       providerConfigs: {
         grok: {
-          catalogsByHost: { 'device:current': catalog },
+          catalogsByHost: { [getInstallationKey()]: catalog },
           visibleModels: ['kimi-coding', 'grok-4'],
         },
       },
@@ -134,8 +152,8 @@ describe('GrokChatUIConfig', () => {
 
     expect(grokChatUIConfig.getDefaultModel?.(settings)).toBe('grok/kimi-coding');
     expect(grokChatUIConfig.getModelOptions(settings).map(option => option.value)).toEqual([
-      'grok/grok-4',
       'grok/kimi-coding',
+      'grok/grok-4',
     ]);
   });
 
@@ -143,7 +161,7 @@ describe('GrokChatUIConfig', () => {
     const settings = makeSettings({
       providerConfigs: {
         grok: {
-          catalogsByHost: { 'device:current': catalog },
+          catalogsByHost: { [getInstallationKey()]: catalog },
           visibleModels: [],
         },
       },
@@ -156,8 +174,8 @@ describe('GrokChatUIConfig', () => {
   it('projects reasoning options, defaults, and preferences from model metadata', () => {
     const settings = makeSettings();
 
-    expect(grokChatUIConfig.isAdaptiveReasoningModel('grok/grok-4', settings)).toBe(true);
-    expect(grokChatUIConfig.isAdaptiveReasoningModel('grok/kimi-coding', settings)).toBe(false);
+    expect(grokChatUIConfig.supportsReasoningEffort('grok/grok-4', settings)).toBe(true);
+    expect(grokChatUIConfig.supportsReasoningEffort('grok/kimi-coding', settings)).toBe(false);
     expect(grokChatUIConfig.getReasoningOptions('grok/grok-4', settings)).toEqual([
       { description: 'Fastest', label: 'Minimal Effort', value: 'minimal' },
       { label: 'High Effort', value: 'high' },
@@ -179,7 +197,7 @@ describe('GrokChatUIConfig', () => {
     expect(settings.effortLevel).toBe('xhigh');
   });
 
-  it('uses the provider-advertised reasoning default without a saved preference', () => {
+  it('defaults to High over the provider-advertised default without a saved preference', () => {
     const catalogWithAdvertisedDefault = {
       ...catalog,
       models: catalog.models.map(model => model.rawId === 'grok-4'
@@ -195,14 +213,14 @@ describe('GrokChatUIConfig', () => {
     const settings = makeSettings({
       providerConfigs: {
         grok: {
-          catalogsByHost: { 'device:current': catalogWithAdvertisedDefault },
+          catalogsByHost: { [getInstallationKey()]: catalogWithAdvertisedDefault },
           preferredReasoningByModel: {},
           visibleModels: ['grok-4'],
         },
       },
     });
 
-    expect(grokChatUIConfig.getDefaultReasoningValue('grok/grok-4', settings)).toBe('medium');
+    expect(grokChatUIConfig.getDefaultReasoningValue('grok/grok-4', settings)).toBe('high');
   });
 
   it('adopts and persists a future provider-advertised effort value', () => {
@@ -223,7 +241,7 @@ describe('GrokChatUIConfig', () => {
     const settings = makeSettings({
       providerConfigs: {
         grok: {
-          catalogsByHost: { 'device:current': futureCatalog },
+          catalogsByHost: { [getInstallationKey()]: futureCatalog },
           preferredReasoningByModel: {},
           visibleModels: ['grok-future'],
         },
@@ -234,7 +252,7 @@ describe('GrokChatUIConfig', () => {
       .toEqual(expect.arrayContaining([
         expect.objectContaining({ label: 'Maximum', value: 'max' }),
       ]));
-    expect(grokChatUIConfig.getDefaultReasoningValue('grok/grok-future', settings)).toBe('max');
+    expect(grokChatUIConfig.getDefaultReasoningValue('grok/grok-future', settings)).toBe('high');
     grokChatUIConfig.applyReasoningSelection?.('grok/grok-future', 'max', settings);
     expect(getGrokProviderSettings(settings).preferredReasoningByModel)
       .toEqual({ 'grok-future': 'max' });
@@ -244,7 +262,7 @@ describe('GrokChatUIConfig', () => {
     const settings = makeSettings({
       providerConfigs: {
         grok: {
-          catalogsByHost: { 'device:current': catalog },
+          catalogsByHost: { [getInstallationKey()]: catalog },
           preferredReasoningByModel: { 'grok-4': 'high' },
           visibleModels: ['grok-4', 'kimi-coding'],
         },
@@ -277,7 +295,7 @@ describe('GrokChatUIConfig', () => {
       savedProviderModel: { grok: 'grok/grok-4.5' },
     });
 
-    expect(grokChatUIConfig.isAdaptiveReasoningModel('grok/grok-4.5', settings)).toBe(true);
+    expect(grokChatUIConfig.supportsReasoningEffort('grok/grok-4.5', settings)).toBe(true);
     expect(grokChatUIConfig.getReasoningOptions('grok/grok-4.5', settings)).toEqual([
       { label: 'Low', value: 'low' },
       { label: 'Medium', value: 'medium' },
@@ -296,13 +314,13 @@ describe('GrokChatUIConfig', () => {
     const settings = makeSettings({
       providerConfigs: {
         grok: {
-          catalogsByHost: { 'device:current': resolvedCatalog },
+          catalogsByHost: { [getInstallationKey()]: resolvedCatalog },
           visibleModels: ['kimi-coding'],
         },
       },
     });
 
-    expect(grokChatUIConfig.isAdaptiveReasoningModel('grok/kimi-coding', settings)).toBe(false);
+    expect(grokChatUIConfig.supportsReasoningEffort('grok/kimi-coding', settings)).toBe(false);
     expect(grokChatUIConfig.getReasoningOptions('grok/kimi-coding', settings)).toEqual([]);
     expect(grokChatUIConfig.getDefaultReasoningValue('grok/kimi-coding', settings)).toBe('');
   });
@@ -324,22 +342,6 @@ describe('GrokChatUIConfig', () => {
     });
   });
 
-  it('resolves model context before custom limits and the provider fallback', () => {
-    const settings = makeSettings();
-
-    expect(grokChatUIConfig.getContextWindowSize(
-      'grok/grok-4',
-      { 'grok/grok-4': 100_000 },
-      settings,
-    )).toBe(256_000);
-    expect(grokChatUIConfig.getContextWindowSize(
-      'grok/unknown',
-      { 'grok/unknown': 123_000 },
-      settings,
-    )).toBe(123_000);
-    expect(grokChatUIConfig.getContextWindowSize('grok/unknown', undefined, settings)).toBe(200_000);
-  });
-
   it('normalizes explicit ids without replacing hidden current selections', () => {
     const settings = makeSettings({ model: 'grok/kimi-coding' });
 
@@ -349,28 +351,17 @@ describe('GrokChatUIConfig', () => {
     expect(grokChatUIConfig.normalizeModelVariant('claude', settings)).toBe('claude');
   });
 
-  it('exposes Plan as an overlay on the remembered Safe or YOLO base mode', () => {
-    expect(grokChatUIConfig.getPermissionModeToggle?.()).toEqual({
-      activeLabel: 'YOLO',
-      activeValue: 'yolo',
-      inactiveLabel: 'Safe',
-      inactiveValue: 'normal',
-      planLabel: 'PLAN',
-      planValue: 'plan',
-    });
-    expect(grokChatUIConfig.getModeSelector?.({})).toBeNull();
+  it('offers every native permission mode except plan and fails closed to Ask', () => {
+    const options = grokChatUIConfig.getPermissionModeOptions?.({}) ?? [];
 
-    const settings: Record<string, unknown> = {
-      permissionMode: 'yolo',
-      providerConfigs: { grok: { enabled: true } },
-    };
-    grokChatUIConfig.applyPermissionMode?.('plan', settings);
-    expect(settings.permissionMode).toBe('plan');
-    expect(getGrokProviderSettings(settings).planBasePermissionMode).toBe('yolo');
-    expect(grokChatUIConfig.resolvePermissionMode?.(settings)).toBe('plan');
-
-    grokChatUIConfig.applyPermissionMode?.('yolo', settings);
-    expect(settings.permissionMode).toBe('yolo');
-    expect(getGrokProviderSettings(settings).planBasePermissionMode).toBe('yolo');
+    expect(options.map(option => option.value)).toEqual([
+      'auto', 'normal', 'acceptEdits', 'yolo',
+    ]);
+    expect(options.filter(option => option.bypassesApprovals).map(option => option.value))
+      .toEqual(['yolo']);
+    expect(grokModelPolicy.permissionModes).toEqual(expect.objectContaining({
+      fallbackValue: 'normal',
+      values: options.map(option => option.value),
+    }));
   });
 });

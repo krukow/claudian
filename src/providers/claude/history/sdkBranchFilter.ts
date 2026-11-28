@@ -1,8 +1,11 @@
 import type { SDKNativeMessage } from './sdkHistoryTypes';
 
+export type SDKCheckpointPolicy = 'latest-branch' | 'exact';
+
 export function filterActiveBranch(
   entries: SDKNativeMessage[],
   resumeAtMessageId?: string,
+  checkpointPolicy: SDKCheckpointPolicy = 'latest-branch',
 ): SDKNativeMessage[] {
   if (entries.length === 0) {
     return [];
@@ -35,7 +38,7 @@ export function filterActiveBranch(
   const progressUuids = new Set<string>();
   const progressParentOf = new Map<string, string | null>();
   for (const entry of deduped) {
-    if ((entry.type as string) === 'progress' && entry.uuid) {
+    if (entry.type === 'progress' && entry.uuid) {
       progressUuids.add(entry.uuid);
       progressParentOf.set(entry.uuid, entry.parentUuid ?? null);
     }
@@ -58,7 +61,14 @@ export function filterActiveBranch(
     return current;
   }
 
-  const conversationEntries = deduped.filter(entry => (entry.type as string) !== 'progress');
+  // A compact boundary restarts the native parent chain; its logical parent keeps earlier history on the branch.
+  function parentOf(entry: SDKNativeMessage): string | null | undefined {
+    return resolveParent(entry.type === 'system' && entry.subtype === 'compact_boundary'
+      ? entry.parentUuid ?? entry.logicalParentUuid
+      : entry.parentUuid);
+  }
+
+  const conversationEntries = deduped.filter(entry => entry.type !== 'progress');
   const byUuid = new Map<string, SDKNativeMessage>();
   const childrenOf = new Map<string, Set<string>>();
 
@@ -67,7 +77,7 @@ export function filterActiveBranch(
       byUuid.set(entry.uuid, entry);
     }
 
-    const effectiveParent = resolveParent(entry.parentUuid) ?? null;
+    const effectiveParent = parentOf(entry) ?? null;
     if (effectiveParent && entry.uuid) {
       let children = childrenOf.get(effectiveParent);
       if (!children) {
@@ -93,9 +103,10 @@ export function filterActiveBranch(
   const activeChildOf = new Map<string, string>();
 
   let latestCurrent = latestLeaf;
-  while (latestCurrent?.uuid) {
+  // Compaction can link a preserved segment back to its own boundary.
+  while (latestCurrent?.uuid && !latestBranchUuids.has(latestCurrent.uuid)) {
     latestBranchUuids.add(latestCurrent.uuid);
-    const parent = resolveParent(latestCurrent.parentUuid);
+    const parent = parentOf(latestCurrent);
     if (parent) {
       activeChildOf.set(parent, latestCurrent.uuid);
     }
@@ -158,16 +169,21 @@ export function filterActiveBranch(
   });
 
   let leaf: SDKNativeMessage | undefined;
-  if (hasBranching) {
+  if (checkpointPolicy === 'exact' && resumeAtMessageId) {
+    leaf = byUuid.get(resumeAtMessageId);
+    if (!leaf) return [];
+  } else if (hasBranching) {
     leaf = latestLeaf;
     if (resumeAtMessageId && leaf?.uuid && byUuid.has(resumeAtMessageId)) {
       let current: SDKNativeMessage | undefined = leaf;
-      while (current?.uuid) {
+      const visited = new Set<string>();
+      while (current?.uuid && !visited.has(current.uuid)) {
+        visited.add(current.uuid);
         if (current.uuid === resumeAtMessageId) {
           leaf = current;
           break;
         }
-        const parent = resolveParent(current.parentUuid);
+        const parent = parentOf(current);
         current = parent ? byUuid.get(parent) : undefined;
       }
     }
@@ -181,15 +197,18 @@ export function filterActiveBranch(
     return conversationEntries;
   }
 
+  // Sibling tool results belong to the selected branch, which may differ from the latest branch.
+  if (checkpointPolicy === 'exact') activeChildOf.clear();
   const activeUuids = new Set<string>();
   let current: SDKNativeMessage | undefined = leaf;
-  while (current?.uuid) {
+  while (current?.uuid && !activeUuids.has(current.uuid)) {
     activeUuids.add(current.uuid);
-    const parent = resolveParent(current.parentUuid);
+    const parent = parentOf(current);
+    if (parent && checkpointPolicy === 'exact') activeChildOf.set(parent, current.uuid);
     current = parent ? byUuid.get(parent) : undefined;
   }
 
-  if (hasBranching) {
+  if (hasBranching || checkpointPolicy === 'exact') {
     const ancestorUuids = [...activeUuids];
     const pending: string[] = [];
 
@@ -200,6 +219,7 @@ export function filterActiveBranch(
       }
 
       const activeChildUuid = activeChildOf.get(uuid);
+      if (checkpointPolicy === 'exact' && !activeChildUuid) continue;
       if (activeChildUuid && isDirectRealUserBranchChild(uuid, byUuid.get(activeChildUuid))) {
         continue;
       }

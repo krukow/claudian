@@ -8,8 +8,9 @@
  */
 
 import type { App, TFile } from 'obsidian';
+import * as path from 'path';
 
-import { escapeHtml } from './html';
+import { escapeHTML } from './html';
 import { transformMarkdownSegments } from './markdownSegments';
 import { getVaultFileByPath } from './obsidianCompat';
 
@@ -41,27 +42,41 @@ function resolveImageFile(
   imagePath: string,
   options: Required<ReplaceImageEmbedsOptions>
 ): TFile | null {
+  // With a note context, resolve the embed through Obsidian's note-relative
+  // link resolution before the configured media-folder fallback.
+  if (options.sourcePath) {
+    const resolved = app.metadataCache.getFirstLinkpathDest(imagePath, options.sourcePath);
+    if (resolved) return resolved;
+  }
+
   let file = getVaultFileByPath(app, imagePath);
   if (file) return file;
 
   if (options.mediaFolder) {
-    const withFolder = `${options.mediaFolder}/${imagePath}`;
+    const { mediaFolder } = options;
+    const isVaultRelative = !path.posix.isAbsolute(mediaFolder) && !path.win32.isAbsolute(mediaFolder)
+      && !mediaFolder.split('/').includes('..');
+    const folder = isVaultRelative ? path.posix.normalize(mediaFolder).replace(/\/$/, '') : mediaFolder;
+    const withFolder = `${folder}/${imagePath}`;
     file = getVaultFileByPath(app, withFolder);
     if (file) return file;
   }
 
-  const resolved = app.metadataCache.getFirstLinkpathDest(imagePath, options.sourcePath);
-  if (resolved) return resolved;
+  if (options.sourcePath) {
+    return null;
+  }
 
-  return null;
+  return app.metadataCache.getFirstLinkpathDest(imagePath, options.sourcePath);
 }
 
+
+const DIMENSIONS_PATTERN = /^(\d+)(?:x(\d+))?$/;
 
 /** Supports formats: "100" (width only) or "100x200" (width x height) */
 function buildStyleAttribute(altText: string | undefined): string {
   if (!altText) return '';
 
-  const dimMatch = altText.match(/^(\d+)(?:x(\d+))?$/);
+  const dimMatch = altText.match(DIMENSIONS_PATTERN);
   if (!dimMatch) return '';
 
   const width = dimMatch[1];
@@ -73,20 +88,21 @@ function buildStyleAttribute(altText: string | undefined): string {
   return ` style="width: ${width}px;"`;
 }
 
-function createImageHtml(
+function createImageHTML(
   app: App,
   file: TFile,
   altText: string | undefined
 ): string {
   const src = app.vault.getResourcePath(file);
-  const alt = escapeHtml(altText || file.basename);
+  // A size spec is not a description, so the file name stays the image's accessible name.
+  const alt = escapeHTML(altText && !DIMENSIONS_PATTERN.test(altText) ? altText : file.basename);
   const style = buildStyleAttribute(altText);
 
-  return `<span class="claudian-embedded-image"><img src="${escapeHtml(src)}" alt="${alt}" loading="lazy"${style}></span>`;
+  return `<span class="claudian-embedded-image"><img src="${escapeHTML(src)}" alt="${alt}" loading="lazy"${style}></span>`;
 }
 
-function createFallbackHtml(wikilink: string): string {
-  return `<span class="claudian-embedded-image-fallback">${escapeHtml(wikilink)}</span>`;
+function createFallbackHTML(wikilink: string): string {
+  return `<span class="claudian-embedded-image-fallback">${escapeHTML(wikilink)}</span>`;
 }
 
 function normalizeOptions(options?: string | ReplaceImageEmbedsOptions): Required<ReplaceImageEmbedsOptions> {
@@ -104,12 +120,12 @@ function normalizeOptions(options?: string | ReplaceImageEmbedsOptions): Require
  * Call before MarkdownRenderer.render().
  * Non-image embeds (e.g., ![[note.md]]) pass through unchanged.
  */
-export function replaceImageEmbedsWithHtml(
+export function replaceImageEmbedsWithHTML(
   markdown: string,
   app: App,
   options?: string | ReplaceImageEmbedsOptions
 ): string {
-  if (!app?.vault || !app?.metadataCache) {
+  if (!markdown.includes('![[') || !app?.vault || !app?.metadataCache) {
     return markdown;
   }
 
@@ -134,12 +150,12 @@ export function replaceImageEmbedsWithHtml(
 
             const file = resolveImageFile(app, imagePath, normalizedOptions);
             if (!file) {
-              return createFallbackHtml(match);
+              return createFallbackHTML(match);
             }
 
-            return createImageHtml(app, file, altText);
+            return createImageHTML(app, file, altText);
           } catch {
-            return createFallbackHtml(match);
+            return createFallbackHTML(match);
           }
         }
       );

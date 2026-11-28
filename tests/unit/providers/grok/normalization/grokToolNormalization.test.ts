@@ -1,11 +1,31 @@
+import typedQuestion from '@test/fixtures/providers/grok/extensions/ask-user-question-typed.json';
+
 import {
   normalizeGrokToolCall,
   normalizeGrokToolName,
-  normalizeGrokToolUseResult,
+  normalizeGrokToolResultDetails,
   resolveGrokRawToolName,
 } from '@/providers/grok/normalization/grokToolNormalization';
 
 describe('grokToolNormalization', () => {
+  it.each(['claudian_list_destinations', 'claudian_send_message'])('normalizes session tool %s in live and replay shapes', name => {
+    const key = `claudian_sessions__${name}`;
+    const rawInput = { tool_name: key, tool_input: { text: 'hello' } };
+    for (const title of ['use_tool', key]) {
+      expect(normalizeGrokToolCall({ title, rawInput })).toMatchObject({
+        name, input: { text: 'hello' }, rawName: title, rawInput,
+      });
+    }
+    expect(normalizeGrokToolName('other', undefined, { type: 'MCP', server_name: 'claudian_sessions', tool_name: name })).toBe(name);
+    expect(normalizeGrokToolName('use_tool', { tool_name: `other__${name}` })).toBe(`mcp__other__${name}`);
+    expect(normalizeGrokToolName('use_tool', { tool_name: 'claudian_sessions__unknown' })).toBe('mcp__claudian_sessions__unknown');
+  });
+
+  it('keeps unknown tool results printable when they contain a circular record', () => {
+    const output: Record<string, unknown> = {};
+    output.self = output;
+    expect(normalizeGrokToolCall({ title: 'unknown_tool', rawInput: {}, rawOutput: output }).output).toBe('[Unserializable value]');
+  });
   it.each([
     ['run_terminal_command', 'Bash'],
     ['get_terminal_command_output', 'BashOutput'],
@@ -34,6 +54,16 @@ describe('grokToolNormalization', () => {
   });
 
   it.each([
+    ['constructor', 'constructor'],
+    ['__proto__', '__proto__'],
+    ['toString', 'toString'],
+    [' Constructor ', 'Constructor'],
+  ])('keeps unknown tool name %j as its trimmed literal string %j', (rawName, expected) => {
+    expect(typeof normalizeGrokToolName(rawName)).toBe('string');
+    expect(normalizeGrokToolName(rawName)).toBe(expected);
+  });
+
+  it.each([
     'task',
     'task_output',
     'wait_for_task',
@@ -47,14 +77,6 @@ describe('grokToolNormalization', () => {
       expect(normalizeGrokToolName(rawName)).toBe(rawName);
     },
   );
-
-  it.each([
-    'spawn_subagent',
-    'get_command_or_subagent_output',
-    'kill_command_or_subagent',
-  ])('keeps observed dynamic task title %s ordinary and lossless', (rawName) => {
-    expect(normalizeGrokToolName(rawName)).toBe(rawName);
-  });
 
   it('preserves unknown names and raw input/output losslessly', () => {
     const rawInput = { nested: { flag: true }, value: 7 };
@@ -126,6 +148,15 @@ describe('grokToolNormalization', () => {
     })).toEqual({ provenance: 'title', rawName: 'run_terminal_command' });
     expect(resolveGrokRawToolName(undefined, { kind: 'read', title: 'read_file' }))
       .toEqual({ provenance: 'title', rawName: 'read_file' });
+    // Only registered alias titles canonicalize; prototype-key titles keep their spelling and case.
+    expect(resolveGrokRawToolName(undefined, { title: 'Constructor' }))
+      .toEqual({ provenance: 'title', rawName: 'Constructor' });
+    expect(resolveGrokRawToolName(undefined, { title: 'constructor' }))
+      .toEqual({ provenance: 'title', rawName: 'constructor' });
+    expect(resolveGrokRawToolName(undefined, { title: '__proto__' }))
+      .toEqual({ provenance: 'title', rawName: '__proto__' });
+    expect(resolveGrokRawToolName(undefined, { title: 'toString' }))
+      .toEqual({ provenance: 'title', rawName: 'toString' });
   });
 
   it.each([
@@ -178,28 +209,92 @@ describe('grokToolNormalization', () => {
       type: 'UserAnswered',
     };
 
-    expect(normalizeGrokToolUseResult(
+    expect(normalizeGrokToolResultDetails(
       'ask_user_question',
       input,
       rawOutput,
-      input,
     )).toEqual({
-      answers: { 'How should we continue?': 'Use the durable implementation.' },
-      providerPayload: {
-        rawInput: input,
-        rawName: 'ask_user_question',
-        rawOutput,
-      },
+      resolvedAnswers: { 'How should we continue?': 'Use the durable implementation.' },
     });
 
     const jsonAnswer = '{"preference":"keep this as the answer"}';
-    expect(normalizeGrokToolUseResult(
+    expect(normalizeGrokToolResultDetails(
       'ask_user_question',
       input,
       { UserAnswered: { message: jsonAnswer } },
-      input,
-    ).answers).toEqual({
+    )?.resolvedAnswers).toEqual({
       'How should we continue?': jsonAnswer,
     });
+  });
+
+  it('shows typed "Other" answers from native structured answers, which the message reports only as notes', () => {
+    expect(normalizeGrokToolResultDetails(
+      'ask_user_question',
+      { questions: typedQuestion.request.params.questions },
+      typedQuestion.rawOutput,
+    )?.resolvedAnswers).toEqual({
+      'Favorite color?': 'Purple dragon (typed)',
+      'Pets?': ['Cats', 'Hamsters (typed)'],
+    });
+  });
+
+  it('shows typed "Other" notes from the answer message when native reports no structured answers', () => {
+    const { message } = typedQuestion.rawOutput.UserAnswered;
+    expect(normalizeGrokToolResultDetails(
+      'ask_user_question',
+      { questions: typedQuestion.request.params.questions },
+      { UserAnswered: { message }, type: 'AskUserQuestion' },
+    )?.resolvedAnswers).toEqual({
+      'Favorite color?': 'Purple dragon (typed)',
+      'Pets?': 'Cats, Hamsters (typed)',
+    });
+  });
+
+  it('keeps own text and id __proto__ aliases for free-form answers', () => {
+    const textAliased = normalizeGrokToolResultDetails(
+      'ask_user_question',
+      {
+        questions: [{
+          id: 'color',
+          multiSelect: false,
+          options: [{ description: '', label: 'Blue' }],
+          question: '__proto__',
+        }],
+      },
+      { UserAnswered: { message: 'Blue' }, type: 'UserAnswered' },
+    );
+    expect(Object.hasOwn(textAliased!.resolvedAnswers!, '__proto__')).toBe(true);
+    expect(JSON.stringify(textAliased!.resolvedAnswers)).toBe('{"__proto__":"Blue","color":"Blue"}');
+
+    const idAliased = normalizeGrokToolResultDetails(
+      'ask_user_question',
+      {
+        questions: [{
+          id: '__proto__',
+          multiSelect: false,
+          options: [{ description: '', label: 'Blue' }],
+          question: 'Color?',
+        }],
+      },
+      { UserAnswered: { message: 'Blue' }, type: 'UserAnswered' },
+    );
+    expect(Object.hasOwn(idAliased!.resolvedAnswers!, '__proto__')).toBe(true);
+    expect(JSON.stringify(idAliased!.resolvedAnswers)).toBe('{"Color?":"Blue","__proto__":"Blue"}');
+  });
+
+  it('takes the literal message when a parsed unrelated-key payload meets a prototype-named id', () => {
+    const details = normalizeGrokToolResultDetails(
+      'ask_user_question',
+      {
+        questions: [{
+          id: 'toString',
+          multiSelect: false,
+          options: [{ description: '', label: 'Blue' }],
+          question: 'Color?',
+        }],
+      },
+      { UserAnswered: { message: '{"other":"keep this as the answer"}' }, type: 'UserAnswered' },
+    );
+    expect(JSON.stringify(details!.resolvedAnswers)).toBe('{"Color?":"{\\"other\\":\\"keep this as the answer\\"}","toString":"{\\"other\\":\\"keep this as the answer\\"}"}');
   });
 });

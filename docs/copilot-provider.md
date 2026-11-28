@@ -85,13 +85,13 @@ Leave **CLI path** empty for automatic discovery. Set an absolute path only when
 ## Using it
 
 - **Chat**: pick a Copilot model in the chat model selector and send a message. Text and reasoning stream as they arrive, tool calls appear as they start and finish, and usage is reported against the model's context window. Claudian does not stop chat because of elapsed time or silence. The turn continues until it finishes, you select **Stop**, or the CLI reports an error.
-- **History**: select a chat from **Chat history**, the session sidebar, or `/resume` to restore its messages, readable reasoning, and tool results from Copilot's local transcript. If the CLI split the transcript into numbered journals, keep those files alongside `events.jsonl` in this vault's Copilot home. Loading history does not start the CLI, connect MCP servers, or send a model request.
+- **History**: open a session from the session manager or `/sessions` to restore messages, reasoning, and tool results from Copilot's local transcript. If the CLI split the transcript into numbered journals, keep those files alongside `events.jsonl` in this vault's Copilot home. Loading history does not start the CLI, connect MCP servers, or send a model request.
 - **Stop a response**: select **Stop** in the active chat's composer, or press **Esc**. This cancels only that tab's foreground response, including reasoning and tool approval waits, without deleting the conversation or losing queued or draft input. If the CLI does not release the turn even after disconnecting, the next message starts a fresh CLI and resumes the saved conversation. **Stopping...** remains disabled until the turn settles; stopping during preparation prevents the turn from being sent. Rewind is not interruptible through this control.
 - **Tools**: Copilot runs its own built-in tools with the vault as its working directory, not a filesystem sandbox. Claudian excludes tools that manage background agents or create and run workflows.
 - **Approvals**: use the single **Tool approvals** dropdown to choose **Ask**, **LLM judge**, or **Allow all** under Copilot's permission settings. The choice applies to chat on this computer, not auxiliary or restricted turns. Requests without a live owning turn are refused.
 - **Deleting a chat**: choose the trash button on a session row, or right-click the row and choose **Delete**. Confirm the named chat to remove it from Claudian; archiving first is not required. Stop running work and wait for any rewind to finish before deleting the chat, including work in another pane. Your notes and provider-native history remain untouched, and deletion cannot be undone in Claudian.
 - **Questions**: when the CLI asks a question, Claudian shows it with the choices the CLI offered.
-- **Context**: the note a message was sent from, the editor selection, and any browser or canvas selection travel with the prompt. Directories you have added as external context are opened to the session alongside the vault.
+- **Context**: linked content, session references, and editor, browser or canvas selections travel with the prompt. A linked folder is a reference; it does not change the working directory or grant additional permissions.
 - **Auxiliary work**: conversation titles, inline edits, and instruction refinement each run in a separate session with a ten-minute limit. Their native session data is deleted when the work finishes, and none of them ever starts an MCP server or loads a skill.
 - **Skills**: an enabled skill's slash command appears in the chat command list. Repository skills are enabled by default; personal and custom skills require selection. Choosing one asks the CLI to expand it and sends the prompt it produced; your message is shown as you typed it. A message that starts with a slash but names no enabled skill is sent as ordinary text.
 
@@ -103,8 +103,8 @@ Leave **CLI path** empty for automatic discovery. Set an absolute path only when
 | Tool calls with output | Yes |
 | Approval prompts and questions | Yes |
 | Model selection and reasoning effort | Yes |
-| Custom instructions and instruction mode | Yes |
-| External directories as context | Yes |
+| Custom instructions | Yes |
+| Linked vault files and folders | Yes |
 | Conversation titles and inline edit | Yes |
 | Image attachments | No — an attached image is reported as unsent rather than dropped |
 | Native history restoration | Yes — existing Claudian chats from this vault's local Copilot transcripts |
@@ -124,7 +124,7 @@ Unsupported capabilities are not offered in Claudian's UI.
 - **Allow all** uses the CLI's native permission mode to let available tools run commands, read or change files including paths outside the vault, and access unrestricted network destinations and URLs without asking. It does not enable additional tools or MCP servers.
 - **LLM judge** uses the native CLI's assisted approval: an affirmative recommendation may approve a request, while uncertain, excluded, failed, or managed-human-approval requests still ask you. The native judge can make additional model requests and uses its own model selection.
 
-These preferences apply only to persistent Copilot chat with a provider-default or unrestricted tool policy on this computer. They do not change global Copilot CLI configuration or another computer's choice. Titles, inline edits, instruction refinement, and restricted tool policies always use Ask.
+These preferences apply only to persistent Copilot chat with the provider-default tool policy on this computer. They do not change global Copilot CLI configuration or another computer's choice. Titles, inline edits, instruction refinement, and restricted tool policies always use Ask.
 
 Claudian configures each created or resumed session through the native `/permissions` command, enabling only the `AUTO_APPROVAL` feature flag for LLM judge. It does not enable general experimental mode or run a custom judge. A CLI that cannot configure the requested mode fails before a turn starts rather than silently using a different mode.
 

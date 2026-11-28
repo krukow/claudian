@@ -1,17 +1,23 @@
-import * as fs from 'node:fs/promises';
+import { copyProviderHistoryState } from '@/core/providers/providerHistory';
+import { readFileRevision } from '@/utils/fileRevision';
 
 import type {
   ProviderConversationHistoryService,
+  ProviderHistoryInput,
   ProviderHistoryPathContext,
+  ProviderHistoryState,
+  ProviderHistoryUpdate,
 } from '../../../core/providers/types';
-import type { Conversation } from '../../../core/types';
+import type { ChatMessage } from '../../../core/types';
+import { decodeCodexConfig } from '../config';
 import { encodeCodexModelSelectionId } from '../modelSelection';
-import type { CodexProviderState } from '../types';
+import type { CodexPreviousSegment, CodexProviderState } from '../types';
 import { getCodexState } from '../types';
 import {
   CODEX_HISTORY_LOOKUP_TIMEOUT_MS,
+  type CodexHistoryPathContext,
   getCodexArchivedTranscriptRoots,
-  resolveCodexSessionFileHint,
+  resolveCodexRolloutFile,
   resolveCodexTranscriptRootHint,
 } from './CodexHistoryPathResolver';
 import {
@@ -19,24 +25,15 @@ import {
   deriveCodexSessionsRootFromSessionPath,
   findCodexSessionFileAsync,
   parseCodexSessionFileAsync,
-  parseCodexSessionModel,
   parseCodexSessionTurns,
+  readCodexSessionModel,
+  readCodexSessionRecords,
 } from './CodexHistoryStore';
+import { hydrateCodexSubagentHistory } from './CodexSubagentHistory';
 
-async function readSessionTurns(sessionFilePath: string): Promise<CodexParsedTurn[]> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 10_000);
-  try {
-    const content = await fs.readFile(sessionFilePath, {
-      encoding: 'utf-8',
-      signal: controller.signal,
-    });
-    return parseCodexSessionTurns(content);
-  } catch {
-    return [];
-  } finally {
-    window.clearTimeout(timer);
-  }
+/** Parsed transcript turns; a missing file has none, and other read failures reject. */
+async function readSessionTurns(sessionFilePath: string, throughTurnId?: string): Promise<CodexParsedTurn[]> {
+  return parseCodexSessionTurns(await readCodexSessionRecords(sessionFilePath) ?? [], throughTurnId);
 }
 
 async function readSessionModel(
@@ -45,19 +42,30 @@ async function readSessionModel(
 ): Promise<string | null> {
   if (!sessionFilePath) return null;
   try {
-    return parseCodexSessionModel(
-      await fs.readFile(sessionFilePath, 'utf8'),
-      resumeAtTurnId,
-    );
+    return await readCodexSessionModel(sessionFilePath, resumeAtTurnId);
   } catch {
     return null;
   }
 }
 
-export class CodexConversationHistoryService implements ProviderConversationHistoryService {
-  private hydratedConversationPaths = new Map<string, string>();
+/**
+ * Earlier segments are display-only: unique ids across segments, and no native checkpoint ids,
+ * so fork and rewind are offered only where the live thread can honor them.
+ */
+function toHistoryOnlyMessage(message: ChatMessage, segmentIndex: number): ChatMessage {
+  const { assistantMessageId: _assistant, userMessageId: _user, ...visible } = message;
+  return { ...visible, id: `codex-segment-${segmentIndex}:${message.id}` };
+}
 
-  hasConversationModelRecoverySource(conversation: Conversation): boolean {
+export class CodexConversationHistoryService implements ProviderConversationHistoryService {
+  #pathContext(context: ProviderHistoryPathContext | undefined): CodexHistoryPathContext | undefined {
+    if (!context) return undefined;
+    const { config, environment, hostPlatform, vaultPath } = context;
+    const { installationMethod, wslDistroOverride } = decodeCodexConfig(config);
+    return { environment, hostPlatform, vaultPath, installation: { installationMethod, wslDistroOverride } };
+  }
+
+  hasConversationModelRecoverySource(conversation: ProviderHistoryInput): boolean {
     const state = getCodexState(conversation.providerState);
     return !!(
       state.threadId
@@ -69,10 +77,11 @@ export class CodexConversationHistoryService implements ProviderConversationHist
   }
 
   async recoverConversationModelSelection(
-    conversation: Conversation,
+    conversation: ProviderHistoryInput,
     _vaultPath: string | null,
-    pathContext?: ProviderHistoryPathContext,
+    historyPathContext?: ProviderHistoryPathContext,
   ): Promise<string | null> {
+    const pathContext = this.#pathContext(historyPathContext);
     const state = getCodexState(conversation.providerState);
     const isPendingFork = this.isPendingForkConversation(conversation);
     const threadId = isPendingFork
@@ -91,7 +100,7 @@ export class CodexConversationHistoryService implements ProviderConversationHist
     );
     const deadline = Date.now() + CODEX_HISTORY_LOOKUP_TIMEOUT_MS;
     if (!isPendingFork && state.forkSource && state.threadId) {
-      const sourceSessionFile = await this.resolveSourceSessionFile(
+      const sourceSessionFile = await this.#resolveSourceSessionFile(
         state,
         pathContext,
         deadline,
@@ -103,9 +112,10 @@ export class CodexConversationHistoryService implements ProviderConversationHist
         return null;
       }
     }
-    const resolvedPath = await resolveCodexSessionFileHint(
+    const resolvedPath = await resolveCodexRolloutFile(
       persistedPath,
       threadId,
+      transcriptRootPath,
       pathContext,
       deadline,
     );
@@ -138,121 +148,138 @@ export class CodexConversationHistoryService implements ProviderConversationHist
   }
 
   async hydrateConversationHistory(
-    conversation: Conversation,
+    input: ProviderHistoryInput,
     _vaultPath: string | null,
-    pathContext?: ProviderHistoryPathContext,
-  ): Promise<void> {
+    historyPathContext?: ProviderHistoryPathContext,
+  ): Promise<ProviderHistoryUpdate> {
+    const pathContext = this.#pathContext(historyPathContext);
+    const conversation = copyProviderHistoryState(input);
     const lookupDeadline = Date.now() + CODEX_HISTORY_LOOKUP_TIMEOUT_MS;
     const state = getCodexState(conversation.providerState);
+
+    // Pending fork with existing in-memory messages: keep them as-is
+    if (this.isPendingForkConversation(conversation) && conversation.messages.length > 0) {
+      return conversation;
+    }
+
+    // The live thread is read first so unavailable earlier segments cannot exhaust its lookup budget.
+    const currentMessages = await this.#hydrateCurrentSegment(
+      conversation,
+      state,
+      pathContext,
+      lookupDeadline,
+    );
+    const previousDeadline = Date.now() + CODEX_HISTORY_LOOKUP_TIMEOUT_MS;
+    const previousMessages: ChatMessage[] = [];
+    const liveThreadId = state.threadId ?? conversation.sessionId;
+    for (const [index, segment] of (state.previousSegments ?? []).entries()) {
+      // The live thread already contains a segment that was rebound; render it once.
+      if (segment.threadId && segment.threadId === liveThreadId) continue;
+      const messages = await this.#readPreviousSegment(segment, pathContext, previousDeadline);
+      previousMessages.push(...messages.map(message => toHistoryOnlyMessage(message, index)));
+    }
+    if (previousMessages.length === 0 && !currentMessages) {
+      return conversation;
+    }
+
+    conversation.messages = [...previousMessages, ...(currentMessages ?? [])];
+    if (currentMessages && !this.isPendingForkConversation(conversation)) {
+      this.#markNativeConversationContextEstablished(conversation);
+    }
+    return conversation;
+  }
+
+  /** Revision of the live thread's rollout; an established fork's live file is its child rollout. */
+  async readNativeHistoryRevision(
+    conversation: ProviderHistoryInput,
+    _vaultPath: string | null,
+    historyPathContext?: ProviderHistoryPathContext,
+  ): Promise<string | null> {
+    if (this.isPendingForkConversation(conversation)) return null;
+    try {
+      const pathContext = this.#pathContext(historyPathContext);
+      const state = getCodexState(conversation.providerState);
+      const threadId = state.threadId ?? conversation.sessionId ?? null;
+      if (!threadId && !state.sessionFilePath) return null;
+      const transcriptRootPath = resolveCodexTranscriptRootHint(
+        state.transcriptRootPath ?? deriveCodexSessionsRootFromSessionPath(state.sessionFilePath),
+        pathContext,
+      );
+      const sessionFilePath = await resolveCodexRolloutFile(
+        state.sessionFilePath,
+        threadId,
+        transcriptRootPath,
+        pathContext,
+        Date.now() + CODEX_HISTORY_LOOKUP_TIMEOUT_MS,
+      );
+      return sessionFilePath ? await readFileRevision(sessionFilePath) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Visible history of the live binding; null when it has no readable transcript. Path
+   * corrections for the live thread are written back to the conversation's provider state.
+   */
+  async #hydrateCurrentSegment(
+    conversation: ProviderHistoryState,
+    state: CodexProviderState,
+    pathContext: CodexHistoryPathContext | undefined,
+    lookupDeadline: number,
+  ): Promise<ChatMessage[] | null> {
     const transcriptRootPath = resolveCodexTranscriptRootHint(
       state.transcriptRootPath ?? deriveCodexSessionsRootFromSessionPath(state.sessionFilePath),
       pathContext,
     );
 
-    // Pending fork with existing in-memory messages: keep them as-is
-    if (this.isPendingForkConversation(conversation) && conversation.messages.length > 0) {
-      return;
-    }
-
     // Pending fork without messages: hydrate from source transcript truncated at resumeAt
     if (this.isPendingForkConversation(conversation)) {
-      const sourceSessionFile = await this.resolveSourceSessionFile(
-        state,
-        pathContext,
-        lookupDeadline,
-      );
-      if (!sourceSessionFile) return;
-
-      const turns = await readSessionTurns(sourceSessionFile);
-      const resumeAt = state.forkSource!.resumeAt;
-      const truncated = this.truncateTurnsAtCheckpoint(turns, resumeAt);
-      if (!truncated) {
-        this.hydratedConversationPaths.delete(conversation.id);
-        return;
-      }
-      conversation.messages = truncated.flatMap(t => t.messages);
-      return;
+      return await this.#readPendingForkSegment(state, pathContext, lookupDeadline);
     }
 
     // Established fork: source prefix + fork-only turns
     if (state.forkSource && state.threadId) {
-      const sourceSessionFile = await this.resolveSourceSessionFile(
+      const sourceSessionFile = await this.#resolveSourceSessionFile(
         state,
         pathContext,
         lookupDeadline,
       );
-      const forkSessionFile = await resolveCodexSessionFileHint(
+      // Without its source the checkpoint cannot be verified, so the child transcript is never shown whole.
+      if (!sourceSessionFile) return null;
+      const forkSessionFile = await resolveCodexRolloutFile(
         state.sessionFilePath,
         state.threadId,
+        transcriptRootPath,
         pathContext,
         lookupDeadline,
-      ) ?? (state.threadId && transcriptRootPath
-        ? await findCodexSessionFileAsync(
-            state.threadId,
-            transcriptRootPath,
-            Math.max(0, lookupDeadline - Date.now()),
-          )
-        : null);
-
-      if (sourceSessionFile && forkSessionFile) {
-        const sourceTurns = await readSessionTurns(sourceSessionFile);
-        const forkTurns = await readSessionTurns(forkSessionFile);
-
-        const resumeAt = state.forkSource.resumeAt;
-        const sourcePrefix = this.truncateTurnsAtCheckpoint(sourceTurns, resumeAt);
-        if (!sourcePrefix) {
-          this.hydratedConversationPaths.delete(conversation.id);
-          return;
-        }
-        const sourceTurnIds = new Set(sourceTurns.map(t => t.turnId).filter(Boolean));
-        const forkOnlyTurns = forkTurns.filter(t => !t.turnId || !sourceTurnIds.has(t.turnId));
-
-        const messages = [
-          ...sourcePrefix.flatMap(t => t.messages),
-          ...forkOnlyTurns.flatMap(t => t.messages),
-        ];
-
-        if (messages.length === 0) {
-          this.hydratedConversationPaths.delete(conversation.id);
-          return;
-        }
-
-        conversation.messages = messages;
-        this.hydratedConversationPaths.set(conversation.id, `fork::${state.threadId}`);
-        this.markNativeConversationContextEstablished(conversation);
-        return;
-      }
+      );
+      // A missing fork child still shows its source prefix.
+      const messages = await this.#readEstablishedForkMessages(
+        state,
+        sourceSessionFile,
+        forkSessionFile,
+        forkSessionFile ? await readSessionTurns(forkSessionFile) : [],
+        transcriptRootPath,
+        pathContext,
+      );
+      return messages && messages.length > 0 ? messages : null;
     }
 
     // Normal hydration
     const threadId = state.threadId ?? conversation.sessionId ?? null;
-    const sessionFilePath = await resolveCodexSessionFileHint(
+    const sessionFilePath = await resolveCodexRolloutFile(
       state.sessionFilePath,
       threadId,
+      transcriptRootPath,
       pathContext,
       lookupDeadline,
-    ) ?? (threadId && transcriptRootPath
-      ? await findCodexSessionFileAsync(
-          threadId,
-          transcriptRootPath,
-          Math.max(0, lookupDeadline - Date.now()),
-        )
-      : null);
+    );
     const resolvedTranscriptRootPath = transcriptRootPath
       ?? deriveCodexSessionsRootFromSessionPath(sessionFilePath);
 
     if (!sessionFilePath) {
-      this.hydratedConversationPaths.delete(conversation.id);
-      return;
-    }
-
-    const hydrationKey = `${threadId ?? ''}::${sessionFilePath}`;
-    if (
-      conversation.messages.length > 0
-      && this.hydratedConversationPaths.get(conversation.id) === hydrationKey
-    ) {
-      this.markNativeConversationContextEstablished(conversation);
-      return;
+      return null;
     }
 
     if (sessionFilePath !== state.sessionFilePath) {
@@ -272,65 +299,180 @@ export class CodexConversationHistoryService implements ProviderConversationHist
 
     const sdkMessages = await parseCodexSessionFileAsync(sessionFilePath);
     if (sdkMessages.length === 0) {
-      this.hydratedConversationPaths.delete(conversation.id);
-      return;
+      return null;
     }
 
-    conversation.messages = sdkMessages;
-    this.hydratedConversationPaths.set(conversation.id, hydrationKey);
-    this.markNativeConversationContextEstablished(conversation);
+    await this.#hydrateSubagents(sdkMessages, sessionFilePath, resolvedTranscriptRootPath, pathContext);
+    return sdkMessages;
   }
 
-  resolveSessionIdForConversation(conversation: Conversation | null): string | null {
+  /**
+   * Rebuilds an invalidated segment as its live hydration would have shown it. Previous
+   * segments are best-effort: a missing or unreadable transcript contributes nothing.
+   */
+  async #readPreviousSegment(
+    segment: CodexPreviousSegment,
+    pathContext: CodexHistoryPathContext | undefined,
+    lookupDeadline: number,
+  ): Promise<ChatMessage[]> {
+    try {
+      if (segment.forkSource && !segment.threadId) {
+        return await this.#readPendingForkSegment(segment, pathContext, lookupDeadline) ?? [];
+      }
+      const transcriptRootPath = resolveCodexTranscriptRootHint(
+        segment.transcriptRootPath ?? deriveCodexSessionsRootFromSessionPath(segment.sessionFilePath),
+        pathContext,
+      );
+      const thread = await this.#readPreviousSegmentThread(
+        segment,
+        transcriptRootPath,
+        pathContext,
+        lookupDeadline,
+      );
+      if (!thread) {
+        // A fork whose own transcript is gone still shows its source prefix, as live hydration did.
+        return segment.forkSource
+          ? await this.#readPendingForkSegment(segment, pathContext, lookupDeadline) ?? []
+          : [];
+      }
+      const { sessionFile, turns } = thread;
+      if (segment.forkSource) {
+        const sourceSessionFile = await this.#resolveSourceSessionFile(
+          segment,
+          pathContext,
+          lookupDeadline,
+        );
+        // As for the live thread, an unverifiable checkpoint shows nothing rather than the whole child.
+        return sourceSessionFile
+          ? await this.#readEstablishedForkMessages(
+              segment,
+              sourceSessionFile,
+              sessionFile,
+              turns,
+              transcriptRootPath,
+              pathContext,
+            ) ?? []
+          : [];
+      }
+      const messages = turns.flatMap(turn => turn.messages);
+      await this.#hydrateSubagents(messages, sessionFile, transcriptRootPath, pathContext);
+      return messages;
+    } catch {
+      return [];
+    }
+  }
+
+  async #readPendingForkSegment(
+    state: CodexPreviousSegment,
+    pathContext: CodexHistoryPathContext | undefined,
+    lookupDeadline: number,
+  ): Promise<ChatMessage[] | null> {
+    const sourceSessionFile = await this.#resolveSourceSessionFile(
+      state,
+      pathContext,
+      lookupDeadline,
+    );
+    if (!sourceSessionFile) return null;
+
+    const resumeAt = state.forkSource!.resumeAt;
+    const turns = await readSessionTurns(sourceSessionFile, resumeAt);
+    const truncated = this.#truncateTurnsAtCheckpoint(turns, resumeAt);
+    if (!truncated) {
+      return null;
+    }
+    const messages = truncated.flatMap(t => t.messages);
+    await this.#hydrateSubagents(messages, sourceSessionFile, state.forkSourceTranscriptRootPath, pathContext);
+    return messages;
+  }
+
+  /** Source prefix through the checkpoint plus fork-only turns; null when the checkpoint is missing. */
+  async #readEstablishedForkMessages(
+    state: CodexPreviousSegment,
+    sourceSessionFile: string,
+    forkSessionFile: string | null,
+    forkTurns: CodexParsedTurn[],
+    transcriptRootPath: string | null,
+    pathContext: CodexHistoryPathContext | undefined,
+  ): Promise<ChatMessage[] | null> {
+    const sourceRecords = await readCodexSessionRecords(sourceSessionFile) ?? [];
+    const sourceTurns = parseCodexSessionTurns(sourceRecords);
+
+    const resumeAt = state.forkSource!.resumeAt;
+    const sourcePrefix = this.#truncateTurnsAtCheckpoint(parseCodexSessionTurns(sourceRecords, resumeAt), resumeAt);
+    if (!sourcePrefix) {
+      return null;
+    }
+    const sourceTurnIds = new Set(sourceTurns.map(t => t.turnId).filter(Boolean));
+    const forkOnlyTurns = forkTurns.filter(t => !t.turnId || !sourceTurnIds.has(t.turnId));
+
+    const sourceMessages = sourcePrefix.flatMap(t => t.messages);
+    const forkMessages = forkOnlyTurns.flatMap(t => t.messages);
+
+    await this.#hydrateSubagents(sourceMessages, sourceSessionFile, state.forkSourceTranscriptRootPath, pathContext);
+    if (forkSessionFile) {
+      await this.#hydrateSubagents(forkMessages, forkSessionFile, transcriptRootPath, pathContext);
+    }
+    return [...sourceMessages, ...forkMessages];
+  }
+
+  /**
+   * The segment's own thread turns. A saved path can go stale when Codex archives the rollout,
+   * so a missing or empty transcript falls back to the archived roots.
+   */
+  async #readPreviousSegmentThread(
+    segment: CodexPreviousSegment,
+    transcriptRootPath: string | null,
+    pathContext: CodexHistoryPathContext | undefined,
+    lookupDeadline: number,
+  ): Promise<{ sessionFile: string; turns: CodexParsedTurn[] } | null> {
+    const resolved = await resolveCodexRolloutFile(
+      segment.sessionFilePath,
+      segment.threadId ?? null,
+      transcriptRootPath,
+      pathContext,
+      lookupDeadline,
+    );
+    const resolvedTurns = resolved ? await readSessionTurns(resolved) : [];
+    if (resolved && resolvedTurns.length > 0) return { sessionFile: resolved, turns: resolvedTurns };
+    if (!segment.threadId) return null;
+
+    for (const root of getCodexArchivedTranscriptRoots(
+      pathContext,
+      transcriptRootPath ? [transcriptRootPath] : [],
+    )) {
+      const remainingMs = Math.max(0, lookupDeadline - Date.now());
+      if (remainingMs === 0) break;
+      const archived = await findCodexSessionFileAsync(segment.threadId, root, remainingMs);
+      if (!archived || archived === resolved) continue;
+      const turns = await readSessionTurns(archived);
+      if (turns.length > 0) return { sessionFile: archived, turns };
+    }
+    return null;
+  }
+
+  async #hydrateSubagents(
+    messages: ChatMessage[], sessionFilePath: string, rootHint: string | null | undefined,
+    pathContext?: CodexHistoryPathContext,
+  ): Promise<void> {
+    const root = resolveCodexTranscriptRootHint(rootHint ?? deriveCodexSessionsRootFromSessionPath(sessionFilePath), pathContext);
+    await hydrateCodexSubagentHistory(messages, [
+      ...(root ? [root] : []), ...getCodexArchivedTranscriptRoots(pathContext, root ? [root] : []),
+    ], Date.now() + CODEX_HISTORY_LOOKUP_TIMEOUT_MS);
+  }
+
+  resolveSessionIdForConversation(conversation: ProviderHistoryInput | null): string | null {
     if (!conversation) return null;
     const state = getCodexState(conversation.providerState);
     return state.threadId ?? conversation.sessionId ?? state.forkSource?.sessionId ?? null;
   }
 
-  async resolveMissingConversationSession(
-    conversation: Conversation,
-    _vaultPath: string | null,
-    missingProviderSessionId?: string,
-  ): Promise<'delete' | 'reset' | 'preserve'> {
-    const state = getCodexState(conversation.providerState);
-    const currentSessionId = state.pendingForkTarget?.threadId
-      ?? state.threadId
-      ?? conversation.sessionId
-      ?? null;
-    const liveSessionIds = [
-      state.pendingForkTarget?.threadId,
-      state.threadId,
-      conversation.sessionId,
-    ]
-      .filter((value): value is string => Boolean(value));
-    if (
-      !missingProviderSessionId
-      || !currentSessionId
-      || missingProviderSessionId !== currentSessionId
-      || liveSessionIds.some(sessionId => sessionId !== currentSessionId)
-    ) {
-      return 'preserve';
-    }
-
-    const providerState = { ...(conversation.providerState ?? {}) };
-    delete providerState.threadId;
-    delete providerState.nativeConversationContextEstablished;
-    delete providerState.pendingForkTarget;
-    conversation.sessionId = null;
-    conversation.providerState = Object.keys(providerState).length > 0
-      ? providerState
-      : undefined;
-    this.hydratedConversationPaths.delete(conversation.id);
-    return 'reset';
-  }
-
-  isPendingForkConversation(conversation: Conversation): boolean {
+  isPendingForkConversation(conversation: ProviderHistoryInput): boolean {
     const state = getCodexState(conversation.providerState);
     return !!state.forkSource && !state.threadId && !conversation.sessionId;
   }
 
-  private markNativeConversationContextEstablished(
-    conversation: Conversation,
+  #markNativeConversationContextEstablished(
+    conversation: ProviderHistoryState,
   ): void {
     const state = getCodexState(conversation.providerState);
     if (state.nativeConversationContextEstablished !== false) return;
@@ -340,16 +482,24 @@ export class CodexConversationHistoryService implements ProviderConversationHist
     };
   }
 
-  buildForkProviderState(
+  async buildForkProviderState(
     sourceSessionId: string,
     resumeAt: string,
     sourceProviderState?: Record<string, unknown>,
-  ): Record<string, unknown> {
+    _vaultPath?: string | null,
+    historyPathContext?: ProviderHistoryPathContext,
+  ): Promise<Record<string, unknown>> {
+    const pathContext = this.#pathContext(historyPathContext);
     const sourceState = getCodexState(sourceProviderState);
     const sourceTranscriptRootPath = sourceState.transcriptRootPath
       ?? deriveCodexSessionsRootFromSessionPath(sourceState.sessionFilePath);
     const providerState: CodexProviderState = {
       forkSource: { sessionId: sourceSessionId, resumeAt },
+      // Earlier segments stay history-only; the fork shows them before its source prefix.
+      ...(sourceState.previousSegments?.length
+        ? { previousSegments: sourceState.previousSegments.map(segment => ({ ...segment })) }
+        : {}),
+      ...(sourceState.sessionToolVersion !== undefined ? { sessionToolVersion: sourceState.sessionToolVersion } : {}),
       ...(
         sourceState.workspaceDependencyToolVersion !== undefined
           ? { workspaceDependencyToolVersion: sourceState.workspaceDependencyToolVersion }
@@ -362,11 +512,34 @@ export class CodexConversationHistoryService implements ProviderConversationHist
           : {}
       ),
     };
+    const deadline = Date.now() + CODEX_HISTORY_LOOKUP_TIMEOUT_MS;
+    let sourcePath = await this.#resolveSourceSessionFile(providerState, pathContext, deadline);
+    let turns = sourcePath ? await readSessionTurns(sourcePath) : [];
+    if (turns.length === 0) {
+      const trustedRoot = resolveCodexTranscriptRootHint(sourceTranscriptRootPath, pathContext);
+      const roots = [
+        ...(trustedRoot ? [trustedRoot] : []),
+        ...getCodexArchivedTranscriptRoots(pathContext, trustedRoot ? [trustedRoot] : []),
+      ];
+      for (const root of roots) {
+        const candidate = await findCodexSessionFileAsync(
+          sourceSessionId, root, Math.max(0, deadline - Date.now()),
+        );
+        if (!candidate || candidate === sourcePath) continue;
+        sourcePath = candidate;
+        turns = await readSessionTurns(candidate);
+        if (turns.length > 0) break;
+      }
+    }
+    if (!sourcePath || !turns.some(turn => turn.turnId === resumeAt)) {
+      throw new Error(`Fork checkpoint not found: ${resumeAt}. Reload the source conversation and choose an available checkpoint.`);
+    }
+    providerState.forkSourceSessionFilePath = sourcePath;
     return providerState as Record<string, unknown>;
   }
 
   buildPersistedProviderState(
-    conversation: Conversation,
+    conversation: ProviderHistoryInput,
   ): Record<string, unknown> | undefined {
     const entries = Object.entries(getCodexState(conversation.providerState))
       .filter(([, value]) => value !== undefined);
@@ -377,9 +550,9 @@ export class CodexConversationHistoryService implements ProviderConversationHist
   // Private helpers
   // ---------------------------------------------------------------------------
 
-  private async resolveSourceSessionFile(
-    state: CodexProviderState,
-    pathContext?: ProviderHistoryPathContext,
+  async #resolveSourceSessionFile(
+    state: CodexPreviousSegment,
+    pathContext?: CodexHistoryPathContext,
     lookupDeadline = Date.now() + CODEX_HISTORY_LOOKUP_TIMEOUT_MS,
   ): Promise<string | null> {
     if (!state.forkSource) return null;
@@ -388,21 +561,16 @@ export class CodexConversationHistoryService implements ProviderConversationHist
         ?? deriveCodexSessionsRootFromSessionPath(state.forkSourceSessionFilePath),
       pathContext,
     );
-    return await resolveCodexSessionFileHint(
+    return await resolveCodexRolloutFile(
       state.forkSourceSessionFilePath,
       state.forkSource.sessionId,
+      sourceTranscriptRootPath,
       pathContext,
       lookupDeadline,
-    ) ?? (sourceTranscriptRootPath
-      ? findCodexSessionFileAsync(
-          state.forkSource.sessionId,
-          sourceTranscriptRootPath,
-          Math.max(0, lookupDeadline - Date.now()),
-        )
-      : null);
+    );
   }
 
-  private truncateTurnsAtCheckpoint(
+  #truncateTurnsAtCheckpoint(
     turns: CodexParsedTurn[],
     resumeAt: string,
   ): CodexParsedTurn[] | null {

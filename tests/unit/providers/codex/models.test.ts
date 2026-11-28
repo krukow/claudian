@@ -4,12 +4,13 @@ import {
   getDefaultCodexModel,
   normalizeCodexDiscoveredModels,
   resolveCodexModelServiceTier,
+  resolveCodexModelServiceTierState,
 } from '@/providers/codex/models';
 
 function createFastModel(defaultServiceTier: string | null = null): CodexDiscoveredModel {
   return {
     model: 'gpt-5.6-sol',
-    displayName: 'GPT-5.6-Sol',
+    displayName: 'GPT-5.6 Sol',
     description: 'Latest frontier agentic coding model.',
     supportedReasoningEfforts: [{ value: 'low', description: 'Fast responses' }],
     defaultReasoningEffort: 'low',
@@ -65,7 +66,7 @@ describe('Codex models', () => {
     expect(normalizeCodexDiscoveredModels(rawModels)).toEqual([
       {
         model: 'gpt-5.6-sol',
-        displayName: 'GPT-5.6-Sol',
+        displayName: 'GPT-5.6 Sol',
         description: 'Latest frontier agentic coding model.',
         supportedReasoningEfforts: [
           { value: 'low', description: 'Fast responses' },
@@ -82,7 +83,7 @@ describe('Codex models', () => {
       },
       {
         model: 'gpt-5.6-luna',
-        displayName: 'GPT-5.6-Luna',
+        displayName: 'GPT-5.6 Luna',
         description: 'Fast and affordable agentic coding model.',
         supportedReasoningEfforts: [
           { value: 'low', description: 'Fast responses' },
@@ -95,6 +96,19 @@ describe('Codex models', () => {
         isDefault: false,
       },
     ]);
+  });
+
+  it.each([
+    ['GPT-6-Astra', 'gpt-6-astra', 'GPT-6 Astra'],
+    ['GPT-5.3-Codex-Spark', 'gpt-5.3-codex-spark', 'GPT-5.3 Codex Spark'],
+    ['GPT-5.4 Mini', 'gpt-5.4-mini', 'GPT-5.4 Mini'],
+    ['GPT-5.5', 'gpt-5.5', 'GPT-5.5'],
+    ['GPT-Reserve', 'gpt-reserve', 'GPT-Reserve'],
+    ['Codex Auto Review', 'codex-auto-review', 'Codex Auto Review'],
+    [undefined, 'gpt-6-astra', 'GPT-6 Astra'],
+  ])('displays app-server name %o for %s as %o', (displayName, model, expected) => {
+    expect(normalizeCodexDiscoveredModels([{ ...rawModels[0], id: model, model, displayName }])[0]?.displayName)
+      .toBe(expected);
   });
 
   it('preserves an app-server default of ultra in the discovered catalog', () => {
@@ -136,42 +150,51 @@ describe('Codex models', () => {
     const models = normalizeCodexDiscoveredModels(rawModels);
 
     expect(getDefaultCodexModel(models)?.model).toBe('gpt-5.6-sol');
-    expect(findCodexModel(models, 'gpt-5.6-luna')?.displayName).toBe('GPT-5.6-Luna');
+    expect(findCodexModel(models, 'gpt-5.6-luna')?.displayName).toBe('GPT-5.6 Luna');
   });
 
   it.each([
     {
-      caseName: 'returns no tier without a model',
+      caseName: 'returns unset without a model',
       model: null,
       selectedServiceTier: 'priority',
-      expectedServiceTier: null,
+      expectedState: { kind: 'unset', wireValue: null },
     },
     {
       caseName: 'preserves explicit Standard when the catalog defaults to Fast',
       model: createFastModel('priority'),
       selectedServiceTier: 'default',
-      expectedServiceTier: 'default',
+      expectedState: { kind: 'standard', wireValue: 'default' },
     },
     {
       caseName: 'preserves an advertised tier id',
       model: createFastModel(),
       selectedServiceTier: 'priority',
-      expectedServiceTier: 'priority',
+      expectedState: {
+        kind: 'tier',
+        tier: { id: 'priority', name: 'Fast', description: '1.5x speed' },
+        wireValue: 'priority',
+      },
     },
     {
-      caseName: 'maps the legacy Fast value to the advertised tier id',
+      caseName: 'does not match whitespace-padded advertised tier ids',
       model: createFastModel(),
-      selectedServiceTier: 'fast',
-      expectedServiceTier: 'priority',
+      selectedServiceTier: ' priority ',
+      expectedState: { kind: 'unset', wireValue: null },
     },
     {
-      caseName: 'uses the catalog default for an invalid selection',
+      caseName: 'treats an unadvertised tier id as invalid and falls back to the catalog default',
       model: createFastModel('priority'),
       selectedServiceTier: 'unsupported',
-      expectedServiceTier: 'priority',
+      expectedState: {
+        kind: 'tier',
+        tier: { id: 'priority', name: 'Fast', description: '1.5x speed' },
+        wireValue: 'priority',
+      },
     },
-  ])('$caseName', ({ model, selectedServiceTier, expectedServiceTier }) => {
-    expect(resolveCodexModelServiceTier(model, selectedServiceTier)).toBe(expectedServiceTier);
+  ])('$caseName', ({ model, selectedServiceTier, expectedState }) => {
+    expect(resolveCodexModelServiceTierState(model, selectedServiceTier)).toEqual(expectedState);
+    expect(resolveCodexModelServiceTier(model, selectedServiceTier)).toBe(expectedState.wireValue);
   });
 
   it('rejects malformed entries, hidden entries, duplicate models, and invalid defaults', () => {

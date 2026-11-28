@@ -83,113 +83,6 @@ export function expandHomePath(p: string): string {
   return expanded;
 }
 
-export function stripSurroundingQuotes(value: string): string {
-  if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) {
-    return value.slice(1, -1);
-  }
-  return value;
-}
-
-/**
- * Normalizes a user-configured CLI path. Windows Explorer's "Copy as path" wraps the
- * path in double quotes exactly when it contains a space, so a configured path field
- * receives a quoted value far more often than a PATH segment does. Unquoting before
- * expansion mirrors `parsePathEntries`, so `"%APPDATA%\..."` still expands.
- *
- * Returns an empty string when nothing is configured; callers treat that as "unset".
- */
-export function normalizeConfiguredCliPath(rawPath: string | undefined): string {
-  const trimmed = (rawPath ?? '').trim();
-  if (!trimmed) return '';
-  return expandHomePath(stripSurroundingQuotes(trimmed));
-}
-
-export function parsePathEntries(pathValue?: string): string[] {
-  if (!pathValue) {
-    return [];
-  }
-
-  const delimiter = process.platform === 'win32' ? ';' : ':';
-
-  return pathValue
-    .split(delimiter)
-    .map(segment => stripSurroundingQuotes(segment.trim()))
-    .filter(segment => {
-      if (!segment) return false;
-      const upper = segment.toUpperCase();
-      return upper !== '$PATH' && upper !== '${PATH}' && upper !== '%PATH%';
-    })
-    .map(segment => translateMsysPath(expandHomePath(segment)));
-}
-
-
-const NVM_LATEST_INSTALLED_ALIASES = new Set(['node', 'stable']);
-
-function isNvmBuiltInLatestAlias(alias: string): boolean {
-  return NVM_LATEST_INSTALLED_ALIASES.has(alias);
-}
-
-function findMatchingNvmVersion(entries: string[], resolvedAlias: string): string | undefined {
-  if (isNvmBuiltInLatestAlias(resolvedAlias)) {
-    return entries[0];
-  }
-
-  const version = resolvedAlias.replace(/^v/, '');
-  return entries.find(entry => {
-    const entryVersion = entry.slice(1); // strip 'v'
-    return entryVersion === version || entryVersion.startsWith(version + '.');
-  });
-}
-
-function resolveNvmAlias(nvmDir: string, alias: string, depth = 0): string | null {
-  if (depth > 5) return null;
-
-  if (/^\d/.test(alias) || alias.startsWith('v')) return alias;
-  if (isNvmBuiltInLatestAlias(alias)) return alias;
-
-  try {
-    const aliasFile = path.join(nvmDir, 'alias', ...alias.split('/'));
-    const target = fs.readFileSync(aliasFile, 'utf8').trim();
-    if (!target) return null;
-    return resolveNvmAlias(nvmDir, target, depth + 1);
-  } catch {
-    return null;
-  }
-}
-
-// GUI apps don't have NVM_BIN set, so we resolve nvm's default alias
-// from the filesystem and match against installed versions.
-export function resolveNvmDefaultBin(home: string): string | null {
-  const nvmDir = process.env.NVM_DIR || path.join(home, '.nvm');
-
-  try {
-    const alias = fs.readFileSync(path.join(nvmDir, 'alias', 'default'), 'utf8').trim();
-    if (!alias) return null;
-
-    const resolved = resolveNvmAlias(nvmDir, alias);
-    if (!resolved) return null;
-
-    const versionsDir = path.join(nvmDir, 'versions', 'node');
-    const entries = fs.readdirSync(versionsDir)
-      .filter(entry => entry.startsWith('v'))
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-
-    const matched = findMatchingNvmVersion(entries, resolved);
-
-    if (matched) {
-      const binDir = path.join(versionsDir, matched, 'bin');
-      if (fs.existsSync(binDir)) return binDir;
-    }
-  } catch {
-    // nvm not installed
-  }
-
-  return null;
-}
-
 // Best-effort realpath: if the full path doesn't exist, resolve the nearest
 // existing ancestor and re-append the remaining segments.
 function resolveRealPath(p: string): string {
@@ -235,15 +128,15 @@ export function translateMsysPath(value: string): string {
   const msysMatch = value.match(/^\/([a-zA-Z])(\/.*)?$/);
   if (msysMatch) {
     const driveLetter = msysMatch[1].toUpperCase();
-    const restOfPath = msysMatch[2] ?? '';
+    const restOfPath = msysMatch[2] ?? '/';
     return `${driveLetter}:${restOfPath.replace(/\//g, '\\')}`;
   }
 
   return value;
 }
 
-function normalizePathBeforeResolution(p: string): string {
-  const expanded = expandHomePath(p);
+function normalizePathBeforeResolution(p: string, expandConfiguration: boolean): string {
+  const expanded = expandConfiguration ? expandHomePath(p) : p;
   return translateMsysPath(expanded);
 }
 
@@ -265,11 +158,11 @@ function normalizeWindowsPathPrefix(value: string): string {
   return normalized;
 }
 
-export function normalizePathForFilesystem(value: string): string {
+function normalizeFilesystemPath(value: string, expandConfiguration: boolean): string {
   if (!value || typeof value !== 'string') {
     return '';
   }
-  const expanded = normalizePathBeforeResolution(value);
+  const expanded = normalizePathBeforeResolution(value, expandConfiguration);
   const normalized = (() => {
     try {
       return process.platform === 'win32'
@@ -283,29 +176,22 @@ export function normalizePathForFilesystem(value: string): string {
   return normalizeWindowsPathPrefix(normalized);
 }
 
-export function normalizePathForComparison(value: string): string {
-  if (!value || typeof value !== 'string') {
-    return '';
-  }
+export function normalizePathForFilesystem(value: string): string {
+  return normalizeFilesystemPath(value, true);
+}
 
-  const expanded = normalizePathBeforeResolution(value);
-  const normalized = (() => {
-    try {
-      return process.platform === 'win32'
-        ? path.win32.normalize(expanded)
-        : path.normalize(expanded);
-    } catch {
-      return expanded;
-    }
-  })();
-
-  const normalizedWithPrefix = normalizeWindowsPathPrefix(normalized)
+function normalizeComparisonPath(value: string, expandConfiguration: boolean): string {
+  const normalizedWithPrefix = normalizeFilesystemPath(value, expandConfiguration)
     .replace(/\\/g, '/')
     .replace(/\/+$/, '');
 
   return process.platform === 'win32'
     ? normalizedWithPrefix.toLowerCase()
     : normalizedWithPrefix;
+}
+
+export function normalizePathForComparison(value: string): string {
+  return normalizeComparisonPath(value, true);
 }
 
 function normalizeVaultEventPath(value: string): string {
@@ -338,17 +224,18 @@ export function rewriteVaultPathAfterRename(
   return null;
 }
 
-export function isPathWithinDirectory(
+function isPathWithinDirectoryWithMode(
   candidatePath: string,
   directoryPath: string,
-  relativeBasePath?: string,
+  relativeBasePath: string | undefined,
+  expandConfiguration: boolean,
 ): boolean {
   if (!candidatePath || !directoryPath) {
     return false;
   }
 
-  const directoryReal = normalizePathForComparison(resolveRealPath(directoryPath));
-  const normalizedCandidate = normalizePathForFilesystem(candidatePath);
+  const directoryReal = normalizeComparisonPath(resolveRealPath(directoryPath), expandConfiguration);
+  const normalizedCandidate = normalizeFilesystemPath(candidatePath, expandConfiguration);
   if (!normalizedCandidate) {
     return false;
   }
@@ -357,8 +244,16 @@ export function isPathWithinDirectory(
     ? normalizedCandidate
     : path.resolve(relativeBasePath ?? directoryPath, normalizedCandidate);
 
-  const resolvedCandidate = normalizePathForComparison(resolveRealPath(absCandidate));
+  const resolvedCandidate = normalizeComparisonPath(resolveRealPath(absCandidate), expandConfiguration);
   return resolvedCandidate === directoryReal || resolvedCandidate.startsWith(directoryReal + '/');
+}
+
+export function isPathWithinDirectory(
+  candidatePath: string,
+  directoryPath: string,
+  relativeBasePath?: string,
+): boolean {
+  return isPathWithinDirectoryWithMode(candidatePath, directoryPath, relativeBasePath, true);
 }
 
 export function isPathWithinVault(candidatePath: string, vaultPath: string): boolean {
@@ -371,14 +266,18 @@ export function normalizePathForVault(
 ): string | null {
   if (!rawPath) return null;
 
-  const normalizedRaw = normalizePathForFilesystem(rawPath);
+  const normalizedRaw = normalizeFilesystemPath(rawPath, false);
   if (!normalizedRaw) return null;
 
-  if (vaultPath && isPathWithinVault(normalizedRaw, vaultPath)) {
+  if (vaultPath && isPathWithinDirectoryWithMode(normalizedRaw, vaultPath, vaultPath, false)) {
     const absolute = path.isAbsolute(normalizedRaw)
       ? normalizedRaw
       : path.resolve(vaultPath, normalizedRaw);
-    const relative = path.relative(vaultPath, absolute);
+    let relative = path.relative(vaultPath, absolute);
+    // Providers may report a canonical path while the vault was opened through a symlink.
+    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      relative = path.relative(resolveRealPath(vaultPath), resolveRealPath(absolute));
+    }
     return relative ? relative.replace(/\\/g, '/') : null;
   }
 

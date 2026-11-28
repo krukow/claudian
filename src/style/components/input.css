@@ -1,31 +1,44 @@
 /* Input area */
 .claudian-input-container {
   position: relative;
-  padding: 12px 0 0 0;
+  padding: 12px 0 0;
 }
 
 .claudian-input-footer {
   position: relative;
   flex-shrink: 0;
-  padding: 6px 0 0 0;
+  padding: 6px 0 0;
 }
 
 .claudian-active-input-slot > .claudian-input-composer > .claudian-input-container {
   padding-top: 0;
 }
 
-/* Input wrapper (border container) - flex column so textarea expands when no chips */
+/*
+ * Input wrapper (the bordered box): queued strip, per-turn context, editor, toolbar.
+ * Its height follows the editor.
+ */
 .claudian-input-wrapper {
   --claudian-input-wrapper-border-color: var(--background-modifier-border);
   --claudian-input-wrapper-box-shadow: none;
+  --claudian-input-wrapper-radius: 10px;
+
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 140px;
   border: 1px solid var(--claudian-input-wrapper-border-color);
-  border-radius: 6px;
-  background: var(--background-primary);
+  border-radius: var(--claudian-input-wrapper-radius);
   box-shadow: var(--claudian-input-wrapper-box-shadow);
+
+  /*
+   * Size container for the toolbar's narrow-width labels. The box, not the toolbar, is the
+   * container: zen shrink-wraps the toolbar, and inline-size containment would collapse it.
+   */
+  container-type: inline-size;
+}
+
+.claudian-input-wrapper:focus-within {
+  --claudian-input-wrapper-border-color: var(--background-modifier-border-hover);
 }
 
 /* Nav row (tab badges start, action icons end) - above input wrapper */
@@ -33,7 +46,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 0 6px 0;
+  padding: 0 0 6px;
   min-height: 0;
 }
 
@@ -57,12 +70,17 @@
   margin-inline-start: auto;
 }
 
-.claudian-input-nav-btn {
+/* Retain button specificity to override Obsidian's native control chrome. */
+button.claudian-input-nav-btn {
+  appearance: none;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 24px;
   width: 24px;
+  min-width: 24px;
   height: 24px;
+  min-height: 24px;
   padding: 0;
   border: 0;
   border-radius: 4px;
@@ -71,39 +89,6 @@
   cursor: pointer;
   color: var(--text-muted);
   transition: color 0.15s ease;
-}
-
-.claudian-input-nav-btn:hover,
-.claudian-input-nav-btn:focus-visible,
-.claudian-input-nav-btn:active {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-normal);
-}
-
-.claudian-input-nav-btn:disabled,
-.claudian-input-nav-btn[aria-disabled='true'] {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-faint);
-  cursor: default;
-}
-
-/* Obsidian applies more specific native-button chrome than the shared nav class. */
-button.claudian-input-nav-btn {
-  appearance: none;
-  flex: 0 0 24px;
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-muted);
 }
 
 button.claudian-input-nav-btn:hover,
@@ -136,97 +121,25 @@ button.claudian-input-nav-btn[aria-disabled='true'] {
   height: 16.8px;
 }
 
-.claudian-input-wrapper textarea.claudian-input {
-  width: 100%;
-  flex: 1 1 auto;
-  field-sizing: content;
-  min-height: 60px;
-  max-height: var(--claudian-textarea-max-height, none);
-  resize: none;
-  padding: 8px 10px 10px 10px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-normal);
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1.4;
-  box-shadow: none;
-  overflow-y: auto;
-  unicode-bidi: plaintext; /* Proper BiDi text handling for mixed RTL/LTR */
-}
-
-.claudian-input-wrapper textarea.claudian-input:hover,
-.claudian-input-wrapper textarea.claudian-input:focus {
-  outline: none;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-}
-
-.claudian-input-wrapper textarea.claudian-input::placeholder {
-  color: var(--text-muted);
-}
-
-/* Input toolbar */
-.claudian-input-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-  row-gap: 12px;
-  padding: 4px 6px 6px 6px;
-}
-
-.claudian-stop-response,
-.claudian-stop-response:hover,
-.claudian-stop-response:focus-visible,
-.claudian-stop-response:active,
-.claudian-stop-response:disabled {
-  flex-shrink: 0;
-  margin-left: auto;
-  padding: 4px 6px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-muted);
-}
-
-.claudian-stop-response:hover,
-.claudian-stop-response:focus-visible {
-  color: var(--text-normal);
-}
-
-.claudian-stop-response:focus-visible {
-  outline: 2px solid var(--interactive-accent);
-  outline-offset: 2px;
-}
-
-.claudian-stop-response:disabled,
-.claudian-stop-response:disabled:hover,
-.claudian-stop-response:disabled:focus-visible,
-.claudian-stop-response:disabled:active {
-  color: var(--text-faint);
-  cursor: default;
-  outline: none;
-}
-
-/* Hide secondary text when the full toolbar would wrap. */
-.claudian-input-toolbar--compact .claudian-thinking-effort > .claudian-thinking-label-text,
-.claudian-input-toolbar--compact .claudian-context-meter-percent {
+/* Queued follow-up strip, attached to the top of the input box while a message waits. */
+.claudian-input-queue-strip {
   display: none;
-}
-
-/* Composer queue status row (queued follow-up preview + steer action) */
-.claudian-input-queue-row {
-  display: none;
-  font-size: 12px;
-  color: var(--text-muted);
-  font-style: normal;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
-  padding: 0 2px 8px 2px;
+  min-width: 0;
+  padding: 5px 6px 5px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  border-radius: calc(var(--claudian-input-wrapper-radius) - 1px) calc(var(--claudian-input-wrapper-radius) - 1px) 0 0;
+  background-color: rgb(var(--claudian-brand-rgb), 0.06);
+  color: var(--text-muted);
+  font-size: calc(12 * var(--claudian-font-px));
+}
+
+.claudian-input-queue-strip-tag {
+  flex: 0 0 auto;
+  color: var(--claudian-brand);
+  font-weight: 500;
 }
 
 .claudian-queue-indicator-text {
@@ -235,73 +148,68 @@ button.claudian-input-nav-btn[aria-disabled='true'] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--text-normal);
 }
 
 .claudian-queue-indicator-actions {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
-.claudian-queue-indicator-action {
+.claudian-queue-indicator-actions button.claudian-queue-indicator-action,
+.claudian-queue-indicator-actions button.claudian-queue-indicator-icon-action {
   flex: 0 0 auto;
-  padding: 1px 8px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
   border: 0;
+  border-radius: 5px;
   background: transparent;
-  color: var(--interactive-accent);
+  box-shadow: none;
+  color: var(--text-muted);
   font: inherit;
   cursor: pointer;
 }
 
-.claudian-queue-indicator-action:hover {
-  text-decoration: underline;
-}
-
-.claudian-queue-indicator-action[disabled] {
-  color: var(--text-faint);
-  cursor: default;
-  text-decoration: none;
-}
-
-.claudian-queue-indicator-icon-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  padding: 0;
+.claudian-queue-indicator-actions button.claudian-queue-indicator-action:is(:hover, :focus-visible, :active),
+.claudian-queue-indicator-actions button.claudian-queue-indicator-icon-action:is(:hover, :focus-visible, :active) {
   border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.claudian-queue-indicator-icon-action:hover {
   background: var(--background-modifier-hover);
+  box-shadow: none;
   color: var(--text-normal);
 }
 
-.claudian-queue-indicator-icon-action svg {
+.claudian-queue-indicator-actions button.claudian-queue-indicator-action:focus-visible,
+.claudian-queue-indicator-actions button.claudian-queue-indicator-icon-action:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.claudian-queue-indicator-actions button.claudian-queue-indicator-action[disabled],
+.claudian-queue-indicator-actions button.claudian-queue-indicator-icon-action[disabled] {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.claudian-queue-indicator-actions button.claudian-queue-indicator-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.claudian-queue-indicator-actions button.claudian-queue-indicator-icon-action svg {
   width: 14px;
   height: 14px;
+  color: currentcolor;
 }
 
-/* Light blue border when instruction mode is active */
-.claudian-input-wrapper.claudian-input-instruction-mode {
-  --claudian-input-wrapper-border-color: #60a5fa;
-  --claudian-input-wrapper-box-shadow: 0 0 0 1px #60a5fa;
-}
-
-/* Pink border when bash mode is active */
-.claudian-input-wrapper.claudian-input-bang-bash-mode {
-  --claudian-input-wrapper-border-color: #f472b6;
-  --claudian-input-wrapper-box-shadow: 0 0 0 1px #f472b6;
-}
-
-/* Monospace input while in bash mode */
-.claudian-input-wrapper.claudian-input-bang-bash-mode .claudian-input {
-  font-family: var(--font-monospace);
+/* Side-chat colour preview while the command is only typed; it outranks the focus border. */
+.claudian-input-wrapper.claudian-input-side-chat-preview {
+  --claudian-input-wrapper-border-color: var(--claudian-side-chat);
+  --claudian-input-wrapper-box-shadow: 0 0 0 1px var(--claudian-side-chat);
 }

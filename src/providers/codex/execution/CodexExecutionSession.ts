@@ -1,111 +1,76 @@
 import { randomUUID } from 'crypto';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 
+import { parseCompactCommand } from '@/core/commands/compactCommand';
 import {
   type ProviderExecutionErrorCategory,
-  type ProviderExecutionEvent,
   type ProviderExecutionRequest,
   type ProviderExecutionRun,
   type ProviderExecutionSession,
-  type ProviderRequestedEventScope,
   type ProviderSessionConfig,
   type ProviderSessionEvent,
   type ProviderSessionInvalidation,
   type ProviderSessionSnapshot,
   type ProviderSessionStatus,
-  type ProviderToolPolicy,
+  RequestedRunChannel,
+  SessionSnapshotState,
   type SteerableExecutionSession,
-} from '../../../core/execution';
+} from '@/core/execution';
+import { ProviderModelUnavailableError } from '@/core/providers/models/ProviderModelUnavailableError';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
+import type { StreamChunk } from '@/core/types';
+import { createTurnStats, isTokenCount } from '@/core/types';
+import { t } from '@/i18n/i18n';
+import { resolveCodexReasoningSummary } from '@/providers/codex/config';
 import {
-  buildSystemPrompt,
-  type SystemPromptSettings,
-} from '../../../core/prompt/mainAgent';
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
-import type { ChatMessage, ImageAttachment, StreamChunk } from '../../../core/types';
-import { appendBrowserContext } from '../../../utils/browser';
-import { appendCanvasContext } from '../../../utils/canvas';
-import {
-  appendLinkedContent,
-  appendLinkedContentBody,
-} from '../../../utils/context';
-import { appendEditorContext } from '../../../utils/editor';
-import {
-  buildContextFromHistory,
-  buildPromptWithHistoryContext,
-} from '../../../utils/session';
-import {
-  deriveCodexMemoriesDirFromSessionsRoot,
   deriveCodexSessionsRootFromSessionPath,
-  findCodexSessionFile,
-} from '../history/CodexHistoryStore';
-import { getCodexModelOptions } from '../modelOptions';
-import {
-  findCodexModel,
-  resolveCodexModelServiceTier,
-  resolveCodexReasoningEffort,
-} from '../models';
-import { toCodexRuntimeModelId } from '../modelSelection';
-import { CodexAppServerProcess } from '../runtime/CodexAppServerProcess';
-import {
-  initializeCodexAppServerTransport,
-  resolveCodexAppServerLaunchSpec,
-} from '../runtime/codexAppServerSupport';
+  findCodexSessionFileAsync,
+} from '@/providers/codex/history/CodexHistoryStore';
+import type { CodexAppServerRuntime } from '@/providers/codex/runtime/CodexAppServerRuntime';
 import type {
-  SandboxPolicy,
+  ConfigReadParams,
+  ConfigReadResult,
+  GuardianReviewCompleted,
+  ItemCompletedNotification,
   ServerRequestResolvedNotification,
   ThreadCompactStartResult,
-  ThreadForkResult,
   ThreadReadResult,
-  ThreadResumeResult,
-  ThreadRollbackResult,
-  ThreadStartResult,
-  ThreadStatusChangedNotification,
   TurnCompletedNotification,
   TurnStartedNotification,
   TurnStartResult,
   TurnSteerResult,
-  UserInput,
-} from '../runtime/codexAppServerTypes';
-import { CodexDynamicToolRegistry } from '../runtime/CodexDynamicToolRegistry';
-import type { CodexLaunchSpec } from '../runtime/codexLaunchTypes';
-import { CodexNotificationRouter } from '../runtime/CodexNotificationRouter';
+} from '@/providers/codex/runtime/codexAppServerTypes';
+import { assertCodexModelAvailable } from '@/providers/codex/runtime/CodexModelAvailability';
+import { CodexNotificationRouter } from '@/providers/codex/runtime/CodexNotificationRouter';
+import { CodexRPCResponseError } from '@/providers/codex/runtime/CodexRPCTransport';
+import { describeAutoReview, describeReviewAction, isReportedReview, reviewActionSummary } from '@/providers/codex/runtime/notifications/codexAutoReview';
 import {
-  CodexRpcResponseError,
-  CodexRpcTransport,
-} from '../runtime/CodexRpcTransport';
-import {
-  type CodexRuntimeContext,
-  createCodexRuntimeContext,
-} from '../runtime/CodexRuntimeContext';
-import {
-  CODEX_WORKSPACE_DEPENDENCY_TOOL_NAME,
-  CODEX_WORKSPACE_DEPENDENCY_TOOL_NAMESPACE,
-  CODEX_WORKSPACE_DEPENDENCY_TOOL_VERSION,
-  createCodexWorkspaceDependencyTool,
-} from '../runtime/CodexWorkspaceDependencyTool';
-import {
-  type CodexSafeMode,
-  getCodexProviderSettings,
-  getEffectiveCodexReasoningSummary,
-} from '../settings';
-import type {
-  CodexPendingForkTarget,
-  CodexProviderState,
-} from '../types';
-import { adaptCodexStreamChunk } from './CodexExecutionEventAdapter';
-import { CodexExecutionServerRequestRouter } from './CodexExecutionServerRequestRouter';
+  clearCodexResumeState,
+  type CodexPendingForkTarget,
+  type CodexProviderState,
+  getCodexState,
+} from '@/providers/codex/types';
 
-const PASSIVE_INSTRUCTIONS =
-  'Do not invoke tools. Complete the request only from the supplied input and context.';
-const LEGACY_WORKSPACE_DEPENDENCY_INSTRUCTIONS =
-  'This thread predates Claudian client-hosted workspace dependency tools. Do not emulate load_workspace_dependencies or install replacement dependencies.';
-const CODEX_SUPPORTS_EXACT_BUILT_IN_TOOL_ALLOW_LIST = false;
-const MISSED_TURN_COMPLETION_GRACE_MS = 1_000;
-const MISSED_TURN_COMPLETION_MAX_ATTEMPTS = 3;
-const MISSED_TURN_COMPLETION_RETRY_BASE_MS = 500;
-const THREAD_READ_RECOVERY_TIMEOUT_MS = 5_000;
+import type { CodexActiveRun } from './CodexActiveRun';
+import { CodexCompletionRecovery } from './CodexCompletionRecovery';
+import { adaptCodexStreamChunk } from './CodexExecutionEventNormalizer';
+import { CodexExecutionServerRequestRouter } from './CodexExecutionServerRequestRouter';
+import { CodexInputBundles } from './CodexInputBundles';
+import { CodexSessionConnection } from './CodexSessionConnection';
+import { CodexSubagentTracker } from './CodexSubagentTracker';
+import { CodexThreadBinder } from './CodexThreadBinder';
+import { CodexTurnBinding, extractNotificationScope } from './CodexTurnBinding';
+import {
+  buildCodexTurnPrompt,
+  resolveCodexBaseInstructions,
+  resolveCodexServiceTier,
+  resolveCodexTurnModel,
+  resolveCodexTurnPolicy,
+  resolveCodexTurnReasoningEffort,
+  resolveCodexTurnSandboxPolicy,
+  resolveCodexTurnSettings,
+} from './codexTurnConfig';
+import { submitCodexReviewOverride } from './submitCodexReviewOverride';
+
 const CODEX_CONSUMED_FORK_STATE_KEYS = [
   'forkSource',
   'forkSourceSessionFilePath',
@@ -118,225 +83,155 @@ const JSON_RPC_PRE_HANDOFF_REJECTION_CODES = new Set([
   -32602,
 ]);
 
-interface CodexPolicy {
-  readonly approvalPolicy: string;
-  readonly sandbox: string;
-  readonly sandboxPolicy: SandboxPolicy;
-}
-
-interface CodexInputBundle {
-  readonly input: UserInput[];
-  cleanup(): void;
-}
-
-interface TurnCompletion {
-  readonly status: 'completed' | 'failed' | 'interrupted';
-  readonly nativeTurnId: string;
-  readonly errorMessage?: string;
-}
-
-interface CompletionRecovery {
-  readonly run: CodexExecutionRun;
-  readonly generation: number;
-  attempt: number;
-  inFlight: boolean;
-  timer: number | null;
-}
-
-interface CodexEnsuredThread {
-  threadId: string;
-  sessionFilePath: string | null;
-  forkCheckpoint?: string;
-}
-
-class CodexExecutionRun implements ProviderExecutionRun {
-  readonly executionId = randomUUID();
-  readonly turnId = randomUUID();
-  readonly events: AsyncIterable<ProviderExecutionEvent>;
-
-  private readonly queue = new AsyncEventQueue<ProviderExecutionEvent>(
-    () => this.cancel(),
-  );
-  private sequence = 0;
-  private terminal = false;
-  private cancelRequested = false;
-  private abortListener: (() => void) | null = null;
-
-  nativeThreadId: string | null = null;
-  nativeTurnId: string | null = null;
-  completion: TurnCompletion | null = null;
-
-  constructor(
-    private readonly sessionInstanceId: string,
-    private readonly cancelRun: (run: CodexExecutionRun) => void,
-  ) {
-    this.events = this.queue;
-  }
-
-  get isTerminal(): boolean {
-    return this.terminal;
-  }
-
-  get isCancellationRequested(): boolean {
-    return this.cancelRequested;
-  }
-
-  createScope(): ProviderRequestedEventScope {
-    return Object.freeze({
-      kind: 'requested',
-      sessionInstanceId: this.sessionInstanceId,
-      executionId: this.executionId,
-      turnId: this.turnId,
-      sequence: ++this.sequence,
-    });
-  }
-
-  emit(event: ProviderExecutionEvent): void {
-    if (!this.terminal) {
-      this.queue.push(event);
-    }
-  }
-
-  finish(event: ProviderExecutionEvent): void {
-    if (this.terminal) return;
-    this.terminal = true;
-    this.detachAbortSignal();
-    this.queue.push(event);
-    this.queue.close();
-  }
-
-  cancel(): void {
-    if (this.cancelRequested || this.terminal) return;
-    this.cancelRequested = true;
-    this.cancelRun(this);
-  }
-
-  attachAbortSignal(signal: AbortSignal): void {
-    const listener = () => this.cancel();
-    this.abortListener = () => signal.removeEventListener('abort', listener);
-    signal.addEventListener('abort', listener, { once: true });
-    if (signal.aborted) this.cancel();
-  }
-
-  private detachAbortSignal(): void {
-    this.abortListener?.();
-    this.abortListener = null;
-  }
-}
-
-class AsyncEventQueue<T> implements AsyncIterable<T>, AsyncIterator<T> {
-  private readonly values: T[] = [];
-  private readonly waiters: Array<(result: IteratorResult<T>) => void> = [];
-  private closed = false;
-
-  constructor(private readonly onEarlyReturn: () => void) {}
-
-  [Symbol.asyncIterator](): AsyncIterator<T> {
-    return this;
-  }
-
-  next(): Promise<IteratorResult<T>> {
-    const value = this.values.shift();
-    if (value !== undefined) {
-      return Promise.resolve({ done: false, value });
-    }
-    if (this.closed) {
-      return Promise.resolve({ done: true, value: undefined });
-    }
-    return new Promise(resolve => this.waiters.push(resolve));
-  }
-
-  return(): Promise<IteratorResult<T>> {
-    if (!this.closed) this.onEarlyReturn();
-    return Promise.resolve({ done: true, value: undefined });
-  }
-
-  push(value: T): void {
-    if (this.closed) return;
-    const waiter = this.waiters.shift();
-    if (waiter) {
-      waiter({ done: false, value });
-      return;
-    }
-    this.values.push(value);
-  }
-
-  close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    for (const waiter of this.waiters.splice(0)) {
-      waiter({ done: true, value: undefined });
-    }
-  }
-}
-
 export class CodexExecutionSession
   implements ProviderExecutionSession, SteerableExecutionSession {
   readonly providerId = 'codex' as const;
   readonly sessionInstanceId = randomUUID();
 
-  private readonly seedState: Readonly<Record<string, unknown>>;
+  private readonly state: SessionSnapshotState;
   private readonly serverRequestRouter: CodexExecutionServerRequestRouter;
-  private readonly sessionEventListeners =
-    new Set<(event: ProviderSessionEvent) => void>();
-  private readonly activeInputBundles = new Set<CodexInputBundle>();
+  private readonly connection: CodexSessionConnection;
+  private readonly inputBundles = new CodexInputBundles(
+    hostPath => this.#mapRequiredHostPath(hostPath),
+  );
+  private readonly threads: CodexThreadBinder;
+  private readonly completionRecovery: CodexCompletionRecovery;
+  private readonly turn: CodexTurnBinding;
+  private recentDenials: GuardianReviewCompleted[] = [];
 
-  private process: CodexAppServerProcess | null = null;
-  private transport: CodexRpcTransport | null = null;
-  private launchSpec: CodexLaunchSpec | null = null;
-  private runtimeContext: CodexRuntimeContext | null = null;
-  private dynamicToolRegistry = new CodexDynamicToolRegistry();
-  private notificationRouter: CodexNotificationRouter | null = null;
-  private activeRun: CodexExecutionRun | null = null;
-  private pendingTurnNotifications: Array<{ method: string; params: unknown }> = [];
-  private processExitHandler: (() => void) | null = null;
-  private processDisposalPromise: Promise<void> | null = null;
-  private forkIdentityPromise: Promise<CodexPendingForkTarget> | null = null;
-  private forkSetupPromise: Promise<CodexEnsuredThread> | null = null;
+  private activeRun: CodexActiveRun | null = null;
   private disposePromise: Promise<void> | null = null;
-  private completionRecovery: CompletionRecovery | null = null;
   private disposed = false;
   private lifecycleGeneration = 0;
 
+  private readonly subagents = new CodexSubagentTracker(
+    subagent => {
+      this.state.emit({ type: 'subagent_updated', subagent });
+      this.#releaseRetiredConnection();
+    },
+    async threadId => {
+      const transport = this.connection.transport;
+      if (!transport) throw new Error('Codex transport is unavailable');
+      return (await transport.request<ThreadReadResult>('thread/read', { threadId, includeTurns: true }, 5_000)).thread;
+    },
+    () => this.connection.targetWorkingDirectory(),
+  );
+
+  hasBackgroundWork(): boolean { return this.connection.hasBackgroundWork; }
+
   private threadId: string | null;
-  private loadedThreadId: string | null = null;
-  private loadedThreadBaseInstructions: string | null = null;
   private sessionFilePath: string | null;
+  private sessionFileLookupThreadId: string | null = null;
   private workspaceDependencyToolVersion: number | null;
-  private pendingFork: CodexProviderState['forkSource'];
-  private pendingForkTarget: CodexPendingForkTarget | undefined;
+  private sessionToolVersion: number | null;
   private nativeConversationContextEstablished: boolean;
-  private readonly providerStateDeletes = new Set<string>();
-  private snapshot: ProviderSessionSnapshot;
+  /**
+   * A thread this session started whose first turn Codex has not accepted yet. Codex writes no
+   * rollout before that, so the thread stays out of the published binding until then.
+   */
+  private unacceptedThreadId: string | null = null;
 
   constructor(
-    private readonly plugin: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     private readonly config: ProviderSessionConfig,
+    private readonly runtime: CodexAppServerRuntime,
   ) {
-    this.seedState = Object.freeze({ ...(config.resumeSeed?.providerState ?? {}) });
-    const codexState = this.seedState as CodexProviderState;
-    this.pendingFork = codexState.forkSource;
-    this.pendingForkTarget = this.pendingFork
-      ? normalizePendingForkTarget(codexState.pendingForkTarget)
-      : undefined;
-    this.threadId = this.pendingForkTarget?.threadId
+    const codexState = (config.resumeSeed?.providerState ?? {}) as CodexProviderState;
+    this.state = new SessionSnapshotState({
+      providerId: this.providerId,
+      sessionInstanceId: this.sessionInstanceId,
+      providerState: config.resumeSeed?.providerState,
+      readProviderSessionId: () => this.#publishedThreadId(),
+      projectProviderState: state => this.#projectProviderState(state),
+    });
+    this.connection = new CodexSessionConnection({
+      workingDirectory: config.workingDirectory,
+      observer: {
+        notification: (method, params) => this.handleNotification(method, params),
+        rootTurnStarted: threadId => this.#acceptStartedThread(threadId),
+        serverRequest: (id, method, params) => this.serverRequestRouter.handleServerRequest(id, method, params),
+        stop: () => this.dispose(),
+        workChanged: () => this.#releaseRetiredConnection(),
+      },
+      onExit: () => this.#handleConnectionExit(),
+      onRetired: () => this.#releaseRetiredConnection(),
+      onRelease: () => {
+        this.serverRequestRouter.abortAll('session-disposed');
+        this.subagents.clear();
+        this.recentDenials = [];
+        this.threads.unload();
+        this.serverRequestRouter.setDynamicToolRegistry(null);
+      },
+    }, config.sessionTools);
+    this.threads = new CodexThreadBinder(
+      {
+        threadResumed: thread => this.subagents.seed(thread),
+        threadStarted: (active, identity) => {
+          this.workspaceDependencyToolVersion = identity.workspaceDependencyToolVersion;
+          this.sessionToolVersion = identity.sessionToolVersion;
+          this.threadId = identity.threadId;
+          this.unacceptedThreadId = identity.threadId;
+          this.sessionFilePath = identity.sessionFilePath;
+          this.#retainUnboundTranscript();
+          this.#publishNativeOwnershipSnapshot(active);
+        },
+        forkTargetAdopted: (active, target) => this.#adoptPendingForkTarget(active, target),
+        forkConsumed: (active) => {
+          for (const key of CODEX_CONSUMED_FORK_STATE_KEYS) {
+            this.state.deleteProviderStateValue(key);
+          }
+          // Publishes the new provider state mid-run; the run keeps executing.
+          this.state.bumpRevision();
+          this.#emitSnapshot(active);
+        },
+      },
+      this.connection,
+      codexState.forkSource,
+      normalizePendingForkTarget(codexState.pendingForkTarget),
+    );
+    const pendingForkTarget = this.threads.pendingForkTarget;
+    this.threadId = pendingForkTarget?.threadId
       ?? codexState.threadId
       ?? config.resumeSeed?.providerSessionId
       ?? null;
     this.nativeConversationContextEstablished = typeof codexState
       .nativeConversationContextEstablished === 'boolean'
       ? codexState.nativeConversationContextEstablished
-      : this.threadId !== null || this.pendingFork !== undefined;
-    this.sessionFilePath = this.pendingForkTarget?.sessionFilePath
+      : this.threadId !== null || this.threads.pendingFork !== undefined;
+    this.sessionFilePath = pendingForkTarget?.sessionFilePath
       ?? codexState.sessionFilePath
       ?? null;
     this.workspaceDependencyToolVersion =
       codexState.workspaceDependencyToolVersion ?? null;
-    this.snapshot = this.buildSnapshot('idle', 0);
+    this.sessionToolVersion = codexState.sessionToolVersion ?? null;
     this.serverRequestRouter = new CodexExecutionServerRequestRouter(
       this.sessionInstanceId,
       config.interactionPort,
-      (threadId, turnId) => this.observeNativeTurn(threadId, turnId),
+      (threadId, turnId) => this.turn.observe(threadId, turnId),
+      () => {
+        const active = this.activeRun;
+        if (!active?.nativeThreadId || !active.nativeTurnId || active.run.isTerminal) return null;
+        return {
+          localTurnId: active.run.turnId,
+          nativeThreadId: active.nativeThreadId,
+          nativeTurnId: active.nativeTurnId,
+          cancellation: active.cancellation,
+          toolPolicy: active.toolPolicy,
+        };
+      },
+      () => this.connection.supportsReviewGrants,
+    );
+    this.completionRecovery = new CodexCompletionRecovery({
+      transport: () => this.connection.transport,
+      replayNotification: (method, params) => this.connection.scope?.notification(method, params),
+      fail: (active, message) => this.#finishError(active, 'provider', message, true),
+    });
+    this.turn = new CodexTurnBinding(
+      {
+        activeRun: () => this.activeRun,
+        markNativeContextEstablished: active => this.#markNativeConversationContextEstablished(active),
+      },
+      this.completionRecovery,
     );
   }
 
@@ -348,63 +243,78 @@ export class CodexExecutionSession
       throw new Error('Codex execution session already has an active requested run.');
     }
 
-    const run = new CodexExecutionRun(
-      this.sessionInstanceId,
-      current => this.cancelRun(current),
-    );
-    this.activeRun = run;
-    run.attachAbortSignal(request.signal);
-    if (!run.isCancellationRequested) {
-      void this.executeRun(run, request);
+    const active: CodexActiveRun = {
+      run: new RequestedRunChannel({
+        sessionInstanceId: this.sessionInstanceId,
+        onCancel: () => {
+          active.cancellation.abort();
+          this.#cancelRun(active);
+        },
+      }),
+      cancellation: new AbortController(),
+      toolPolicy: request.toolPolicy,
+      nativeThreadId: null,
+      nativeTurnId: null,
+      nativeStartSubmitted: false,
+      completion: null,
+      responseTokens: new Map(),
+    };
+    this.activeRun = active;
+    active.run.attachAbortSignal(request.signal);
+    if (!active.run.isCancellationRequested) {
+      void this.#executeRun(active, request);
     }
-    return run;
+    return active.run;
   }
 
   cancel(): void {
-    this.activeRun?.cancel();
+    if (this.activeRun) {
+      this.activeRun.run.cancel();
+      return;
+    }
+    this.serverRequestRouter.abortAll('cancelled');
+    void this.connection.scope?.stop();
   }
 
   getSnapshot(): ProviderSessionSnapshot {
-    return this.snapshot;
+    return this.state.getSnapshot();
   }
 
   getStatus(): ProviderSessionStatus {
-    return this.snapshot.status;
+    return this.state.status;
   }
 
   onEvent(listener: (event: ProviderSessionEvent) => void): () => void {
-    this.sessionEventListeners.add(listener);
-    return () => {
-      this.sessionEventListeners.delete(listener);
-    };
+    return this.state.onEvent(listener);
   }
 
   async steer(request: ProviderExecutionRequest): Promise<boolean> {
-    const run = this.activeRun;
-    const transport = this.transport;
-    const nativeThreadId = run?.nativeThreadId;
-    const nativeTurnId = run?.nativeTurnId;
+    try { assertCodexModelAvailable(this.host, request.configuration.model); }
+    catch (error) { if (error instanceof ProviderModelUnavailableError) return false; throw error; }
+    const active = this.activeRun;
+    const scope = this.connection.scope;
+    const nativeThreadId = active?.nativeThreadId;
+    const nativeTurnId = active?.nativeTurnId;
     if (
       this.disposed
-      || !run
-      || run.isTerminal
-      || run.isCancellationRequested
+      || !active
+      || active.run.isTerminal
+      || active.run.isCancellationRequested
       || !nativeThreadId
       || !nativeTurnId
-      || !transport
+      || !scope
       || request.signal.aborted
     ) {
       return false;
     }
 
-    const bundle = this.buildInputBundle(request);
-    this.activeInputBundles.add(bundle);
+    const bundle = this.inputBundles.create(request);
     try {
-      const result = await transport.request<TurnSteerResult>('turn/steer', {
+      const result = await scope.steer<TurnSteerResult>({
         threadId: nativeThreadId,
         input: bundle.input,
         expectedTurnId: nativeTurnId,
-      });
+      }, this.inputBundles.handOff(bundle));
       if (
         !result
         || typeof result !== 'object'
@@ -415,14 +325,12 @@ export class CodexExecutionSession
       return true;
     } catch (error) {
       if (
-        error instanceof CodexRpcResponseError
+        error instanceof CodexRPCResponseError
         && JSON_RPC_PRE_HANDOFF_REJECTION_CODES.has(error.code)
       ) {
         return false;
       }
       throw error;
-    } finally {
-      this.disposeInputBundle(bundle);
     }
   }
 
@@ -430,71 +338,57 @@ export class CodexExecutionSession
     if (this.disposePromise) return this.disposePromise;
     this.disposed = true;
     this.lifecycleGeneration += 1;
-    this.activeRun?.cancel();
+    this.cancel();
     this.serverRequestRouter.abortAll('session-disposed');
-    this.disposePromise = this.disposeInternal();
+    this.disposePromise = this.#disposeInternal();
     return this.disposePromise;
   }
 
-  private async disposeInternal(): Promise<void> {
-    this.cleanupInputBundles();
-    this.notificationRouter?.endTurn();
-    this.notificationRouter = null;
-    this.pendingTurnNotifications = [];
+  async #disposeInternal(): Promise<void> {
+    this.inputBundles.releaseAll();
+    this.turn.release();
     try {
-      const processDisposal = this.disposeOwnedProcessAfterForkIdentity();
-      const [processResult] = await Promise.allSettled([
-        processDisposal,
-        this.settleForkSetup(),
+      const [releaseResult] = await Promise.allSettled([
+        this.#releaseConnectionAfterForkIdentity(),
+        this.threads.settleForkSetup(),
       ]);
-      if (processResult.status === 'rejected') {
-        throw processResult.reason;
+      if (releaseResult.status === 'rejected') {
+        throw releaseResult.reason;
       }
     } finally {
-      this.updateSnapshot('disposed');
-      this.emitSessionState();
-      this.sessionEventListeners.clear();
+      this.state.setStatus('disposed');
+      this.#emitSessionState();
+      this.state.clearListeners();
     }
   }
 
-  private async executeRun(
-    run: CodexExecutionRun,
+  async #executeRun(
+    active: CodexActiveRun,
     request: ProviderExecutionRequest,
   ): Promise<void> {
     const generation = this.lifecycleGeneration;
     try {
-      const settings = this.resolveProviderSettings();
-      const model = this.resolveModel(request, settings);
+      assertCodexModelAvailable(this.host, request.configuration.model);
+      let settings = resolveCodexTurnSettings(this.host);
+      let model = resolveCodexTurnModel(request, settings);
       if (!model) {
-        this.finishError(
-          run,
+        this.#finishError(
+          active,
           'configuration',
           'No Codex model is selected. Enable a model in Claudian settings.',
           true,
         );
         return;
       }
-      const effort = this.resolveReasoningEffort(request, settings, model);
+      let effort = resolveCodexTurnReasoningEffort(request, settings, model);
 
+      const compact = parseCompactCommand(request.input.filter(block => block.type === 'text').map(block => block.text).join('\n\n'));
       if (
-        request.toolPolicy.kind === 'allow-list'
-        && !CODEX_SUPPORTS_EXACT_BUILT_IN_TOOL_ALLOW_LIST
-      ) {
-        this.finishError(
-          run,
-          'configuration',
-          'Codex app-server does not support exact allow-list enforcement for provider built-in tools.',
-          false,
-        );
-        return;
-      }
-
-      if (
-        isCompactRequest(request)
+        compact && !compact.instructions
         && !this.nativeConversationContextEstablished
       ) {
-        this.finishError(
-          run,
+        this.#finishError(
+          active,
           'configuration',
           'Codex cannot compact before its native context is restored. Send a normal prompt first.',
           true,
@@ -502,29 +396,39 @@ export class CodexExecutionSession
         return;
       }
 
-      await this.ensureProcess(generation);
-      if (!this.isRunCurrent(run, generation)) return;
+      if (!this.#isRunCurrent(active, generation)) return;
+      await this.#ensureConnection(generation, active.cancellation.signal);
+      if (!this.#isRunCurrent(active, generation)) return;
+      // Connection acquisition can wait out a settings transition.
+      settings = resolveCodexTurnSettings(this.host);
+      model = resolveCodexTurnModel(request, settings)!;
+      effort = resolveCodexTurnReasoningEffort(request, settings, model);
 
-      const policy = this.resolvePolicy(request, settings);
-      const baseInstructions = this.resolveBaseInstructions(request);
-      const nativePersistence = this.resolveNativePersistence();
+      const policy = resolveCodexTurnPolicy(request, settings);
+      const serviceTier = resolveCodexServiceTier(request, model, settings);
       const replayConversationHistory = !this.nativeConversationContextEstablished;
-      const thread = await this.ensureThread(
-        run,
-        request,
-        model,
-        settings,
-        policy,
-        baseInstructions,
-        nativePersistence,
-        generation,
+      const thread = await this.threads.ensureThread(
+        active,
+        {
+          model,
+          policy,
+          serviceTier,
+          baseInstructions: resolveCodexBaseInstructions(request),
+          persistExtendedHistory: this.#resolveNativePersistence(),
+          toolPolicy: request.toolPolicy,
+        },
+        {
+          threadId: this.threadId,
+          sessionFilePath: this.sessionFilePath,
+          workspaceDependencyToolVersion: this.workspaceDependencyToolVersion,
+        },
+        () => this.#isRunCurrent(active, generation),
       );
-      if (!this.isRunCurrent(run, generation)) return;
+      if (!this.#isRunCurrent(active, generation)) return;
       if (thread.forkCheckpoint) {
         this.nativeConversationContextEstablished = true;
       }
-
-      run.nativeThreadId = thread.threadId;
+      active.nativeThreadId = thread.threadId;
       const threadIdentityChanged = this.threadId !== thread.threadId
         || (
           thread.sessionFilePath !== null
@@ -534,32 +438,37 @@ export class CodexExecutionSession
       if (thread.sessionFilePath) {
         this.sessionFilePath = thread.sessionFilePath;
       }
-      if (threadIdentityChanged || this.snapshot.status !== 'executing') {
-        this.updateSnapshot('executing');
-        this.emitSnapshot(run);
+      if (threadIdentityChanged || this.state.status !== 'executing') {
+        this.state.setStatus('executing');
+        this.#emitSnapshot(active);
       }
 
-      this.notificationRouter = new CodexNotificationRouter(
-        chunk => this.handleStreamChunk(run, chunk),
-        undefined,
-        this.resolveTargetWorkingDirectory(),
-      );
-      const isPlanTurn = request.configuration.mode === 'plan'
-        || request.configuration.permissionMode === 'plan'
-        || settings.permissionMode === 'plan';
-      this.notificationRouter.beginTurn({ isPlanTurn });
-      this.pendingTurnNotifications = [];
+      if (policy.approvalsReviewer === 'auto_review' && !this.threads.supportsApprovalReviewer) {
+        throw new Error('Codex did not enable automatic approval review. Update Codex or choose Ask for approval.');
+      }
 
-      if (isCompactRequest(request)) {
-        await this.transport!.request<ThreadCompactStartResult>(
+      this.turn.begin(new CodexNotificationRouter(
+        chunk => this.handleStreamChunk(active, chunk),
+        this.connection.targetWorkingDirectory(),
+        false,
+        (phase, event) => {
+          if (phase === 'completed' && isReportedReview(event)) active.run.emit({ type: 'notice', message: this.#reviewMessage(event) });
+        },
+      ));
+
+      assertCodexModelAvailable(this.host, request.configuration.model);
+      if (compact && !compact.instructions) {
+        if (!await this.#allowRequestedTurn(active, generation)) return;
+        active.nativeStartSubmitted = true;
+        await this.connection.scope!.startTurn<ThreadCompactStartResult>(
           'thread/compact/start',
           { threadId: thread.threadId },
         );
         return;
       }
-      if (startsWithCompactCommand(request)) {
-        this.finishError(
-          run,
+      if (compact) {
+        this.#finishError(
+          active,
           'configuration',
           '/compact does not accept arguments',
           true,
@@ -567,20 +476,14 @@ export class CodexExecutionSession
         return;
       }
 
-      const turnInput = this.buildTurnPrompt(
+      const turnInput = buildCodexTurnPrompt(
         request,
         thread.forkCheckpoint,
         replayConversationHistory,
       );
-      const bundle = this.buildInputBundle(request, turnInput);
-      this.activeInputBundles.add(bundle);
-      const serviceTier = resolveCodexServiceTier(
-        request.configuration.serviceTier ?? settings.serviceTier,
-        model,
-        settings,
-      );
+      const bundle = this.inputBundles.create(request, turnInput);
       const collaborationMode = {
-        mode: isPlanTurn ? 'plan' as const : 'default' as const,
+        mode: 'default' as const,
         settings: {
           model,
           reasoning_effort: effort,
@@ -588,167 +491,148 @@ export class CodexExecutionSession
         },
       };
 
-      const result = await this.transport!.request<TurnStartResult>('turn/start', {
+      const sandboxPolicy = await resolveCodexTurnSandboxPolicy(
+        policy,
+        this.threads.loadedThreadSandbox,
+        () => this.connection.transport!.request<ConfigReadResult>('config/read', {
+          cwd: this.connection.targetWorkingDirectory(),
+        } satisfies ConfigReadParams),
+      );
+      if (!this.#isRunCurrent(active, generation)) return;
+      // The override may take effect before, or without, its acknowledgement.
+      const sandboxRevision = sandboxPolicy
+        ? this.threads.beginSandboxOverride()
+        : null;
+
+      if (!await this.#allowRequestedTurn(active, generation)) return;
+      active.nativeStartSubmitted = true;
+      const result = await this.connection.scope!.startTurn<TurnStartResult>('turn/start', {
         threadId: thread.threadId,
         input: bundle.input,
         approvalPolicy: policy.approvalPolicy,
+        approvalsReviewer: policy.approvalsReviewer,
         model,
         serviceTier,
         effort,
-        summary: getEffectiveCodexReasoningSummary(settings, model),
-        sandboxPolicy: this.buildTurnSandboxPolicy(request, policy),
+        summary: resolveCodexReasoningSummary(settings.codex, model),
+        personality: settings.codex.responseStyle,
+        ...(sandboxPolicy ? { sandboxPolicy } : {}),
         collaborationMode,
-      });
-      this.markNativeConversationContextEstablished(run);
-      if (!this.isRunCurrent(run, generation)) return;
-      this.observeNativeTurn(thread.threadId, result.turn.id);
+      }, this.inputBundles.handOff(bundle));
+      if (sandboxRevision !== null) {
+        this.threads.confirmSandboxOverride(sandboxRevision, policy.sandbox);
+      }
+      this.#markNativeConversationContextEstablished(active);
+      // A deferred cancellation still releases this native turn when it settles.
+      if (active.run.isCancellationRequested) {
+        active.nativeTurnId = result.turn.id;
+      }
+      if (!this.#isRunCurrent(active, generation)) return;
+      this.turn.observe(thread.threadId, result.turn.id);
     } catch (error) {
-      if (!this.isRunCurrent(run, generation) || run.isCancellationRequested) {
+      if (!this.#isRunCurrent(active, generation) || active.run.isCancellationRequested) {
         return;
       }
-      this.handleExecutionFailure(run, error);
+      this.#handleExecutionFailure(active, error);
     }
   }
 
-  private async ensureProcess(generation: number): Promise<void> {
-    await this.processDisposalPromise;
-    if (this.disposed || generation !== this.lifecycleGeneration) {
+  get #canApproveReview(): boolean {
+    return this.config.supportsReviewDenialPicker === true && this.connection.supportsReviewGrants
+      && (!this.activeRun || this.activeRun.toolPolicy.kind === 'provider-default');
+  }
+
+  #reviewMessage(event: GuardianReviewCompleted): string {
+    const denied = this.#canApproveReview && event.review.status === 'denied';
+    if (denied) this.#rememberDenial(event);
+    return describeAutoReview(event, denied);
+  }
+
+  #rememberDenial(event: GuardianReviewCompleted): void {
+    const others = this.recentDenials.filter(entry => entry.threadId !== event.threadId || entry.reviewId !== event.reviewId);
+    this.recentDenials = [event, ...others].slice(0, 10);
+  }
+
+  getReviewDenials() {
+    if (!this.#canApproveReview) return [];
+    return this.recentDenials.filter(event => event.threadId === this.threadId).map(event => ({
+      value: event.reviewId, label: describeReviewAction(event.action), description: event.review.rationale ?? undefined,
+      action: reviewActionSummary(event.action),
+      approve: async (): Promise<boolean> => {
+        const transport = this.connection.transport;
+        if (!transport || !this.#canApproveReview || event.threadId !== this.threadId || !this.recentDenials.includes(event)) return false;
+        this.recentDenials = this.recentDenials.filter(entry => entry !== event);
+        try {
+          const idleRollout = !this.activeRun && this.connection.persistsIdleReviewGrants ? this.sessionFilePath : null;
+          await submitCodexReviewOverride(transport, event, idleRollout);
+        } catch (error) {
+          // A missing acknowledgement can follow a successful native write.
+          if (!(error instanceof CodexRPCResponseError)) throw new Error(t('chat.approval.review.retryUnconfirmed'), { cause: error });
+          if (transport === this.connection.transport && event.threadId === this.threadId) this.#rememberDenial(event);
+          throw error;
+        }
+        return true;
+      },
+    }));
+  }
+
+  async #ensureConnection(generation: number, signal: AbortSignal): Promise<void> {
+    await this.connection.settleRelease();
+    await this.connection.scope?.waitUntilReady();
+    if (!this.#isLifecycleCurrent(generation)) {
       throw new Error('Codex execution session has been disposed.');
     }
-    if (
-      this.process
-      && this.transport
-      && this.process.isAlive()
-    ) {
-      return;
-    }
-
-    await this.shutdownDeadProcess();
-    if (this.disposed || generation !== this.lifecycleGeneration) {
-      throw new Error('Codex execution session has been disposed.');
-    }
-    const launchSpec = await resolveCodexAppServerLaunchSpec(this.plugin, 'codex');
-    if (this.disposed || generation !== this.lifecycleGeneration) {
-      throw new Error('Codex execution session has been disposed.');
-    }
-
-    const process = new CodexAppServerProcess(launchSpec);
-    this.launchSpec = launchSpec;
-    this.process = process;
-    const exitHandler = () => this.handleProcessExit(process);
-    this.processExitHandler = exitHandler;
-    process.onExit(exitHandler);
-
+    // Acquisition also waits out provider transitions and checks the launch fingerprint.
+    const lease = await this.runtime.acquire({ signal });
     try {
-      process.start();
-      if (this.disposed || generation !== this.lifecycleGeneration) {
-        throw new Error('Codex execution session has been disposed.');
+      if (!this.#isLifecycleCurrent(generation) || this.connection.isAttachedTo(lease.connection)) {
+        return;
       }
-      const transport = new CodexRpcTransport(process);
-      this.transport = transport;
-      transport.start();
-      if (this.disposed || generation !== this.lifecycleGeneration) {
-        throw new Error('Codex execution session has been disposed.');
+      if (this.connection.isDraining()) {
+        throw new Error('Codex background work is still draining from the previous environment. Retry when it finishes.');
       }
-      const initializeResult = await initializeCodexAppServerTransport(transport);
-      if (this.disposed || generation !== this.lifecycleGeneration) {
-        throw new Error('Codex execution session has been disposed.');
+      if (this.#resolveNativePersistence() === false && this.threadId) {
+        throw new Error('This non-persistent Codex session cannot be restored after its process ends. Start a new side chat.');
       }
-
-      this.runtimeContext = createCodexRuntimeContext(launchSpec, initializeResult);
-      this.dynamicToolRegistry = new CodexDynamicToolRegistry();
-      this.dynamicToolRegistry.register(
-        createCodexWorkspaceDependencyTool(this.runtimeContext),
-      );
-      this.serverRequestRouter.setDynamicToolRegistry(this.dynamicToolRegistry);
-      this.wireTransportHandlers(transport, generation);
-    } catch (error) {
-      try {
-        await this.disposeOwnedProcess();
-      } catch {
-        // Preserve the startup failure that caused cleanup.
-      }
-      throw error;
+      await this.connection.release();
+      if (!this.#isLifecycleCurrent(generation)) return;
+      this.serverRequestRouter.setDynamicToolRegistry(await this.connection.attach(lease.connection));
+    } finally {
+      await lease.release();
     }
   }
 
-  private async shutdownDeadProcess(): Promise<void> {
-    await this.disposeOwnedProcess();
-  }
-
-  private wireTransportHandlers(
-    transport: CodexRpcTransport,
-    generation: number,
-  ): void {
-    const notificationMethods = [
-      'item/agentMessage/delta',
-      'item/started',
-      'item/completed',
-      'item/plan/delta',
-      'item/reasoning/textDelta',
-      'item/reasoning/summaryTextDelta',
-      'item/reasoning/summaryPartAdded',
-      'thread/tokenUsage/updated',
-      'turn/plan/updated',
-      'turn/completed',
-      'error',
-      'thread/started',
-      'thread/status/changed',
-      'turn/started',
-      'serverRequest/resolved',
-      'item/commandExecution/outputDelta',
-      'item/fileChange/outputDelta',
-      'item/fileChange/patchUpdated',
-      'rawResponseItem/completed',
-      'event_msg',
-    ];
-    for (const method of notificationMethods) {
-      transport.onNotification(
-        method,
-        (params) => {
-          if (!this.isTransportCurrent(transport, generation)) return;
-          this.handleNotification(method, params);
-        },
-      );
+  #releaseRetiredConnection(): void {
+    if (!this.activeRun && this.connection.isReleasable()) {
+      void this.connection.release().catch(() => undefined);
     }
-
-    const serverRequestMethods = [
-      'item/commandExecution/requestApproval',
-      'item/fileChange/requestApproval',
-      'item/permissions/requestApproval',
-      'item/tool/requestUserInput',
-      'item/tool/call',
-    ];
-    for (const method of serverRequestMethods) {
-      transport.onServerRequest(
-        method,
-        (requestId, params) => {
-          if (!this.isTransportCurrent(transport, generation)) {
-            return Promise.reject(new Error('Stale Codex app-server transport.'));
-          }
-          return this.serverRequestRouter.handleServerRequest(
-            requestId,
-            method,
-            params,
-          );
-        },
-      );
-    }
-  }
-
-  private isTransportCurrent(
-    transport: CodexRpcTransport,
-    generation: number,
-  ): boolean {
-    return (
-      !this.disposed
-      && this.transport === transport
-      && generation === this.lifecycleGeneration
-    );
   }
 
   private handleNotification(method: string, params: unknown): void {
+    if (method === 'item/completed') {
+      const notification = params as ItemCompletedNotification;
+      if (notification.item.type === 'subAgentActivity') {
+        if (notification.threadId === this.threadId) this.subagents.activity(notification.item, notification.turnId);
+        else this.subagents.childActivity(notification.threadId, notification.item, notification.turnId);
+      }
+    }
     if (this.disposed) return;
+    if (method === 'thread/closed') {
+      const closed = params as { threadId: string };
+      if (closed.threadId !== this.threadId) {
+        this.subagents.threadClosed(closed.threadId);
+        return;
+      }
+      const active = this.activeRun;
+      this.lifecycleGeneration += 1;
+      void this.connection.release().catch(() => undefined);
+      if (active && !active.run.isTerminal) {
+        this.#finishError(active, 'provider', 'Codex thread was closed.', true);
+      }
+      return;
+    }
+    // Guardian warnings carry a thread but no turn, including on child threads.
+    if (method === 'guardianWarning' && (params as { threadId: string }).threadId !== this.threadId) return;
     if (method === 'serverRequest/resolved') {
       const resolved = params as ServerRequestResolvedNotification;
       this.serverRequestRouter.resolveNativeRequest(
@@ -758,926 +642,321 @@ export class CodexExecutionSession
       return;
     }
 
-    const run = this.activeRun;
-    if (!run || run.isTerminal || run.isCancellationRequested) return;
     if (method === 'turn/started') {
       const started = params as TurnStartedNotification;
-      this.observeNativeTurn(started.threadId, started.turn.id);
-      return;
+      if (this.subagents.turnStarted(started.threadId, started.turn.id)) return;
     }
-
-    if (method === 'thread/status/changed') {
-      const changed = params as ThreadStatusChangedNotification;
-      if (changed.threadId !== run.nativeThreadId) return;
-      if (changed.status.type === 'idle') {
-        this.observeThreadIdle(run);
-      } else {
-        this.cancelMissedTurnCompletionRecovery();
-      }
-      return;
-    }
-
-    const scope = extractNotificationScope(method, params);
-    if (scope) {
-      if (!run.nativeTurnId) {
-        this.pendingTurnNotifications.push({ method, params });
-        return;
-      }
-      if (!this.observeNativeTurn(scope.threadId, scope.turnId)) return;
-      if (
-        scope.threadId !== run.nativeThreadId
-        || scope.turnId !== run.nativeTurnId
-      ) {
-        return;
-      }
-    } else if (!run.nativeTurnId) {
-      this.pendingTurnNotifications.push({ method, params });
-      return;
-    }
-
     if (method === 'turn/completed') {
-      this.cancelMissedTurnCompletionRecovery();
       const completed = params as TurnCompletedNotification;
-      run.completion = {
-        status: completed.turn.status === 'inProgress'
-          ? 'failed'
-          : completed.turn.status,
-        nativeTurnId: completed.turn.id,
-        ...(completed.turn.error?.message
-          ? { errorMessage: completed.turn.error.message }
-          : {}),
-      };
+      if (this.subagents.turnCompleted(completed.threadId, completed.turn)) return;
     }
-    this.notificationRouter?.handleNotification(method, params);
+
+    const childScope = extractNotificationScope(method, params);
+    if (childScope && this.subagents.handleNotification(childScope.threadId, childScope.turnId, method, params)) return;
+
+    this.turn.handleNotification(method, params);
   }
 
-  private observeThreadIdle(run: CodexExecutionRun): void {
-    let recovery = this.completionRecovery;
-    if (
-      !recovery
-      || recovery.run !== run
-      || recovery.generation !== this.lifecycleGeneration
-    ) {
-      this.cancelMissedTurnCompletionRecovery();
-      recovery = {
-        run,
-        generation: this.lifecycleGeneration,
-        attempt: 0,
-        inFlight: false,
-        timer: null,
-      };
-      this.completionRecovery = recovery;
-    }
-    this.scheduleMissedTurnCompletionRecovery(
-      recovery,
-      MISSED_TURN_COMPLETION_GRACE_MS,
-    );
-  }
-
-  private scheduleMissedTurnCompletionRecovery(
-    recovery: CompletionRecovery,
-    delayMs: number,
+  #markNativeConversationContextEstablished(
+    active: CodexActiveRun,
   ): void {
-    if (
-      this.completionRecovery !== recovery
-      || recovery.timer !== null
-      || recovery.inFlight
-      || !this.isCompletionRecoveryCurrent(recovery)
-      || !recovery.run.nativeTurnId
-    ) {
-      return;
-    }
-    recovery.timer = window.setTimeout(() => {
-      recovery.timer = null;
-      void this.recoverMissedTurnCompletion(recovery);
-    }, delayMs);
-  }
-
-  private cancelMissedTurnCompletionRecovery(): void {
-    const recovery = this.completionRecovery;
-    if (recovery && recovery.timer !== null) {
-      window.clearTimeout(recovery.timer);
-    }
-    this.completionRecovery = null;
-  }
-
-  private async recoverMissedTurnCompletion(
-    recovery: CompletionRecovery,
-  ): Promise<void> {
-    const { run } = recovery;
-    const transport = this.transport;
-    const threadId = run.nativeThreadId;
-    const turnId = run.nativeTurnId;
-    if (
-      !transport
-      || !threadId
-      || !turnId
-      || !this.isCompletionRecoveryCurrent(recovery)
-    ) {
-      return;
-    }
-    recovery.attempt += 1;
-    recovery.inFlight = true;
-
-    let result: ThreadReadResult;
-    try {
-      result = await transport.request<ThreadReadResult>(
-        'thread/read',
-        { threadId, includeTurns: true },
-        THREAD_READ_RECOVERY_TIMEOUT_MS,
-      );
-    } catch {
-      recovery.inFlight = false;
-      this.retryOrFailMissedTurnCompletion(recovery);
-      return;
-    }
-    if (!this.isCompletionRecoveryCurrent(recovery)) return;
-    recovery.inFlight = false;
-    const turn = result.thread.turns.find(candidate => candidate.id === turnId);
-    if (
-      result.thread.id !== threadId
-      || !turn
-      || turn.status === 'inProgress'
-    ) {
-      this.retryOrFailMissedTurnCompletion(recovery);
-      return;
-    }
-    this.replayRecoveredTurnItems(threadId, turn);
-    this.handleNotification('turn/completed', { threadId, turn });
-  }
-
-  private retryOrFailMissedTurnCompletion(
-    recovery: CompletionRecovery,
-  ): void {
-    if (!this.isCompletionRecoveryCurrent(recovery)) return;
-    if (recovery.attempt < MISSED_TURN_COMPLETION_MAX_ATTEMPTS) {
-      const retryDelay = MISSED_TURN_COMPLETION_RETRY_BASE_MS
-        * (2 ** (recovery.attempt - 1));
-      this.scheduleMissedTurnCompletionRecovery(recovery, retryDelay);
-      return;
-    }
-
-    this.cancelMissedTurnCompletionRecovery();
-    this.finishError(
-      recovery.run,
-      'provider',
-      'Codex became idle, but its completed turn could not be recovered.',
-      true,
-    );
-  }
-
-  private isCompletionRecoveryCurrent(
-    recovery: CompletionRecovery,
-  ): boolean {
-    const { run, generation } = recovery;
-    return (
-      this.completionRecovery === recovery
-      && this.activeRun === run
-      && !run.isTerminal
-      && !run.isCancellationRequested
-      && generation === this.lifecycleGeneration
-    );
-  }
-
-  private replayRecoveredTurnItems(
-    threadId: string,
-    turn: ThreadReadResult['thread']['turns'][number],
-  ): void {
-    for (const item of turn.items) {
-      this.handleNotification('item/completed', {
-        threadId,
-        turnId: turn.id,
-        item,
-      });
-    }
-  }
-
-  private observeNativeTurn(threadId: string, nativeTurnId: string): boolean {
-    const run = this.activeRun;
-    if (
-      !run
-      || run.isTerminal
-      || run.isCancellationRequested
-      || run.nativeThreadId !== threadId
-    ) {
-      return false;
-    }
-    if (run.nativeTurnId && run.nativeTurnId !== nativeTurnId) {
-      return false;
-    }
-    this.markNativeConversationContextEstablished(run);
-    if (!run.nativeTurnId) {
-      run.nativeTurnId = nativeTurnId;
-      this.serverRequestRouter.setActiveTurn({
-        localTurnId: run.turnId,
-        nativeThreadId: threadId,
-        nativeTurnId,
-        toolPolicy: this.currentRunToolPolicy ?? { kind: 'provider-default' },
-      });
-      run.emit({
-        type: 'turn_started',
-        scope: run.createScope(),
-        accepted: true,
-        nativeTurnId,
-      });
-      this.flushPendingTurnNotifications(run);
-      const recovery = this.completionRecovery;
-      if (recovery?.run === run) {
-        this.scheduleMissedTurnCompletionRecovery(
-          recovery,
-          MISSED_TURN_COMPLETION_GRACE_MS,
-        );
-      }
-    }
-    return true;
-  }
-
-  private markNativeConversationContextEstablished(
-    run: CodexExecutionRun,
-  ): void {
-    if (this.nativeConversationContextEstablished) return;
+    const acceptedStartedThread = this.unacceptedThreadId !== null;
+    this.unacceptedThreadId = null;
+    if (this.nativeConversationContextEstablished && !acceptedStartedThread) return;
     this.nativeConversationContextEstablished = true;
-    this.publishNativeOwnershipSnapshot(run);
+    this.#publishNativeOwnershipSnapshot(active);
   }
 
-  private currentRunToolPolicy: ProviderToolPolicy | null = null;
-
-  private flushPendingTurnNotifications(run: CodexExecutionRun): void {
-    const pending = this.pendingTurnNotifications;
-    this.pendingTurnNotifications = [];
-    for (const notification of pending) {
-      const scope = extractNotificationScope(
-        notification.method,
-        notification.params,
-      );
-      if (
-        scope
-        && (
-          scope.threadId !== run.nativeThreadId
-          || scope.turnId !== run.nativeTurnId
-        )
-      ) {
-        continue;
-      }
-      if (notification.method === 'turn/completed') {
-        const completed = notification.params as TurnCompletedNotification;
-        run.completion = {
-          status: completed.turn.status === 'inProgress'
-            ? 'failed'
-            : completed.turn.status,
-          nativeTurnId: completed.turn.id,
-          ...(completed.turn.error?.message
-            ? { errorMessage: completed.turn.error.message }
-            : {}),
-        };
-      }
-      this.notificationRouter?.handleNotification(
-        notification.method,
-        notification.params,
-      );
-    }
+  /** A started turn proves Codex wrote the thread's rollout, even when its run already ended. */
+  #acceptStartedThread(threadId: string): void {
+    if (threadId !== this.unacceptedThreadId) return;
+    this.unacceptedThreadId = null;
+    this.nativeConversationContextEstablished = true;
+    this.state.bumpRevision();
+    this.#publishSnapshot();
   }
 
-  private handleStreamChunk(run: CodexExecutionRun, chunk: StreamChunk): void {
-    if (this.activeRun !== run || run.isTerminal) return;
+  #publishedThreadId(): string | null {
+    return this.threadId === this.unacceptedThreadId ? null : this.threadId;
+  }
+
+  private handleStreamChunk(active: CodexActiveRun, chunk: StreamChunk): void {
+    if (this.activeRun !== active || active.run.isTerminal) return;
     if (chunk.type === 'error') {
-      this.finishError(
-        run,
+      this.#finishError(
+        active,
         chunk.code === 'provider_session_missing'
           ? 'provider-session-missing'
           : 'provider',
         chunk.content,
         chunk.code === 'provider_session_missing',
-        chunk.providerSessionId,
       );
       return;
     }
     if (chunk.type === 'done') {
-      const completion = run.completion;
+      const completion = active.completion;
       if (completion?.status === 'failed') {
-        this.finishError(
-          run,
+        this.#finishError(
+          active,
           'provider',
           completion.errorMessage ?? 'Codex turn failed.',
           true,
         );
       } else if (
         completion?.status === 'interrupted'
-        || run.isCancellationRequested
+        || active.run.isCancellationRequested
       ) {
-        this.finishCancelled(run);
+        this.#finishCancelled(active);
       } else {
-        this.finishCompleted(run, completion?.nativeTurnId);
+        this.#finishCompleted(active, completion?.nativeTurnId);
       }
       return;
     }
 
-    const event = adaptCodexStreamChunk(chunk, run.createScope());
-    if (event) run.emit(event);
+    const event = adaptCodexStreamChunk(chunk);
+    if (event) active.run.emit(event);
   }
 
-  private async ensureThread(
-    run: CodexExecutionRun,
-    request: ProviderExecutionRequest,
-    model: string,
-    settings: Record<string, unknown>,
-    policy: CodexPolicy,
-    baseInstructions: string,
-    persistExtendedHistory: boolean | undefined,
-    generation: number,
-  ): Promise<CodexEnsuredThread> {
-    this.currentRunToolPolicy = request.toolPolicy;
-    if (
-      this.pendingFork
-      && (this.pendingForkTarget !== undefined || !this.threadId)
-    ) {
-      return this.ensureForkThread(
-        run,
-        request,
-        model,
-        settings,
-        policy,
-        baseInstructions,
-        persistExtendedHistory,
-        generation,
-      );
-    }
-
-    if (
-      this.threadId
-      && (
-        this.loadedThreadId !== this.threadId
-        || this.loadedThreadBaseInstructions !== baseInstructions
-      )
-    ) {
-      const result = await this.transport!.request<ThreadResumeResult>(
-        'thread/resume',
-        {
-          threadId: this.threadId,
-          model,
-          approvalPolicy: policy.approvalPolicy,
-          sandbox: policy.sandbox,
-          serviceTier: resolveCodexServiceTier(
-            request.configuration.serviceTier ?? settings.serviceTier,
-            model,
-            settings,
-          ),
-          baseInstructions: this.workspaceDependencyToolVersion === null
-            ? `${baseInstructions}\n\n${LEGACY_WORKSPACE_DEPENDENCY_INSTRUCTIONS}`
-            : baseInstructions,
-          experimentalRawEvents: true,
-          ...(persistExtendedHistory !== undefined
-            ? { persistExtendedHistory }
-            : {}),
-        },
-      );
-      this.loadedThreadId = result.thread.id;
-      this.loadedThreadBaseInstructions = baseInstructions;
-      return {
-        threadId: result.thread.id,
-        sessionFilePath: this.toHostSessionPath(result.thread.path),
-      };
-    }
-
-    if (this.threadId) {
-      return {
-        threadId: this.threadId,
-        sessionFilePath: this.sessionFilePath,
-      };
-    }
-
-    const dynamicTools = shouldExposeDynamicTools(request.toolPolicy)
-      ? this.dynamicToolRegistry.getThreadStartSpecs().filter(spec =>
-        isThreadStartToolAllowed(request.toolPolicy, spec.namespace, spec.name)
-      )
-      : [];
-    const result = await this.transport!.request<ThreadStartResult>(
-      'thread/start',
-      {
-        model,
-        cwd: this.resolveTargetWorkingDirectory(),
-        approvalPolicy: policy.approvalPolicy,
-        sandbox: policy.sandbox,
-        serviceTier: resolveCodexServiceTier(
-          request.configuration.serviceTier ?? settings.serviceTier,
-          model,
-          settings,
-        ),
-        baseInstructions,
-        experimentalRawEvents: true,
-        ...(persistExtendedHistory !== undefined
-          ? { persistExtendedHistory }
-          : {}),
-        ...(dynamicTools.length > 0 ? { dynamicTools } : {}),
-      },
-    );
-    this.loadedThreadId = result.thread.id;
-    this.loadedThreadBaseInstructions = baseInstructions;
-    this.workspaceDependencyToolVersion = dynamicTools.some(spec =>
-      spec.namespace === CODEX_WORKSPACE_DEPENDENCY_TOOL_NAMESPACE
-      && spec.name === CODEX_WORKSPACE_DEPENDENCY_TOOL_NAME
-    )
-      ? CODEX_WORKSPACE_DEPENDENCY_TOOL_VERSION
-      : null;
-    const sessionFilePath = this.toHostSessionPath(result.thread.path);
-    this.threadId = result.thread.id;
-    this.sessionFilePath = sessionFilePath;
-    this.publishNativeOwnershipSnapshot(run);
-    return {
-      threadId: result.thread.id,
-      sessionFilePath,
-    };
-  }
-
-  private ensureForkThread(
-    run: CodexExecutionRun,
-    request: ProviderExecutionRequest,
-    model: string,
-    settings: Record<string, unknown>,
-    policy: CodexPolicy,
-    baseInstructions: string,
-    persistExtendedHistory: boolean | undefined,
-    generation: number,
-  ): Promise<CodexEnsuredThread> {
-    if (this.forkSetupPromise) return this.forkSetupPromise;
-    const transport = this.transport;
-    if (!transport || !this.pendingFork) {
-      return Promise.reject(new Error('Codex fork setup is not available.'));
-    }
-
-    const setup = this.materializeForkThread(
-      run,
-      request,
-      model,
-      settings,
-      policy,
-      baseInstructions,
-      persistExtendedHistory,
-      generation,
-      transport,
-    );
-    this.forkSetupPromise = setup;
-    void setup.then(
-      () => this.clearForkSetup(setup),
-      () => this.clearForkSetup(setup),
-    );
-    return setup;
-  }
-
-  private async materializeForkThread(
-    run: CodexExecutionRun,
-    request: ProviderExecutionRequest,
-    model: string,
-    settings: Record<string, unknown>,
-    policy: CodexPolicy,
-    baseInstructions: string,
-    persistExtendedHistory: boolean | undefined,
-    generation: number,
-    transport: CodexRpcTransport,
-  ): Promise<CodexEnsuredThread> {
-    const fork = this.pendingFork;
-    if (!fork) throw new Error('Codex fork source is not available.');
-
-    let target = this.pendingForkTarget;
-    if (!target) {
-      target = await this.resolveForkIdentity(run, fork, transport);
-    }
-
-    if (!this.isRunCurrent(run, generation)) {
-      throw new Error('Codex fork setup was interrupted after child adoption.');
-    }
-
-    const resumeResult = await transport.request<ThreadResumeResult>(
-      'thread/resume',
-      {
-        threadId: target.threadId,
-        model,
-        approvalPolicy: policy.approvalPolicy,
-        sandbox: policy.sandbox,
-        serviceTier: resolveCodexServiceTier(
-          request.configuration.serviceTier ?? settings.serviceTier,
-          model,
-          settings,
-        ),
-        baseInstructions: `${baseInstructions}\n\n${LEGACY_WORKSPACE_DEPENDENCY_INSTRUCTIONS}`,
-        experimentalRawEvents: true,
-        ...(persistExtendedHistory !== undefined
-          ? { persistExtendedHistory }
-          : {}),
-      },
-    );
-    if (!this.isRunCurrent(run, generation)) {
-      throw new Error('Codex fork setup was interrupted while resuming the child.');
-    }
-    if (resumeResult.thread.id !== target.threadId) {
-      throw new Error('Codex resumed a different thread than the owned fork target.');
-    }
-
-    this.loadedThreadId = target.threadId;
-    this.loadedThreadBaseInstructions = baseInstructions;
-    const checkpointIndex = resumeResult.thread.turns.findIndex(
-      turn => turn.id === fork.resumeAt,
-    );
-    if (checkpointIndex < 0) {
-      throw new Error(`Fork checkpoint not found: ${fork.resumeAt}`);
-    }
-    const rollbackCount = resumeResult.thread.turns.length - checkpointIndex - 1;
-    if (rollbackCount > 0) {
-      const rollbackResult = await transport.request<ThreadRollbackResult>(
-        'thread/rollback',
-        {
-          threadId: target.threadId,
-          numTurns: rollbackCount,
-        },
-      );
-      if (!this.isRunCurrent(run, generation)) {
-        throw new Error('Codex fork setup was interrupted while rolling back the child.');
-      }
-      if (rollbackResult.thread.id !== target.threadId) {
-        throw new Error('Codex rolled back a different thread than the owned fork target.');
-      }
-    }
-
-    this.consumePendingForkState();
-    this.updateSnapshot('idle');
-    this.emitSnapshot(run);
-    return {
-      threadId: target.threadId,
-      sessionFilePath: target.sessionFilePath ?? null,
-      forkCheckpoint: fork.resumeAt,
-    };
-  }
-
-  private resolveForkIdentity(
-    run: CodexExecutionRun,
-    fork: NonNullable<CodexProviderState['forkSource']>,
-    transport: CodexRpcTransport,
-  ): Promise<CodexPendingForkTarget> {
-    if (this.forkIdentityPromise) return this.forkIdentityPromise;
-
-    const pathMapper = this.launchSpec?.pathMapper;
-    const identity = transport.request<ThreadForkResult>(
-      'thread/fork',
-      { threadId: fork.sessionId },
-    ).then((forkResult) => {
-      const threadId = normalizeString(forkResult.thread.id);
-      if (!threadId) {
-        throw new Error('Codex fork did not return a child thread ID.');
-      }
-      const sessionFilePath = forkResult.thread.path
-        ? pathMapper?.toHostPath(forkResult.thread.path) ?? forkResult.thread.path
-        : null;
-      const target: CodexPendingForkTarget = {
-        threadId,
-        ...(sessionFilePath
-          ? { sessionFilePath }
-          : {}),
-      };
-      this.adoptPendingForkTarget(run, target);
-      return target;
-    });
-    this.forkIdentityPromise = identity;
-    void identity.then(
-      () => this.clearForkIdentity(identity),
-      () => this.clearForkIdentity(identity),
-    );
-    return identity;
-  }
-
-  private adoptPendingForkTarget(
-    run: CodexExecutionRun,
+  #adoptPendingForkTarget(
+    active: CodexActiveRun,
     target: CodexPendingForkTarget,
   ): void {
-    this.pendingForkTarget = target;
     this.threadId = target.threadId;
+    this.unacceptedThreadId = null;
     this.sessionFilePath = target.sessionFilePath ?? null;
-    this.updateSnapshot('idle');
-    this.emitSnapshot(run);
+    // Publishes the adopted target mid-run; the run keeps executing.
+    this.state.bumpRevision();
+    this.#emitSnapshot(active);
   }
 
-  private clearForkSetup(setup: Promise<CodexEnsuredThread>): void {
-    if (this.forkSetupPromise === setup) {
-      this.forkSetupPromise = null;
-    }
-  }
-
-  private clearForkIdentity(
-    identity: Promise<CodexPendingForkTarget>,
-  ): void {
-    if (this.forkIdentityPromise === identity) {
-      this.forkIdentityPromise = null;
-    }
-  }
-
-  private async settleForkIdentity(): Promise<void> {
-    const identity = this.forkIdentityPromise;
-    if (!identity) return;
-    try {
-      await identity;
-    } catch {
-      // A rejected fork request exposes no child identity to retain.
-    }
-  }
-
-  private async settleForkSetup(): Promise<void> {
-    const setup = this.forkSetupPromise;
-    if (!setup) return;
-    try {
-      await setup;
-    } catch {
-      // The active run owns error or cancellation projection.
-    }
-  }
-
-  private cancelRun(run: CodexExecutionRun): void {
-    if (this.activeRun !== run || run.isTerminal) return;
-    this.cancelMissedTurnCompletionRecovery();
+  /** Stops this session's native work on the shared server; `finishCancelled` is false for failures. */
+  #cancelRun(active: CodexActiveRun, finishCancelled = true): void {
+    if (this.activeRun !== active || active.run.isTerminal) return;
+    this.completionRecovery.cancel();
     this.lifecycleGeneration += 1;
     this.serverRequestRouter.abortAll('cancelled');
-    const transport = this.transport;
-    if (transport && run.nativeThreadId && run.nativeTurnId) {
-      void transport.request('turn/interrupt', {
-        threadId: run.nativeThreadId,
-        turnId: run.nativeTurnId,
-      }).catch(() => undefined);
+    const stopping = this.connection.scope?.stop() ?? Promise.resolve();
+    if (finishCancelled && this.threads.hasForkSetup) {
+      void Promise.allSettled([stopping, this.threads.settleForkSetup()])
+        .then(() => this.#finishCancelled(active));
+    } else if (finishCancelled) {
+      this.#finishCancelled(active);
     }
-    const processDisposal = this.disposeOwnedProcessAfterForkIdentity();
-    void Promise.allSettled([
-      processDisposal,
-      this.settleForkSetup(),
-    ]).then(() => this.finishCancelled(run));
   }
 
-  private finishCompleted(
-    run: CodexExecutionRun,
+  async #allowRequestedTurn(active: CodexActiveRun, generation: number): Promise<boolean> {
+    await this.connection.scope!.beforeTurn();
+    return this.#isRunCurrent(active, generation);
+  }
+
+  #finishCompleted(
+    active: CodexActiveRun,
     nativeCheckpointId?: string,
   ): void {
-    if (this.activeRun !== run || run.isTerminal) return;
-    this.finishRunState(run);
-    run.finish({
+    if (this.activeRun !== active || active.run.isTerminal) return;
+    this.#finishRunState(active);
+    const counts = [...active.responseTokens.values()];
+    const turnStats = createTurnStats(
+      counts.length > 0 && counts.every(isTokenCount) ? counts.reduce((sum, count) => sum + count, 0) : undefined,
+      active.completion?.durationMs,
+    );
+    active.run.finish({
       type: 'turn_completed',
-      scope: run.createScope(),
+      ...(turnStats ? { turnStats } : {}),
       reason: 'completed',
-      ...(nativeCheckpointId ? { nativeCheckpointId } : {}),
+      // Codex forks resume at turn IDs, not streaming agent-message item IDs.
+      ...(nativeCheckpointId ? { nativeAssistantId: nativeCheckpointId, nativeCheckpointId } : {}),
     });
-    this.releaseRun(run);
+    this.#releaseRun(active);
   }
 
-  private finishCancelled(run: CodexExecutionRun): void {
-    if (this.activeRun !== run || run.isTerminal) return;
-    this.finishRunState(run);
-    run.finish({
+  #finishCancelled(active: CodexActiveRun): void {
+    if (this.activeRun !== active || active.run.isTerminal) return;
+    // A deferred cancellation may settle after the process exited; its invalidation stands.
+    this.#finishRunState(active);
+    active.run.finish({
       type: 'cancelled',
-      scope: run.createScope(),
       reason: 'cancelled',
     });
-    this.releaseRun(run);
+    this.#releaseRun(active);
   }
 
-  private finishError(
-    run: CodexExecutionRun,
+  #finishError(
+    active: CodexActiveRun,
     category: ProviderExecutionErrorCategory,
     message: string,
     recoverable: boolean,
-    missingProviderSessionId?: string,
   ): void {
-    if (this.activeRun !== run || run.isTerminal) return;
-    const shouldInvalidate =
+    if (this.activeRun !== active || active.run.isTerminal) return;
+    const invalidationReason: ProviderSessionInvalidation['reason'] | null =
       category === 'provider-session-missing'
-      || category === 'process-exited'
-      || category === 'transport';
-    if (shouldInvalidate) {
-      const reason: ProviderSessionInvalidation['reason'] =
-        category === 'provider-session-missing'
-          ? 'provider-session-missing'
-          : category === 'process-exited'
-            ? 'process-exited'
-            : 'transport-closed';
-      this.updateSnapshot('invalidated', {
-        reason,
-        recoverable,
-        message,
-      });
+        ? 'provider-session-missing'
+        : category === 'process-exited'
+          ? 'process-exited'
+          : category === 'transport'
+            ? 'transport-closed'
+            : null;
+    if (invalidationReason) {
+      this.state.invalidate({ reason: invalidationReason, recoverable, message });
     } else {
-      this.updateSnapshot('idle');
+      this.state.setStatus('idle');
     }
-    this.emitSnapshot(run);
-    run.finish({
+    this.#emitSnapshot(active);
+    active.run.finish({
       type: 'execution_error',
-      scope: run.createScope(),
       category,
       message,
       recoverable,
-      ...(missingProviderSessionId ? { missingProviderSessionId } : {}),
     });
-    this.releaseRun(run);
+    this.#releaseRun(active);
   }
 
-  private finishRunState(run: CodexExecutionRun): void {
-    this.updateSnapshot('idle');
-    this.emitSnapshot(run);
+  #finishRunState(active: CodexActiveRun): void {
+    this.state.settleActivity(false);
+    this.#emitSnapshot(active);
   }
 
-  private releaseRun(run: CodexExecutionRun): void {
-    this.cancelMissedTurnCompletionRecovery();
-    this.notificationRouter?.endTurn();
-    this.notificationRouter = null;
-    this.pendingTurnNotifications = [];
+  #releaseRun(active: CodexActiveRun): void {
+    if (active.nativeThreadId && active.nativeTurnId) {
+      this.connection.scope?.releaseTurn(active.nativeThreadId, active.nativeTurnId);
+    }
+    active.cancellation.abort();
+    this.completionRecovery.cancel();
+    this.turn.release();
     this.serverRequestRouter.abortAll(
-      run.isCancellationRequested ? 'cancelled' : 'resolved',
+      active.run.isCancellationRequested ? 'cancelled' : 'resolved',
     );
-    this.cleanupInputBundles();
-    this.currentRunToolPolicy = null;
-    if (this.activeRun === run) {
+    this.inputBundles.releaseAll();
+    if (this.activeRun === active) {
       this.activeRun = null;
     }
-    this.discoverSessionFile();
+    this.#discoverSessionFile();
+    this.#releaseRetiredConnection();
   }
 
-  private handleExecutionFailure(
-    run: CodexExecutionRun,
+  #handleExecutionFailure(
+    active: CodexActiveRun,
     error: unknown,
   ): void {
     const message = error instanceof Error
       ? error.message
       : 'Unknown Codex error';
     if (isMissingThreadError(message)) {
-      this.finishError(
-        run,
+      this.#finishError(
+        active,
         'provider-session-missing',
         message,
         true,
-        this.threadId ?? undefined,
       );
       return;
     }
-    const category = isTransportError(message) ? 'transport' : 'provider';
-    this.finishError(run, category, message, category === 'transport');
+    const category = error instanceof ProviderModelUnavailableError ? 'configuration' : isTransportError(message) ? 'transport' : 'provider';
+    // A missing start acknowledgement does not establish that native work stopped.
+    // Keep the execution error visible while joining the same targeted cleanup as cancellation.
+    if (category === 'transport' && active.nativeStartSubmitted) this.#cancelRun(active, false);
+    this.#finishError(active, category, message, category === 'transport');
   }
 
-  private handleProcessExit(process: CodexAppServerProcess): void {
-    if (this.process !== process || this.disposed) return;
+  #handleConnectionExit(): void {
+    if (this.disposed) return;
     this.lifecycleGeneration += 1;
-    const run = this.activeRun;
+    const active = this.activeRun;
     // The dead transport cannot deliver an unresolved fork identity.
-    const processDisposal = this.disposeOwnedProcess();
-    if (run && !run.isTerminal && !run.isCancellationRequested) {
-      const forkSetup = this.forkSetupPromise;
-      if (forkSetup) {
+    const release = this.connection.release();
+    const message = 'Codex app-server process exited unexpectedly.';
+    if (active && !active.run.isTerminal && !active.run.isCancellationRequested) {
+      if (this.threads.hasForkSetup) {
         void Promise.allSettled([
-          processDisposal,
-          this.settleForkSetup(),
+          release,
+          this.threads.settleForkSetup(),
         ]).then(() => {
-          this.finishError(
-            run,
-            'process-exited',
-            'Codex app-server process exited unexpectedly.',
-            true,
-          );
+          this.#finishError(active, 'process-exited', message, true);
         });
       } else {
-        this.finishError(
-          run,
-          'process-exited',
-          'Codex app-server process exited unexpectedly.',
-          true,
-        );
+        this.#finishError(active, 'process-exited', message, true);
       }
     } else {
-      this.updateSnapshot('invalidated', {
-        reason: 'process-exited',
-        recoverable: true,
-        message: 'Codex app-server process exited unexpectedly.',
-      });
-      this.emitSessionState();
+      this.state.invalidate({ reason: 'process-exited', recoverable: true, message });
+      this.#emitSessionState();
     }
-    void processDisposal.catch(() => undefined);
+    void release.catch(() => undefined);
   }
 
-  private async disposeOwnedProcessAfterForkIdentity(): Promise<void> {
-    await this.settleForkIdentity();
-    await this.disposeOwnedProcess();
+  async #releaseConnectionAfterForkIdentity(): Promise<void> {
+    await this.threads.settleForkIdentity();
+    await this.connection.release();
   }
 
-  private disposeOwnedProcess(): Promise<void> {
-    if (this.processDisposalPromise) return this.processDisposalPromise;
-
-    const transport = this.transport;
-    this.transport = null;
-    const process = this.process;
-    this.process = null;
-    const exitHandler = this.processExitHandler;
-    this.processExitHandler = null;
-    if (process && exitHandler) process.offExit(exitHandler);
-
-    this.launchSpec = null;
-    this.runtimeContext = null;
-    this.loadedThreadId = null;
-    this.loadedThreadBaseInstructions = null;
-    this.dynamicToolRegistry = new CodexDynamicToolRegistry();
-    this.serverRequestRouter.setDynamicToolRegistry(null);
-
-    if (!transport && !process) return Promise.resolve();
-
-    let cleanupError: unknown;
-    try {
-      transport?.dispose();
-    } catch (error) {
-      cleanupError = error;
-    }
-    const pending = (async () => {
-      try {
-        await process?.shutdown();
-      } catch (error) {
-        cleanupError ??= error;
-      }
-      if (cleanupError instanceof Error) throw cleanupError;
-      if (cleanupError !== undefined) {
-        throw new Error(String(cleanupError));
-      }
-    })();
-    this.processDisposalPromise = pending;
-    void pending.then(
-      () => this.clearProcessDisposal(pending),
-      () => this.clearProcessDisposal(pending),
-    );
-    return pending;
-  }
-
-  private clearProcessDisposal(pending: Promise<void>): void {
-    if (this.processDisposalPromise === pending) {
-      this.processDisposalPromise = null;
-    }
-  }
-
-  private emitSnapshot(run: CodexExecutionRun): void {
-    run.emit({
+  #emitSnapshot(active: CodexActiveRun): void {
+    active.run.emit({
       type: 'session_state_changed',
-      scope: run.createScope(),
-      snapshot: this.snapshot,
+      snapshot: this.state.getSnapshot(),
     });
   }
 
-  private emitSessionState(): void {
-    const event: ProviderSessionEvent = {
-      type: 'session_state_changed',
-      scope: {
-        kind: 'session',
-        sessionInstanceId: this.sessionInstanceId,
-        sequence: this.snapshot.revision,
-      },
-      snapshot: this.snapshot,
-    };
-    for (const listener of this.sessionEventListeners) {
-      try {
-        listener(event);
-      } catch {
-        // Session listeners cannot interfere with native lifecycle cleanup.
-      }
+  #emitSessionState(): void {
+    this.state.emit({ type: 'session_state_changed', snapshot: this.state.getSnapshot() });
+  }
+
+  /** Publishes on the active run's stream while it is open, otherwise on the session channel. */
+  #publishSnapshot(): void {
+    const active = this.activeRun;
+    if (active && !active.run.isTerminal) {
+      this.#emitSnapshot(active);
+    } else {
+      this.#emitSessionState();
     }
   }
 
-  private publishNativeOwnershipSnapshot(run: CodexExecutionRun): void {
-    const currentSnapshot = this.snapshot;
+  #publishNativeOwnershipSnapshot(active: CodexActiveRun): void {
     const isCurrentExecution = (
-      this.activeRun === run
-      && !run.isTerminal
-      && !run.isCancellationRequested
-      && !this.disposed
-      && currentSnapshot.status !== 'invalidated'
-      && currentSnapshot.status !== 'disposed'
-      && currentSnapshot.status !== 'cancelling'
+      this.activeRun === active
+      && !active.run.isTerminal
+      && !active.run.isCancellationRequested
+      && this.state.status !== 'invalidated'
     );
     if (isCurrentExecution) {
-      this.updateSnapshot('executing');
-    } else if (currentSnapshot.status === 'invalidated') {
-      this.updateSnapshot('invalidated', currentSnapshot.invalidation);
+      this.state.setStatus('executing');
     } else {
-      this.updateSnapshot(currentSnapshot.status);
+      this.state.bumpRevision();
     }
-    if (this.activeRun === run && !run.isTerminal) {
-      this.emitSnapshot(run);
+    if (this.activeRun === active && !active.run.isTerminal) {
+      this.#emitSnapshot(active);
     } else {
-      this.emitSessionState();
+      this.#emitSessionState();
     }
   }
 
-  private updateSnapshot(
-    status: ProviderSessionStatus,
-    invalidation?: ProviderSessionInvalidation,
-  ): void {
-    this.snapshot = status === 'invalidated'
-      ? this.buildSnapshot(status, this.snapshot.revision + 1, invalidation)
-      : this.buildSnapshot(status, this.snapshot.revision + 1);
+  /**
+   * A fresh thread replaces the stored transcript locator. One left without a thread binding
+   * (e.g. by an older missing-thread reset) still holds the earlier turns, so keep it as history.
+   */
+  #retainUnboundTranscript(): void {
+    const stored = getCodexState(this.state.providerState);
+    if (!stored.sessionFilePath || stored.threadId || stored.forkSource) return;
+    const draft = { sessionId: null, providerState: { ...this.state.providerState } };
+    if (!clearCodexResumeState(draft)) return;
+    this.state.setProviderStateValue('previousSegments', draft.providerState.previousSegments);
+    // Recorded deletes override projection, so drop only stale values the new thread does not replace.
+    const replaced = {
+      sessionFilePath: this.sessionFilePath,
+      sessionToolVersion: this.sessionToolVersion,
+      workspaceDependencyToolVersion: this.workspaceDependencyToolVersion,
+    };
+    for (const [key, value] of Object.entries(replaced)) {
+      if (value === null && this.state.hasProviderStateValue(key)) this.state.deleteProviderStateValue(key);
+    }
   }
 
-  private buildSnapshot(
-    status: ProviderSessionStatus,
-    revision: number,
-    invalidation?: ProviderSessionInvalidation,
-  ): ProviderSessionSnapshot {
-    const providerState = {
-      ...this.seedState,
+  /** Overlays the session's native identity onto the stored resume state. */
+  #projectProviderState(state: Record<string, unknown>): Record<string, unknown> {
+    const pendingForkTarget = this.threads.pendingForkTarget;
+    const transcriptRootPath = this.#resolveTranscriptRootHost();
+    if (this.threadId !== null && this.#publishedThreadId() === null) {
+      return { ...state, ...(transcriptRootPath ? { transcriptRootPath } : {}) };
+    }
+    return {
+      ...state,
       ...(this.threadId
         ? {
             threadId: this.threadId,
@@ -1688,340 +967,28 @@ export class CodexExecutionSession
       ...(this.sessionFilePath
         ? { sessionFilePath: this.sessionFilePath }
         : {}),
-      ...(this.resolveTranscriptRootHost()
-        ? { transcriptRootPath: this.resolveTranscriptRootHost()! }
-        : {}),
+      ...(transcriptRootPath ? { transcriptRootPath } : {}),
       ...(this.workspaceDependencyToolVersion !== null
         ? {
             workspaceDependencyToolVersion:
               this.workspaceDependencyToolVersion,
           }
         : {}),
-      ...(this.pendingForkTarget
-        ? { pendingForkTarget: { ...this.pendingForkTarget } }
+      ...(this.sessionToolVersion !== null ? { sessionToolVersion: this.sessionToolVersion } : {}),
+      ...(pendingForkTarget
+        ? { pendingForkTarget: { ...pendingForkTarget } }
         : {}),
-    } as CodexProviderState & Record<string, unknown>;
-    for (const key of this.providerStateDeletes) {
-      delete providerState[key];
-    }
-    const providerStateDeletes = [...this.providerStateDeletes];
-    const base = {
-      providerId: this.providerId,
-      revision,
-      ...(this.threadId ? { providerSessionId: this.threadId } : {}),
-      providerState: Object.freeze(providerState),
-      ...(providerStateDeletes.length > 0
-        ? { providerStateDeletes: Object.freeze(providerStateDeletes) }
-        : {}),
-    };
-    if (status === 'invalidated') {
-      const resolvedInvalidation: ProviderSessionInvalidation = invalidation ?? {
-        reason: 'provider-error',
-        recoverable: false,
-      };
-      return Object.freeze({
-          ...base,
-          status,
-          invalidation: Object.freeze(resolvedInvalidation),
-        });
-    }
-    return Object.freeze({ ...base, status });
+    } satisfies CodexProviderState & Record<string, unknown>;
   }
 
-  private consumePendingForkState(): void {
-    this.pendingFork = undefined;
-    this.pendingForkTarget = undefined;
-    for (const key of CODEX_CONSUMED_FORK_STATE_KEYS) {
-      this.providerStateDeletes.add(key);
-    }
-  }
-
-  private resolveProviderSettings(): Record<string, unknown> {
-    const settings = this.plugin.settings as Record<string, unknown>;
-    return {
-      ...settings,
-      model: readProviderProjection(settings, 'savedProviderModel')
-        ?? settings.model,
-      effortLevel: readProviderProjection(settings, 'savedProviderEffort')
-        ?? settings.effortLevel,
-      serviceTier: readProviderProjection(settings, 'savedProviderServiceTier')
-        ?? settings.serviceTier,
-      permissionMode: readProviderProjection(
-        settings,
-        'savedProviderPermissionMode',
-      ) ?? settings.permissionMode,
-    };
-  }
-
-  private resolveModel(
-    request: ProviderExecutionRequest,
-    settings: Record<string, unknown>,
-  ): string | null {
-    const selected = normalizeString(request.configuration.model)
-      ?? normalizeString(settings.model);
-    if (!selected) return null;
-    const runtimeModel = toCodexRuntimeModelId(selected);
-    const enabled = getCodexModelOptions(settings).some(
-      option => toCodexRuntimeModelId(option.value) === runtimeModel,
-    );
-    return enabled ? runtimeModel : null;
-  }
-
-  private resolveReasoningEffort(
-    request: ProviderExecutionRequest,
-    settings: Record<string, unknown>,
-    model: string,
-  ): string {
-    const codexSettings = getCodexProviderSettings(settings);
-    const modelMetadata = findCodexModel(codexSettings.discoveredModels, model);
-    const effort = resolveCodexReasoningEffort(
-      modelMetadata,
-      codexSettings.enableUltraEffort,
-      normalizeString(request.configuration.reasoning)
-        ?? normalizeString(settings.effortLevel),
-    );
-    if (!effort) {
-      throw new Error(`Codex model "${model}" has no enabled reasoning efforts.`);
-    }
-    return effort;
-  }
-
-  private resolveBaseInstructions(request: ProviderExecutionRequest): string {
-    const base = request.configuration.systemInstructions.kind === 'explicit'
-      ? request.configuration.systemInstructions.instructions
-      : buildSystemPrompt(this.getSystemPromptSettings(), {
-          dynamicSections: request.configuration.systemInstructions.dynamicSections
-            ? [...request.configuration.systemInstructions.dynamicSections]
-            : undefined,
-        });
-    return request.toolPolicy.kind === 'passive'
-      ? `${base}\n\n${PASSIVE_INSTRUCTIONS}`
-      : base;
-  }
-
-  private getSystemPromptSettings(): SystemPromptSettings {
-    return {
-      mediaFolder: this.plugin.settings.mediaFolder,
-      customPrompt: this.plugin.settings.systemPrompt,
-      vaultPath: this.config.vaultWorkingDirectory,
-      userName: this.plugin.settings.userName,
-    };
-  }
-
-  private resolveNativePersistence(): boolean | undefined {
+  #resolveNativePersistence(): boolean {
     if (this.config.nativePersistence === 'enabled') return true;
     if (this.config.nativePersistence === 'disabled-if-supported') return false;
     return this.config.lifecycle === 'persistent';
   }
 
-  private resolvePolicy(
-    request: ProviderExecutionRequest,
-    settings: Record<string, unknown>,
-  ): CodexPolicy {
-    const toolPolicy = request.toolPolicy;
-    if (toolPolicy.kind === 'passive' || toolPolicy.kind === 'read-only') {
-      return {
-        approvalPolicy: 'never',
-        sandbox: 'read-only',
-        sandboxPolicy: strictReadOnlySandbox(),
-      };
-    }
-    if (toolPolicy.kind === 'allow-list') {
-      return {
-        approvalPolicy: 'never',
-        sandbox: 'read-only',
-        sandboxPolicy: strictReadOnlySandbox(),
-      };
-    }
-    if (toolPolicy.kind === 'unrestricted') {
-      return {
-        approvalPolicy: 'never',
-        sandbox: 'danger-full-access',
-        sandboxPolicy: { type: 'dangerFullAccess' },
-      };
-    }
-
-    const permissionMode =
-      normalizeString(request.configuration.permissionMode)
-      ?? normalizeString(request.configuration.mode)
-      ?? normalizeString(settings.permissionMode)
-      ?? 'normal';
-    const safeMode = getCodexProviderSettings(settings).safeMode;
-    const sandboxConfig = resolveCodexSandboxConfig(permissionMode, safeMode);
-    return {
-      ...sandboxConfig,
-      sandboxPolicy: sandboxConfig.sandbox === 'danger-full-access'
-        ? { type: 'dangerFullAccess' }
-        : sandboxConfig.sandbox === 'read-only'
-          ? strictReadOnlySandbox()
-          : this.buildWorkspaceWriteSandboxPolicy([]),
-    };
-  }
-
-  private buildTurnSandboxPolicy(
-    request: ProviderExecutionRequest,
-    policy: CodexPolicy,
-  ): SandboxPolicy {
-    if (policy.sandbox !== 'workspace-write') return policy.sandboxPolicy;
-    const externalPaths = [
-      ...(request.context?.externalContextPaths ?? []),
-      ...(request.configuration.externalWorkspaceRoots ?? []),
-    ];
-    return this.buildWorkspaceWriteSandboxPolicy(externalPaths);
-  }
-
-  private buildWorkspaceWriteSandboxPolicy(
-    externalPaths: readonly string[],
-  ): SandboxPolicy {
-    const transcriptRoot = this.resolveTranscriptRootTarget();
-    const memoriesDir = deriveCodexMemoriesDirFromSessionsRoot(transcriptRoot)
-      ?? this.runtimeContext?.memoriesDirTarget
-      ?? null;
-    const roots = [
-      this.resolveTargetWorkingDirectory(),
-      ...externalPaths.map(hostPath => this.mapRequiredHostPath(hostPath)),
-      memoriesDir,
-      this.mapHostPathToTarget(os.tmpdir()),
-      this.launchSpec?.target.platformFamily === 'unix' ? '/tmp' : null,
-    ].filter((value): value is string => Boolean(value?.trim()));
-    return {
-      type: 'workspaceWrite',
-      writableRoots: [...new Set(roots)],
-      readOnlyAccess: { type: 'fullAccess' },
-      networkAccess: false,
-      excludeTmpdirEnvVar: false,
-      excludeSlashTmp: false,
-    };
-  }
-
-  private buildTurnPrompt(
-    request: ProviderExecutionRequest,
-    forkCheckpoint?: string,
-    replayConversationHistory = false,
-  ): string {
-    let prompt = request.input
-      .filter(block => block.type === 'text')
-      .map(block => block.text)
-      .join('\n\n');
-    const context = request.context;
-    if (context?.linkedContent) {
-      prompt = context.linkedContent.content === undefined
-        ? appendLinkedContent(prompt, context.linkedContent.path)
-        : appendLinkedContentBody(
-          prompt,
-          context.linkedContent.path,
-          context.linkedContent.content,
-        );
-    }
-    if (context?.editorSelection) {
-      prompt = appendEditorContext(prompt, context.editorSelection);
-    }
-    if (context?.browserSelection) {
-      prompt = appendBrowserContext(prompt, context.browserSelection);
-    }
-    if (context?.canvasSelection) {
-      prompt = appendCanvasContext(prompt, context.canvasSelection);
-    }
-
-    const history = request.conversationHistory;
-    if (!history?.length) return prompt;
-    if (forkCheckpoint) {
-      const checkpointIndex = history.findIndex(
-        message => message.assistantMessageId === forkCheckpoint,
-      );
-      if (checkpointIndex >= 0 && checkpointIndex < history.length - 1) {
-        const suffix = buildContextFromHistory(
-          history.slice(checkpointIndex + 1),
-        );
-        if (suffix.trim()) return `${suffix}\n\nUser: ${prompt}`;
-      }
-      return prompt;
-    }
-    if (replayConversationHistory) {
-      const historyContext = buildContextFromHistory(history as ChatMessage[]);
-      return buildPromptWithHistoryContext(
-        historyContext || null,
-        prompt,
-        prompt,
-        history as ChatMessage[],
-      );
-    }
-    return prompt;
-  }
-
-  private buildInputBundle(
-    request: ProviderExecutionRequest,
-    promptOverride?: string,
-  ): CodexInputBundle {
-    const input: UserInput[] = [];
-    let tempDirectory: string | null = null;
-    const cleanup = () => {
-      if (!tempDirectory) return;
-      try {
-        fs.rmSync(tempDirectory, { recursive: true, force: true });
-      } catch {
-        // Temporary image cleanup is best-effort.
-      }
-      tempDirectory = null;
-    };
-
-    try {
-      const images = request.input
-        .filter(block => block.type === 'image')
-        .map(block => block.image);
-      if (images.length > 0) {
-        tempDirectory = fs.mkdtempSync(
-          path.join(os.tmpdir(), 'claudian-codex-images-'),
-        );
-        images.forEach((image, index) => {
-          if (!image.mediaType.startsWith('image/')) return;
-          const filePath = path.join(
-            tempDirectory!,
-            `${index + 1}-${toAttachmentFilename(image, index)}`,
-          );
-          fs.writeFileSync(filePath, Buffer.from(image.data, 'base64'));
-          input.push({
-            type: 'localImage',
-            path: this.mapRequiredHostPath(filePath),
-          });
-        });
-      }
-
-      const prompt = promptOverride
-        ?? request.input
-          .filter(block => block.type === 'text')
-          .map(block => block.text)
-          .join('\n\n');
-      if (prompt) {
-        input.push({ type: 'text', text: prompt, text_elements: [] });
-      }
-      return { input, cleanup };
-    } catch (error) {
-      cleanup();
-      throw error;
-    }
-  }
-
-  private disposeInputBundle(bundle: CodexInputBundle): void {
-    this.activeInputBundles.delete(bundle);
-    bundle.cleanup();
-  }
-
-  private cleanupInputBundles(): void {
-    for (const bundle of this.activeInputBundles) bundle.cleanup();
-    this.activeInputBundles.clear();
-  }
-
-  private resolveTargetWorkingDirectory(): string {
-    if (!this.launchSpec) return this.config.vaultWorkingDirectory;
-    const mapped = this.launchSpec.pathMapper.toTargetPath(
-      this.config.vaultWorkingDirectory,
-    );
-    return mapped ?? this.launchSpec.targetCwd;
-  }
-
-  private mapRequiredHostPath(hostPath: string): string {
-    const targetPath = this.mapHostPathToTarget(hostPath);
+  #mapRequiredHostPath(hostPath: string): string {
+    const targetPath = this.connection.toTargetPath(hostPath);
     if (!targetPath) {
       throw new Error(
         `Codex cannot access path from the selected target: ${hostPath}`,
@@ -2030,52 +997,55 @@ export class CodexExecutionSession
     return targetPath;
   }
 
-  private mapHostPathToTarget(hostPath: string | null): string | null {
-    if (!hostPath) return null;
-    return this.launchSpec?.pathMapper.toTargetPath(hostPath) ?? hostPath;
-  }
-
-  private toHostSessionPath(targetPath: string | null | undefined): string | null {
-    if (!targetPath) return null;
-    return this.launchSpec?.pathMapper.toHostPath(targetPath) ?? targetPath;
-  }
-
-  private resolveTranscriptRootHost(): string | null {
-    return this.runtimeContext?.sessionsDirHost
+  #resolveTranscriptRootHost(): string | null {
+    return this.connection.sessionsDirHost
       ?? deriveCodexSessionsRootFromSessionPath(this.sessionFilePath);
   }
 
-  private resolveTranscriptRootTarget(): string | null {
-    if (this.runtimeContext?.sessionsDirTarget) {
-      return this.runtimeContext.sessionsDirTarget;
+  #discoverSessionFile(): void {
+    const threadId = this.threadId;
+    if (
+      this.sessionFilePath
+      || !threadId
+      // Non-persistent threads are started and forked ephemeral; they never write a rollout.
+      || this.#resolveNativePersistence() === false
+      || this.sessionFileLookupThreadId === threadId
+    ) {
+      return;
     }
-    if (!this.sessionFilePath) return null;
-    const targetPath = this.mapHostPathToTarget(this.sessionFilePath);
-    return deriveCodexSessionsRootFromSessionPath(targetPath);
-  }
-
-  private discoverSessionFile(): void {
-    if (this.sessionFilePath || !this.threadId) return;
-    const found = findCodexSessionFile(
-      this.threadId,
-      this.resolveTranscriptRootHost() ?? undefined,
+    // One bounded background lookup per thread; a miss is not retried after later runs.
+    this.sessionFileLookupThreadId = threadId;
+    void findCodexSessionFileAsync(
+      threadId,
+      this.#resolveTranscriptRootHost() ?? undefined,
+    ).then(
+      found => this.#adoptDiscoveredSessionFile(threadId, found),
+      () => undefined,
     );
-    if (found) {
-      this.sessionFilePath = found;
-      this.updateSnapshot(this.snapshot.status);
-    }
   }
 
-  private isRunCurrent(
-    run: CodexExecutionRun,
+  #adoptDiscoveredSessionFile(threadId: string, found: string | null): void {
+    if (!found || this.disposed || this.threadId !== threadId || this.sessionFilePath) {
+      return;
+    }
+    this.sessionFilePath = found;
+    this.state.bumpRevision();
+    this.#publishSnapshot();
+  }
+
+  #isLifecycleCurrent(generation: number): boolean {
+    return !this.disposed && generation === this.lifecycleGeneration;
+  }
+
+  #isRunCurrent(
+    active: CodexActiveRun,
     generation: number,
   ): boolean {
     return (
-      !this.disposed
-      && generation === this.lifecycleGeneration
-      && this.activeRun === run
-      && !run.isTerminal
-      && !run.isCancellationRequested
+      this.#isLifecycleCurrent(generation)
+      && this.activeRun === active
+      && !active.run.isTerminal
+      && !active.run.isCancellationRequested
     );
   }
 }
@@ -2100,110 +1070,6 @@ function normalizePendingForkTarget(
   };
 }
 
-function readProviderProjection(
-  settings: Record<string, unknown>,
-  key: string,
-): unknown {
-  const map = settings[key];
-  return map && typeof map === 'object' && !Array.isArray(map)
-    ? (map as Record<string, unknown>).codex
-    : undefined;
-}
-
-function resolveCodexSandboxConfig(
-  permissionMode: string,
-  safeMode: CodexSafeMode,
-): { approvalPolicy: string; sandbox: string } {
-  if (permissionMode === 'yolo') {
-    return { approvalPolicy: 'never', sandbox: 'danger-full-access' };
-  }
-  if (permissionMode === 'plan') {
-    return { approvalPolicy: 'on-request', sandbox: 'workspace-write' };
-  }
-  return { approvalPolicy: 'on-request', sandbox: safeMode };
-}
-
-function strictReadOnlySandbox(): SandboxPolicy {
-  return {
-    type: 'readOnly',
-    access: { type: 'fullAccess' },
-    networkAccess: false,
-  };
-}
-
-function resolveCodexServiceTier(
-  serviceTier: unknown,
-  modelId: string,
-  settings: Record<string, unknown>,
-): string | null {
-  const model = findCodexModel(
-    getCodexProviderSettings(settings).discoveredModels,
-    modelId,
-  );
-  return resolveCodexModelServiceTier(model, serviceTier);
-}
-
-function shouldExposeDynamicTools(policy: ProviderToolPolicy): boolean {
-  return (
-    policy.kind === 'provider-default'
-    || policy.kind === 'unrestricted'
-    || policy.kind === 'allow-list'
-  );
-}
-
-function isThreadStartToolAllowed(
-  policy: ProviderToolPolicy,
-  namespace: string | null | undefined,
-  name: string,
-): boolean {
-  if (policy.kind === 'provider-default' || policy.kind === 'unrestricted') {
-    return true;
-  }
-  if (policy.kind !== 'allow-list') return false;
-  const qualified = namespace ? `${namespace}.${name}` : name;
-  return policy.names.includes(name) || policy.names.includes(qualified);
-}
-
-function isCompactRequest(request: ProviderExecutionRequest): boolean {
-  const text = request.input
-    .filter(block => block.type === 'text')
-    .map(block => block.text)
-    .join('')
-    .trim();
-  return text.toLowerCase() === '/compact';
-}
-
-function startsWithCompactCommand(request: ProviderExecutionRequest): boolean {
-  const text = request.input
-    .filter(block => block.type === 'text')
-    .map(block => block.text)
-    .join('')
-    .trim();
-  return /^\/compact\s+/i.test(text);
-}
-
-function extractNotificationScope(
-  method: string,
-  params: unknown,
-): { threadId: string; turnId: string } | null {
-  if (!params || typeof params !== 'object' || Array.isArray(params)) {
-    return null;
-  }
-  const notification = params as Record<string, unknown>;
-  const threadId = normalizeString(notification.threadId);
-  if (!threadId) return null;
-  if (method === 'turn/completed') {
-    const turn = notification.turn;
-    const turnId = turn && typeof turn === 'object' && !Array.isArray(turn)
-      ? normalizeString((turn as Record<string, unknown>).id)
-      : null;
-    return turnId ? { threadId, turnId } : null;
-  }
-  const turnId = normalizeString(notification.turnId)
-    ?? normalizeString(notification.turn_id);
-  return turnId ? { threadId, turnId } : null;
-}
-
 function isMissingThreadError(message: string): boolean {
   const normalized = message.toLowerCase();
   return (
@@ -2211,6 +1077,8 @@ function isMissingThreadError(message: string): boolean {
       normalized.includes('not found')
       || normalized.includes('does not exist')
       || normalized.includes('missing')
+      // `thread/resume` of a thread absent from the current CODEX_HOME.
+      || normalized.includes('no rollout found')
     )
   );
 }
@@ -2222,16 +1090,4 @@ function isTransportError(message: string): boolean {
     || normalized.includes('request timeout')
     || normalized.includes('process exited')
   );
-}
-
-function toAttachmentFilename(
-  attachment: ImageAttachment,
-  index: number,
-): string {
-  const sourceName = attachment.name.trim();
-  const base = sourceName.replace(/[^A-Za-z0-9._-]/g, '_')
-    || `image-${index + 1}`;
-  if (base.includes('.')) return base;
-  const subtype = attachment.mediaType.split('/')[1] ?? 'img';
-  return `${base}.${subtype === 'jpeg' ? 'jpg' : subtype}`;
 }

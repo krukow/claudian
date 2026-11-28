@@ -7,43 +7,50 @@ import {
   grokWorkspaceRegistration,
 } from './app/GrokWorkspaceServices';
 import { GROK_PROVIDER_CAPABILITIES } from './capabilities';
+import { getGrokMigratedVisibleModelIds, getOrderedGrokVisibleModelIds } from './config';
 import { grokSettingsReconciler } from './env/GrokSettingsReconciler';
 import { GrokExecutionBackend } from './execution/GrokExecutionBackend';
+import { grokModelPolicy } from './GrokModelPolicy';
 import { GrokConversationHistoryService } from './history/GrokConversationHistoryService';
-import { isGrokModelSelectionId } from './models';
 import { grokSubagentLifecycleAdapter } from './normalization/grokSubagentNormalization';
-import { getGrokProviderSettings, updateGrokProviderSettings } from './settings';
+import { resolveGrokExecutionWorkingDirectory } from './runtime/GrokExecutionContext';
+import { getGrokProviderSettings, projectGrokModelSettings, updateGrokProviderSettings } from './settings';
 import { grokChatUIConfig } from './ui/GrokChatUIConfig';
 
 export const grokProviderRegistration: ProviderModule = {
   id: 'grok',
   blankTabOrder: 12,
   capabilities: GROK_PROVIDER_CAPABILITIES,
+  modelPolicy: grokModelPolicy,
   chatUIConfig: grokChatUIConfig,
+  resolveExecutionWorkingDirectory: (host, cwd) => resolveGrokExecutionWorkingDirectory(host.getRuntimeHost('grok'), cwd),
   createExecutionBackend: (plugin) => {
     const workspace = getGrokWorkspaceServices();
-    return new GrokExecutionBackend(plugin, {
-      commandCatalog: workspace.commandCatalog,
+    return new GrokExecutionBackend(plugin.getRuntimeHost('grok'), {
       modelCatalogCoordinator: workspace.modelCatalogCoordinator,
     });
   },
-  resolveTitleGenerationModel: (plugin) => {
-    const model = typeof plugin.settings.titleGenerationModel === 'string'
-      ? plugin.settings.titleGenerationModel.trim()
-      : '';
-    return model && isGrokModelSelectionId(model) ? model : undefined;
-  },
-  displayName: 'Grok',
+
+  displayName: 'Grok Build',
   environmentKeyPatterns: [/^GROK_/i, /^XAI_/i],
   historyService: new GrokConversationHistoryService(),
   isEnabled: settings => getGrokProviderSettings(settings).enabled,
   setEnabled: (settings, enabled) => updateGrokProviderSettings(settings, { enabled }),
   settingsReconciler: grokSettingsReconciler,
   settingsStorage: {
-    hostScopedFields: ['cliPathsByHost', 'catalogsByHost'],
+    projectPersistedConfig: projectGrokModelSettings,
+    needsReasoningMetadata(settings) {
+      const current = getGrokProviderSettings(settings);
+      return getOrderedGrokVisibleModelIds(current).some(id => {
+        const model = current.currentCatalog?.models.find(model => model.rawId === id);
+        return !model || (!model.reasoningEfforts.length && !model.reasoningMetadataResolved);
+      });
+    },
+    hostScopedFields: ['installationMethodsByHost', 'wslDistroOverridesByHost', 'cliPathsByHost', 'catalogsByHost', 'selectedModelsByHost'],
     normalizeStored(target, stored) {
       const storedConfig = getProviderConfig(stored, 'grok');
-      updateGrokProviderSettings(target, getGrokProviderSettings(stored));
+      const current = getGrokProviderSettings(stored);
+      updateGrokProviderSettings(target, { ...current, visibleModels: getGrokMigratedVisibleModelIds(current) });
       return hasStoredConfigNormalization(
         storedConfig,
         getProviderConfig(target, 'grok'),

@@ -1,4 +1,5 @@
 import {
+  createEnvironmentRuntimeInputFingerprint,
   createRuntimeInputFingerprint,
   isVersionedRuntimeInputFingerprint,
   RUNTIME_INPUT_FINGERPRINT_VERSION,
@@ -76,5 +77,30 @@ describe('RuntimeInputFingerprint', () => {
     expect(fingerprint).not.toContain(Buffer.from(secret, 'utf8').toString('base64'));
     expect(fingerprint).not.toContain(Buffer.from(secret, 'utf8').toString('hex'));
     expect(changedFingerprint).not.toBe(fingerprint);
+  });
+
+  describe('createEnvironmentRuntimeInputFingerprint', () => {
+    const baseline = 'CONFIG_DIR=/store\nSOME_CUSTOM_FLAG=1';
+
+    it.each([
+      ['a changed store-moving key', 'CONFIG_DIR=/other-store\nSOME_CUSTOM_FLAG=1'],
+      ['a changed arbitrary key', 'CONFIG_DIR=/store\nSOME_CUSTOM_FLAG=2'],
+      ['a removed key', 'SOME_CUSTOM_FLAG=1'],
+      ['a key emptied in place', 'CONFIG_DIR=\nSOME_CUSTOM_FLAG=1'],
+      ['an added key', `${baseline}\nANOTHER_FLAG=1`],
+    ])('fingerprints every configured key, so %s changes it', (_label, environmentText) => {
+      expect(createEnvironmentRuntimeInputFingerprint(environmentText))
+        .not.toBe(createEnvironmentRuntimeInputFingerprint(baseline));
+    });
+
+    it('changes with additional launch inputs and ignores line order', () => {
+      const fingerprint = createEnvironmentRuntimeInputFingerprint(baseline, { cliPath: '/bin/provider' });
+
+      expect(createEnvironmentRuntimeInputFingerprint('SOME_CUSTOM_FLAG=1\nCONFIG_DIR=/store', { cliPath: '/bin/provider' }))
+        .toBe(fingerprint);
+      expect(createEnvironmentRuntimeInputFingerprint(baseline, { cliPath: '/custom/provider' }))
+        .not.toBe(fingerprint);
+      expect(createEnvironmentRuntimeInputFingerprint(baseline)).not.toBe(fingerprint);
+    });
   });
 });

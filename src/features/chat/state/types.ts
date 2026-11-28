@@ -1,38 +1,40 @@
 import type { EditorView } from '@codemirror/view';
 
-import type { TodoItem } from '../../../core/tools/todo';
+import type { ProviderSelectionSnapshot, ProviderSessionReference } from '@/core/execution/ProviderExecutionRequest';
+import type { BrowserSelectionContext } from '@/core/prompt/browserContext';
+import type { CanvasSelectionContext } from '@/core/prompt/canvasContext';
+import type { EditorSelectionContext } from '@/core/prompt/editorContext';
 import type {
   ChatMessage,
   ImageAttachment,
   SubagentInfo,
   ToolCallInfo,
   UsageInfo,
-} from '../../../core/types';
-import type { BrowserSelectionContext } from '../../../utils/browser';
-import type { CanvasSelectionContext } from '../../../utils/canvas';
-import type { EditorSelectionContext } from '../../../utils/editor';
-import type { ThinkingBlockState } from '../rendering/ThinkingBlockRenderer';
-import type { WriteEditState } from '../rendering/WriteEditRenderer';
+} from '@/core/types';
+import type { ThinkingBlockState } from '@/features/chat/rendering/ThinkingBlockRenderer';
+import type { WriteEditState } from '@/features/chat/rendering/tools/WriteEditRenderer';
 
 export interface ChatTurnRequest {
+  selections?: readonly ProviderSelectionSnapshot[];
+  /** Original composer text for recovery before provider acceptance. */
+  draftContent?: string;
+  sessionReferences?: readonly ProviderSessionReference[];
   text: string;
   images?: ImageAttachment[];
   linkedContentPath?: string;
   editorSelection?: EditorSelectionContext | null;
   browserSelection?: BrowserSelectionContext | null;
   canvasSelection?: CanvasSelectionContext | null;
-  externalContextPaths?: string[];
 }
 
 /** Queued message waiting to be sent after current streaming completes. */
 export interface QueuedMessage {
+  /** Transient delivery observer; queues never persist callbacks. */
+  onDelivery?: (accepted: boolean) => void;
+  /** Display text; the turn request carries what is sent. */
   content: string;
-  images?: ImageAttachment[];
-  editorContext: EditorSelectionContext | null;
-  browserContext?: BrowserSelectionContext | null;
-  canvasContext: CanvasSelectionContext | null;
   /** Provider-neutral turn snapshot captured at enqueue time. */
-  turnRequest?: ChatTurnRequest;
+  turnRequest: ChatTurnRequest;
 }
 
 /** Pending tool call waiting to be rendered (buffered until input is complete). */
@@ -40,8 +42,6 @@ export interface PendingToolCall {
   toolCall: ToolCallInfo;
   parentEl: HTMLElement | null;
 }
-
-export type TabAttentionKind = 'review' | 'action-required';
 
 export type TabReviewOutcome = 'completed' | 'error';
 
@@ -56,6 +56,12 @@ export type TabAttention =
       since: number;
     }
   | null;
+
+/** Open thinking content survives the absence of its rendered block. */
+export interface StreamingThinkingBlock {
+  content: string;
+  readonly startTime: number;
+}
 
 /** Stored selection state from editor polling. */
 export interface StoredSelection {
@@ -74,18 +80,8 @@ export interface ChatStateData {
   // Message state
   messages: ChatMessage[];
 
-  // Streaming control
-  isStreaming: boolean;
-  cancelRequested: boolean;
-  streamGeneration: number;
-  /** Guards against concurrent operations during conversation creation. */
-  isCreatingConversation: boolean;
-  /** Guards against concurrent operations during conversation switching. */
-  isSwitchingConversation: boolean;
   /** Guards the destructive rewind transaction from overlapping tab actions. */
   isRewinding: boolean;
-  /** Local tab state is ahead of persisted conversation metadata. */
-  hasPendingConversationSave: boolean;
 
   // Conversation identity
   currentConversationId: string | null;
@@ -96,12 +92,8 @@ export interface ChatStateData {
   // Active streaming DOM state
   currentContentEl: HTMLElement | null;
   currentTextEl: HTMLElement | null;
-  currentTextContent: string;
   currentThinkingState: ThinkingBlockState | null;
-  thinkingEl: HTMLElement | null;
   queueIndicatorEl: HTMLElement | null;
-  /** Debounce timeout for showing thinking indicator after inactivity. */
-  thinkingIndicatorTimeout: number | null;
 
   // Tool tracking maps
   toolCallElements: Map<string, HTMLElement>;
@@ -111,43 +103,46 @@ export interface ChatStateData {
 
   // Context window usage
   usage: UsageInfo | null;
-  // Flag to ignore usage updates (during session reset)
-  ignoreUsageUpdates: boolean;
-
-  // Current todo items for the persistent bottom panel
-  currentTodos: TodoItem[] | null;
-
-  // Runtime-only attention state
-  attention: TabAttention;
-
-  // Auto-scroll control during streaming
-  autoScrollEnabled: boolean;
-
-  // Response timer state
-  responseStartTime: number | null;
-  flavorTimerInterval: number | null;
-
-  // Pending plan content for approve-new-session (auto-sends in new session after stream ends)
-  pendingNewSessionPlan: string | null;
-
-  // Plan file path captured from Write tool calls to provider plan directory during plan mode
-  planFilePath: string | null;
-
-  // Saved permission mode before entering plan mode (for Shift+Tab toggle restore)
-  prePlanPermissionMode: string | null;
 }
+
+/**
+ * Runtime-only latest live activity. Streamed text keeps the current block's
+ * immutable string, and tool activity references the live tool record, so
+ * recording stays O(1) per chunk; consumers project it only when displayed.
+ */
+export type ChatActivity =
+  | { kind: 'user'; text: string }
+  | { kind: 'text'; text: string }
+  | { kind: 'thinking' }
+  | { kind: 'tool'; tool: ToolCallInfo }
+  | { kind: 'error'; message: string };
+
+/** Read side of one foreground turn owner, for presentation state that derives from it. */
+export interface TurnActivity {
+  /** A response is admitted and has not reached settlement; it can still be cancelled. */
+  readonly isInFlight: boolean;
+  /** Recorded for the rest of the admitted turn, through settlement; provider events cannot clear it. */
+  readonly cancelRequested: boolean;
+  /** Identifies the response that owns streaming presentation; invalidation supersedes it. */
+  readonly streamGeneration: number;
+  subscribe(listener: () => void): () => void;
+}
+
+/**
+ * One streamed block as received, for session observers. Text and thinking carry everything so far
+ * in their block, located by the response message and the block's position in it; tools by id.
+ */
+export type ResponseProgress =
+  | { readonly kind: 'text' | 'thinking'; readonly messageId: string; readonly blockIndex: number; readonly text: string }
+  | { readonly kind: 'tool'; readonly messageId: string; readonly toolId: string; readonly toolName: string; readonly status: ToolCallInfo['status'] };
 
 /** Callbacks for ChatState changes. */
 export interface ChatStateCallbacks {
-  onMessagesChanged?: () => void;
   onStreamingStateChanged?: (isStreaming: boolean) => void;
-  onCancellationChanged?: () => void;
   onRewindingStateChanged?: (isRewinding: boolean) => void;
   onConversationChanged?: (id: string | null) => void;
   onUsageChanged?: (usage: UsageInfo | null) => void;
-  onTodosChanged?: (todos: TodoItem[] | null) => void;
   onAttentionChanged?: (attention: TabAttention) => void;
-  onAutoScrollChanged?: (enabled: boolean) => void;
 }
 
 // Re-export types that are used across the chat feature
@@ -157,7 +152,6 @@ export type {
   ImageAttachment,
   SubagentInfo,
   ThinkingBlockState,
-  TodoItem,
   ToolCallInfo,
   UsageInfo,
   WriteEditState,

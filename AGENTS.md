@@ -1,154 +1,44 @@
 # AGENTS.md
 
-## Project
+## Loading and verification
 
-Claudian is an Obsidian plugin that embeds provider-backed coding agents in a sidebar and inline-edit flow. Claude is the default provider. Codex, Grok, OpenCode, and Pi are optional providers that plug into the same conversation model through `Conversation.providerId` and opaque provider-owned `providerState`.
-
-Do not assume provider parity. Check each provider's `capabilities.ts`, `registration.ts`, and UI config before wiring shared behavior.
-
-## Scope Guides
-
-- Before editing a scoped area, read its nearest scoped guide:
-  - `src/app/AGENTS.md`
-  - `src/core/AGENTS.md`
-  - `src/features/chat/AGENTS.md`
-  - `src/features/collab/AGENTS.md`
-  - `src/providers/claude/AGENTS.md`
-  - `src/providers/codex/AGENTS.md`
-  - `src/providers/copilot/AGENTS.md`
-  - `src/providers/grok/AGENTS.md`
-  - `src/providers/opencode/AGENTS.md`
-  - `src/providers/pi/AGENTS.md`
-  - `src/style/AGENTS.md`
-
-## AGENTS.md Maintenance
-
-- AGENTS.md is execution context for agents, not general documentation. Keep only repository- or scope-specific information that a capable agent would not reliably know; every statement must change implementation, review, or verification behavior.
-- Keep repository-wide rules here; put local ownership, dependencies, invariants, failure modes, verification, and active decisions in the narrowest scoped guide that governs them.
-- Do not duplicate inherited guidance or silently contradict it. State a necessary local exception and its rationale explicitly.
-- Omit tours, ordinary implementation details, temporary status, and general engineering advice.
-- Record a decision only when it is active, surprising from the code, expensive to reverse, and reflects a real tradeoff. State the decision, rationale, and any concrete reconsideration condition; use Git history as the archive.
-- `CLAUDE.md` files should import the nearest `AGENTS.md`; do not duplicate shared guidance there.
-
-## Commands
+- For test changes or changes to the code they cover, follow `tests/AGENTS.md`, even when no test edit is planned.
+- Tests follow the guides of the source they cover; they do not inherit `src/` instructions automatically.
+- Build, dependency, lockfile, locale/static-asset import, and `esbuild.config.mjs` changes also require `scripts/AGENTS.md`. Composition changes require the guides of the services being wired.
+- For changes to provider execution, prompt construction, model selection, provider settings, or conversation persistence, follow `src/core/AGENTS.md` even when editing implementations or consumers outside `src/core/`.
+- For settings UI changes, also follow `src/features/settings/AGENTS.md`, including controls rendered by providers and other feature panels.
+- Use the Node version in `.node-version`. For code changes, the full verification command is:
 
 ```bash
-npm run dev
-npm run build
-npm run typecheck
-npm run lint
-npm run lint:fix
-npm run test
-npm run test:watch
-npm run test:coverage
+npm run typecheck && npm run lint && npm run test && npm run build && npm run check:performance
 ```
 
-The default full check is:
+- `npm run test` runs the Vitest unit/integration suite and the Node script checks.
+- For focused changes, `npm run test:affected -- --base origin/main` selects related tests; it does not replace typecheck, lint, build, or performance checks. Documentation-only changes need `git diff --check` and their affected documentation tests, not a production build; run them locally, because CI skips changes limited to the `documentationPaths` in `scripts/ciTestSelection.mjs`.
+- Dev and production builds load `.env.local` and may copy artifacts into the configured `OBSIDIAN_VAULT`. Check that destination before building; clearing the shell variable does not prevent reloading it from the file.
 
-```bash
-npm run typecheck && npm run lint && npm run test && npm run build
-```
+## Architectural constraints
 
-Tests mirror `src/` under `tests/unit/` and `tests/integration/`.
+- `src/main.ts` is the sole concrete composition root and lifecycle publisher. App subcomposition returns complete domains, never a second root or service locator.
+- `src/composition/` holds main-owned wiring that must reach both `app/` and `features/`. Only `main.ts` and other composition modules import it; it never imports `main.ts` or concrete providers, and `main.ts` still constructs, registers, and tears it down.
+- App repositories/settings/storage depend on core contracts, not feature orchestration or provider-native protocols. Concrete provider imports are confined to `main.ts` and provider-default assembly.
+- Features use `FeatureHost` and core registries, never concrete app/provider implementations. `FeatureHost` stays feature-neutral; chat-only capabilities belong in chat's `ChatFeatureHost` extension. Providers use `ProviderHost`, never feature orchestration. Core imports none of these implementations.
+- Shared ACP code contains protocol mechanics and protocol-level normalization only; provider launch policy, extensions, provider-specific normalization, and history stay provider-owned.
+- Each piece of mutable state or policy has one authoritative owner; other modules read derived projections or call the owner's API. Do not add parallel flags, maps, or guards that must be kept in sync; consolidate into the owner instead. Code that only looks alike under different provider semantics is not shared policy.
+- Within that owner, model a lifecycle with more than two stages, or data valid only in some stages, as one discriminated union (a phase plus that stage's data) rather than independent booleans or nullable fields. Exceptions: facts that vary independently, and fields with deliberately different lifetimes; note which in a comment.
 
-## Architecture
+## Local conventions
 
-Scoped guides define the source of truth and allowed mutators for state in their area.
+- Before adding complexity for a speculative or vanishingly unlikely race or security edge case, explain the concrete failure mode, likelihood, and complexity cost to the user and get their buy-in. Do not silently expand scope for theoretical robustness.
+- Use English for code/comments/identifiers/commits/code blocks. Soft-wrap Markdown. Put uncommitted notes, traces, and throwaway scripts in `.context/`. No production `console.*`.
+- TypeScript files use PascalCase for their main concept, camelCase for utility bags, and kebab-case for external package names. Preserve `index.ts` barrels, `types.ts` buckets, and source-mirrored test names; this does not require creating new barrels or type buckets. No interface `I` prefix. Preserve acronym capitals in filenames and matching owned identifiers (`ACPClientConnection`, `buildACPUsageInfo`, `URLs`); leading acronyms remain lowercase in camelCase (`acpConnection`). Preserve external API names and serialized keys. Folders use kebab-case; imports omit `.ts` and prefer `@/`.
+- UI actions use native controls. Buttons that do not submit a form declare `type="button"`; non-native controls need equivalent accessible names, roles, and keyboard behavior.
+- Route new or changed plugin-authored UI text through `t()`, including notices, tooltips, placeholders, and accessible names. Exception: composer permission-mode labels, and mode descriptions that are already English literals, stay English in every locale.
 
-| Area | Responsibility |
-| --- | --- |
-| `src/main.ts` | Plugin lifecycle and concrete application composition |
-| `@claudian-collab/protocol` | Exact-version registry dependency whose standalone repository solely owns the decision-complete shared Collab wire contract, compatibility policy, tests, build, and release |
-| `src/app/` | Application conversation, settings, provider-host, and storage services |
-| `src/core/` | Provider-neutral runtime, registry, storage, tool, and type contracts |
-| `src/providers/acp/` | Shared ACP transport, interaction, and session primitives without provider policy |
-| `src/providers/*/` | Provider adaptors, provider-owned runtime protocol, history, storage, settings, and UI |
-| `src/features/chat/` | Sidebar chat orchestration against provider-neutral contracts |
-| `src/features/inline-edit/` | Inline edit modal and provider-backed edit services |
-| `src/features/settings/` | Shared settings shell and provider tab assembly |
-| `src/shared/` | Reusable UI components |
-| `src/style/` | Modular CSS built into `styles.css` |
+## Regression verification
 
-### Dependency Direction
+- For behavior changes, demonstrate the intended failing regression before implementation and rerun it afterward. Documentation/mechanical changes are exempt; when automation is infeasible, record a repeatable reproduction and verify the nearest stable contract.
 
-In the rules below, `A -> B` means `A` may import or call `B`:
+## Instruction maintenance
 
-```text
-composition root (`src/main.ts`) -> app services + features + provider registrations + core
-app services -> core contracts
-features -> FeatureHost + core contracts + shared UI
-providers -> ProviderHost + core contracts + shared provider and UI primitives
-```
-
-- `core/` must not import feature code, app composition, or provider implementations.
-- `src/` consumes the standalone shared contract only through the `@claudian-collab/protocol` package root. Claudian must not retain package source, source aliases, compatibility policy, or copied registries; `src/core/collab/` retains only client-owned Collab contracts without re-exporting package symbols.
-- Feature code must not import provider implementations. Resolve provider behavior through core registries and contracts.
-- Provider runtime and protocol code must not import chat views, feature controllers, or other feature orchestration.
-- Existing Claude compatibility re-exports that point into `src/app/` are migration seams, not an allowed general dependency direction. Do not add new provider-to-app imports; move shared contracts into `core/` when touching those seams materially.
-- `src/providers/acp/` may contain protocol primitives shared by ACP providers. Provider-specific launch policy, extensions, normalization, history, and state remain in the owning provider.
-- If a dependency does not fit these directions, introduce or extend an explicit contract at the owning boundary instead of reaching across layers.
-
-### Cross-Layer Ownership
-
-- `src/main.ts` owns plugin lifecycle and wiring; it does not become the home for feature or provider behavior.
-- Complex application domains may expose one app-owned subcomposition helper, but `src/main.ts` remains the sole concrete caller and lifecycle publisher; subcomposition must not become a second root or service locator.
-- `src/app/` owns application-scoped repositories, settings transactions, host adapters, and persistence coordination. See its scoped guide for exact state authority.
-- `src/features/*/` owns user-facing orchestration and presentation state, not provider-native processes or storage formats.
-- `src/providers/*/` owns native protocol, process, session, transcript, settings, and provider-state interpretation.
-- `src/core/` owns provider-neutral contracts and shared lifecycle mechanisms, not concrete provider behavior.
-
-Provider-specific session fields belong behind typed helpers in the owning provider directory.
-
-## Naming Conventions
-
-- **Symbols**: no `I` prefix on interfaces. Treat acronyms as words (`SdkSessionReadResult`), except in types mirroring an external SDK (`SDKMessage`).
-- **Files**: name the file after its primary exported concept in `PascalCase.ts`; use `camelCase.ts` only for utility bags with no dominant export (when in doubt, `PascalCase`). Use `kebab-case.ts` only to mirror an external package name (`tests/__mocks__/claude-agent-sdk.ts`). Barrels stay `index.ts`, type buckets stay `types.ts`, tests mirror the source name plus `.test.ts` (qualifiers allowed: `fileLink.dom.test.ts`).
-- **Folders**: `kebab-case`.
-- **Imports**: no `.ts` extensions; prefer `@/` aliases over deep relative paths.
-
-## Development Rules
-
-- Write code, comments, identifiers, commit messages, and code blocks in English. Keep Markdown soft-wrapped (no hard-wrapped lines).
-- Do not use `console.*` in production code.
-- Settings writers must merge rather than replace provider-owned configuration.
-- Put non-committed notes, handoff files, traces, and throwaway scripts in `.context/`.
-- Production bundling Brotli-compresses locale JSON and the canonical `sql.js/dist/sql-wasm.wasm` import through `scripts/compressedStaticAssets.js`. Keep those import paths or update the build round-trip test with the bundler.
-
-## TDD Workflow
-
-### General
-
-- Production behavior changes and bug fixes must use TDD: establish a failing executable test at an agreed seam before implementation. Documentation-only and non-behavioral mechanical changes are exempt. When an automated failing test is not feasible, record repeatable failing evidence first and cover the closest stable seam.
-- Treat documented owning-module and public interfaces as pre-agreed test seams. If behavior cannot be verified without reaching past a seam, resolve the ownership or interface decision before writing the test; do not add a test-only facade or public method.
-- Build vertical tracer bullets: exercise one observable behavior at one seam with the minimum implementation needed to prove it. Do not batch a horizontal layer of tests around imagined types, collaborators, or future behavior.
-- Derive expected results independently from the implementation, using a specification literal, accepted fixture, or worked example. Do not reproduce the production algorithm in the assertion, assert internal call counts, or bypass the owning interface to inspect storage unless that storage contract is the declared seam under test.
-- Mock only true external boundaries, through narrow operation-specific ports rather than a generic conditional transport. Keep owned modules real.
-- After a tracer bullet is green, review and refactor its structure separately under the passing seam-level tests. Do not mix speculative architecture work into the behavior cycle.
-
-### Project-specific
-
-- The owner and public contracts named in the applicable scoped guides are the accepted seams for their areas.
-- Accepted Collab protocol fixtures and captured provider-native examples are independent sources of expected behavior.
-- Mock only environment, Obsidian, and provider boundaries. Keep Claudian-owned modules real. For shared provider contracts, prove provider-neutral behavior first, then cover each adapter's distinct native behavior.
-
-## UI Semantics and Tests
-
-- New or materially changed atomic UI actions must use native controls with explicit non-submit button types. Use a non-native interactive element only when native semantics cannot express the interaction, and then cover its accessible name, role, and complete keyboard behavior.
-- At real-DOM UI seams, query actions by role and accessible name with Testing Library, retain assertions for their callback or state outcome, and use targeted jest-axe checks for deterministic component subtrees. MockElement tag or class assertions do not replace that semantic coverage.
-
-## Provider Rules
-
-- Prefer provider-native behavior over local reimplementation. Adapt provider output at the boundary instead of shadowing provider features.
-- Keep live streaming and history replay responsibilities separate. Live output should come from the provider runtime protocol when available; provider transcript files are the replay source.
-- New provider behavior must be expressed through registries and capabilities: `ProviderRegistry`, `ProviderWorkspaceRegistry`, `ProviderChatUIConfig`, provider capabilities, and provider-owned settings reconciliation.
-- Model, permission, plan-mode, command, MCP, skill, and subagent behavior is provider-specific unless the core contract explicitly makes it shared.
-- Treat persisted provider configuration as untrusted runtime input. Provider settings readers and storage normalization must decode every field; invalid permission, tool, and sandbox modes must fail closed.
-- When provider behavior is uncertain, inspect real runtime output first. Put throwaway scripts, traces, and handoff notes in `.context/`.
-- Treat provider-native history and transcripts as read-only. Never mutate or delete provider session data when a Claudian conversation changes.
-- Only explicitly enabled models belong in the chat selector: no synthetic provider entries, no hidden session models, and no provider-default fallback when none are enabled.
-- Runtime-discovered commands are read-only in Claudian; providers own their editing and deletion.
-- Auxiliary query runners own their own process and session, independent from the chat runtime.
-
-## Review Checks
-
-Reviews must enforce the dependency, ownership, provider-boundary, and state-lifetime constraints above.
+- Keep non-obvious constraints at their narrowest common scope, with one authoritative home and explicit exceptions. Remove implementation inventories, generic advice, inherited duplicates, and retired decisions.

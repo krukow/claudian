@@ -1,17 +1,39 @@
 import {
   decodeCodexExecEnvelope,
   isCodexToolOutputError,
-  normalizeCodexMcpToolInput,
-  normalizeCodexMcpToolName,
-  normalizeCodexMcpToolState,
+  normalizeCodexMCPToolInput,
+  normalizeCodexMCPToolName,
+  normalizeCodexMCPToolState,
   normalizeCodexToolCall,
   normalizeCodexToolInput,
   normalizeCodexToolName,
   normalizeCodexToolResult,
   parseCodexArguments,
+  stringifyCodexToolOutput,
 } from '@/providers/codex/normalization/codexToolNormalization';
 
+it('renders non-JSON tool outputs without losing primitive values or throwing on circular records', () => {
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  expect(stringifyCodexToolOutput(circular)).toBe('[Unserializable value]');
+  expect(stringifyCodexToolOutput(BigInt(42))).toBe('42');
+  expect(stringifyCodexToolOutput({ ok: true })).toBe('{"ok":true}');
+  expect(stringifyCodexToolOutput([{ text: 'first' }, { text: 'second' }])).toBe('firstsecond');
+  expect(stringifyCodexToolOutput([
+    { type: 'input_image', image_url: 'data:image/png;base64,aW1hZ2VCeXRlcw==' },
+  ])).toBe('');
+  expect(stringifyCodexToolOutput([
+    { type: 'input_image', image_url: 'data:image/png;base64,aW1hZ2VCeXRlcw==' },
+    { type: 'output_file', name: 'a.txt' },
+  ])).toBe('[{"type":"output_file","name":"a.txt"}]');
+});
+
 describe('normalizeCodexToolName', () => {
+  it.each(['claudian_list_destinations', 'claudian_send_message'])('normalizes the session namespace for %s', name => {
+    expect(normalizeCodexToolName(`claudian_sessions__${name}`)).toBe(name);
+    expect(normalizeCodexToolName(name)).toBe(name);
+  });
+
   it.each([
     ['command_execution', 'Bash'],
     ['shell_command', 'Bash'],
@@ -39,8 +61,15 @@ describe('normalizeCodexToolName', () => {
     expect(normalizeCodexToolName(name)).toBe(name);
   });
 
-  it('passes through unknown tool names', () => {
-    expect(normalizeCodexToolName('custom_tool')).toBe('custom_tool');
+  it.each([
+    ['custom_tool', 'custom_tool'],
+    ['constructor', 'constructor'],
+    ['__proto__', '__proto__'],
+    ['toString', 'toString'],
+    [' Constructor ', ' Constructor '],
+  ])('passes through unknown tool name %j as its literal string %j', (raw, expected) => {
+    expect(typeof normalizeCodexToolName(raw)).toBe('string');
+    expect(normalizeCodexToolName(raw)).toBe(expected);
   });
 
   it('returns "tool" for undefined', () => {
@@ -346,16 +375,16 @@ describe('normalizeCodexToolCall', () => {
 
 describe('Codex MCP normalization helpers', () => {
   it('normalizes MCP tool names', () => {
-    expect(normalizeCodexMcpToolName('filesystem', 'read_file')).toBe('mcp__filesystem__read_file');
+    expect(normalizeCodexMCPToolName('filesystem', 'read_file')).toBe('mcp__filesystem__read_file');
   });
 
   it('normalizes MCP arguments from string and object inputs', () => {
-    expect(normalizeCodexMcpToolInput('{"path":"README.md"}')).toEqual({ path: 'README.md' });
-    expect(normalizeCodexMcpToolInput({ path: 'README.md' })).toEqual({ path: 'README.md' });
+    expect(normalizeCodexMCPToolInput('{"path":"README.md"}')).toEqual({ path: 'README.md' });
+    expect(normalizeCodexMCPToolInput({ path: 'README.md' })).toEqual({ path: 'README.md' });
   });
 
   it('normalizes MCP completed state with structured text results', () => {
-    expect(normalizeCodexMcpToolState(
+    expect(normalizeCodexMCPToolState(
       'completed',
       { content: [{ text: 'line 1' }, { text: 'line 2' }] },
       undefined,
@@ -367,8 +396,44 @@ describe('Codex MCP normalization helpers', () => {
     });
   });
 
+  it('keeps MCP structured content when the result also carries text', () => {
+    expect(normalizeCodexMCPToolState(
+      'completed',
+      {
+        content: [{ type: 'text', text: 'Action completed.' }],
+        structuredContent: { content: 'use std::collections::HashMap;\n' },
+      },
+      undefined,
+    )).toEqual({
+      isTerminal: true,
+      isError: false,
+      status: 'completed',
+      result: 'Action completed.\n\n{\n  "content": "use std::collections::HashMap;\\n"\n}',
+    });
+  });
+
+  it('keeps text-only MCP results unchanged', () => {
+    expect(normalizeCodexMCPToolState('completed', { content: [{ text: 'hit' }] }, undefined).result).toBe('hit');
+  });
+
+  it('keeps structured-only MCP results unchanged', () => {
+    expect(normalizeCodexMCPToolState(
+      'completed',
+      { content: [], structuredContent: { matches: ['vault note'], count: 1 } },
+      undefined,
+    ).result).toBe('{\n  "matches": [\n    "vault note"\n  ],\n  "count": 1\n}');
+  });
+
+  it('drops an empty structured payload instead of adding an empty object', () => {
+    expect(normalizeCodexMCPToolState(
+      'completed',
+      { content: [{ type: 'text', text: 'Action completed.' }], structuredContent: {} },
+      undefined,
+    ).result).toBe('Action completed.');
+  });
+
   it('normalizes MCP failed state with error text', () => {
-    expect(normalizeCodexMcpToolState(
+    expect(normalizeCodexMCPToolState(
       'failed',
       undefined,
       'Permission denied',
@@ -382,6 +447,12 @@ describe('Codex MCP normalization helpers', () => {
 });
 
 describe('normalizeCodexToolResult', () => {
+  it('strips only the script envelope while preserving arbitrary script output', () => {
+    const output = '{"output":"keep this object","count":2}\nOutput:\nkeep this label';
+    expect(normalizeCodexToolResult('exec', `Script completed\nWall time 0.1 seconds\nOutput:\n${output}`)).toBe(output);
+    expect(normalizeCodexToolResult('exec', output)).toBe(output);
+  });
+
   it('unwraps JSON { output: "..." } for Bash', () => {
     const result = normalizeCodexToolResult('Bash', '{"output":"hello world"}');
     expect(result).toBe('hello world');
@@ -395,6 +466,12 @@ describe('normalizeCodexToolResult', () => {
   it('unwraps JSON and then strips Output prefix', () => {
     const result = normalizeCodexToolResult('Bash', '{"output":"Exit code: 0\\nOutput:\\nresult"}');
     expect(result).toBe('result');
+  });
+
+  it('keeps code-mode script values literal unless they are a unified exec result', () => {
+    for (const literal of ['{"output":"literal","exit_code":7}', 'Exit code: 0\nOutput:\nfile.txt']) {
+      expect(normalizeCodexToolResult('Bash', `Script completed\nWall time 0.1 seconds\nOutput:\n${literal}`)).toBe(literal);
+    }
   });
 
   it('does not modify non-terminal tool results', () => {
@@ -413,6 +490,10 @@ describe('normalizeCodexToolResult', () => {
 });
 
 describe('isCodexToolOutputError', () => {
+  it('recognizes script failures even after a successful nested command', () => {
+    expect(isCodexToolOutputError('Script failed\nWall time 0.1 seconds\nOutput:\nProcess exited with code 0\nScript error: fixture failure')).toBe(true);
+  });
+
   it('detects non-zero exit code', () => {
     expect(isCodexToolOutputError('Exit code: 1\nOutput:\nerror')).toBe(true);
   });
@@ -444,10 +525,6 @@ describe('isCodexToolOutputError', () => {
   it('does not false-positive on normal output mentioning error', () => {
     expect(isCodexToolOutputError('Fixed the error in line 5')).toBe(false);
   });
-
-  it('does not false-positive on exit code 0', () => {
-    expect(isCodexToolOutputError('Exit code: 0\nOutput:\nall good')).toBe(false);
-  });
 });
 
 describe('parseCodexArguments', () => {
@@ -466,4 +543,10 @@ describe('parseCodexArguments', () => {
   it('returns empty object for undefined', () => {
     expect(parseCodexArguments(undefined)).toEqual({});
   });
+});
+
+it.each(['spawn_agent', 'followup_task', 'send_message', 'send_input'])('omits encrypted %s task messages from display inputs', name => {
+  expect(normalizeCodexToolInput(name, { target: 'helper', message: 'gAAAAAEncryptedPrompt==' }))
+    .toEqual({ target: 'helper' });
+  expect(normalizeCodexToolInput(name, { message: 'Readable task.' })).toEqual({ message: 'Readable task.' });
 });

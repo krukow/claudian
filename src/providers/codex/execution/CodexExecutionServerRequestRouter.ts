@@ -1,11 +1,15 @@
-import type {
-  ProviderApprovalDecisionOption,
-  ProviderInteractionDismissReason,
-  ProviderInteractionPort,
-  ProviderToolPolicy,
-} from '../../../core/execution';
-import type { ApprovalDecision } from '../../../core/types';
-import { normalizeCodexToolName } from '../normalization/codexToolNormalization';
+import {
+  type PendingInteraction,
+  PendingInteractionLedger,
+  type ProviderApprovalChoice,
+  type ProviderApprovalDecisionOption,
+  type ProviderInteractionDismissReason,
+  type ProviderInteractionPort,
+  type ProviderToolPolicy,
+  resolveApprovalChoice,
+} from '@/core/execution';
+import { t } from '@/i18n/i18n';
+import { normalizeCodexToolName } from '@/providers/codex/normalization/codexToolNormalization';
 import type {
   CommandApprovalRequest,
   CommandExecutionApprovalDecision,
@@ -15,44 +19,56 @@ import type {
   FileChangeApprovalDecision,
   FileChangeApprovalRequest,
   FileChangeApprovalResponse,
+  FileSystemPath,
+  FileSystemSpecialPath,
+  MCPElicitationResponse,
+  MCPMessageElicitationRequest,
   PermissionsApprovalRequest,
   PermissionsApprovalResponse,
   RequestId,
+  RequestPermissionProfile,
   UserInputRequest,
   UserInputResponse,
-} from '../runtime/codexAppServerTypes';
-import type { CodexDynamicToolRegistry } from '../runtime/CodexDynamicToolRegistry';
+} from '@/providers/codex/runtime/codexAppServerTypes';
+import type { CodexDynamicToolRegistry } from '@/providers/codex/runtime/CodexDynamicToolRegistry';
+import { isCodexSessionTool } from '@/providers/codex/runtime/CodexSessionTools';
 
-interface ActiveInteractionTurn {
+export interface ActiveInteractionTurn {
   readonly localTurnId: string;
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   readonly toolPolicy: ProviderToolPolicy;
+  readonly cancellation: AbortController;
 }
 
-interface PendingInteraction {
-  readonly interactionId: string;
+interface PendingServerRequest {
+  readonly interaction: PendingInteraction;
   readonly nativeKey: string;
-  readonly controller: AbortController;
 }
 
 type NativeTurnObserver = (threadId: string, turnId: string) => boolean;
 
 export class CodexExecutionServerRequestRouter {
-  private activeTurn: ActiveInteractionTurn | null = null;
   private dynamicToolRegistry: CodexDynamicToolRegistry | null = null;
   private interactionCounter = 0;
-  private readonly pendingByNativeKey = new Map<string, PendingInteraction>();
-  private readonly pendingByLocalId = new Map<string, PendingInteraction>();
+  private readonly interactions: PendingInteractionLedger;
+  /** Native requests are unique per thread; the ledger keys interactions locally. */
+  private readonly pendingByNativeKey = new Map<string, PendingServerRequest>();
 
   constructor(
     private readonly sessionInstanceId: string,
     private readonly interactionPort: ProviderInteractionPort,
     private readonly observeNativeTurn: NativeTurnObserver,
-  ) {}
+    /** The run's bound native turn; the run owns it, and its cancellation ends it for this router. */
+    private readonly readActiveTurn: () => ActiveInteractionTurn | null,
+    private readonly supportsStrictReview: () => boolean = () => false,
+  ) {
+    this.interactions = new PendingInteractionLedger(interactionPort);
+  }
 
-  setActiveTurn(turn: ActiveInteractionTurn | null): void {
-    this.activeTurn = turn;
+  get #activeTurn(): ActiveInteractionTurn | null {
+    const turn = this.readActiveTurn();
+    return turn && !turn.cancellation.signal.aborted ? turn : null;
   }
 
   setDynamicToolRegistry(registry: CodexDynamicToolRegistry | null): void {
@@ -66,27 +82,29 @@ export class CodexExecutionServerRequestRouter {
   ): Promise<unknown> {
     switch (method) {
       case 'item/commandExecution/requestApproval':
-        return this.handleCommandApproval(
+        return this.#handleCommandApproval(
           requestId,
           params as CommandApprovalRequest,
         );
       case 'item/fileChange/requestApproval':
-        return this.handleFileChangeApproval(
+        return this.#handleFileChangeApproval(
           requestId,
           params as FileChangeApprovalRequest,
         );
       case 'item/permissions/requestApproval':
-        return this.handlePermissionsApproval(
+        return this.#handlePermissionsApproval(
           requestId,
           params as PermissionsApprovalRequest,
         );
       case 'item/tool/requestUserInput':
-        return this.handleUserInputRequest(
+        return this.#handleUserInputRequest(
           requestId,
           params as UserInputRequest,
         );
+      case 'mcpServer/elicitation/request':
+        return this.#handleMcpElicitation(requestId, params);
       case 'item/tool/call':
-        return this.handleDynamicToolCall(params as DynamicToolCallParams);
+        return this.#handleDynamicToolCall(params as DynamicToolCallParams);
       default:
         throw new Error(`Unsupported server request: ${method}`);
     }
@@ -99,36 +117,37 @@ export class CodexExecutionServerRequestRouter {
     const pending = this.pendingByNativeKey.get(nativeRequestKey(threadId, requestId));
     if (!pending) return false;
 
-    this.interactionPort.dismissInteraction(pending.interactionId, 'resolved');
-    pending.controller.abort();
-    this.removePending(pending);
-    return true;
+    this.pendingByNativeKey.delete(pending.nativeKey);
+    return this.interactions.abort(pending.interaction.interactionId, 'resolved');
   }
 
   abortAll(reason: ProviderInteractionDismissReason): void {
-    for (const pending of [...this.pendingByLocalId.values()]) {
-      this.interactionPort.dismissInteraction(pending.interactionId, reason);
-      pending.controller.abort();
-      this.removePending(pending);
-    }
-    this.activeTurn = null;
+    this.pendingByNativeKey.clear();
+    this.interactions.dismissAll(reason);
+    this.#activeTurn?.cancellation.abort();
   }
 
-  private async handleDynamicToolCall(
+  async #handleDynamicToolCall(
     params: DynamicToolCallParams,
   ): Promise<DynamicToolCallResponse> {
-    const turn = this.requireActiveTurn(params.threadId, params.turnId);
-    if (!this.dynamicToolRegistry || !isDynamicToolAllowed(turn.toolPolicy, params)) {
+    const turn = this.#requireActiveTurn(params.threadId, params.turnId);
+    if (
+      !this.dynamicToolRegistry
+      || (!isCodexSessionTool(params.namespace, params.tool) && !isDynamicToolAllowed(turn.toolPolicy))
+    ) {
       throw new Error(`Unsupported dynamic tool: ${qualifiedToolName(params)}`);
     }
-    return this.dynamicToolRegistry.execute(params);
+    return this.dynamicToolRegistry.execute(params, {
+      signal: turn.cancellation.signal,
+      toolPolicy: turn.toolPolicy,
+    });
   }
 
-  private async handleCommandApproval(
+  async #handleCommandApproval(
     requestId: RequestId,
     params: CommandApprovalRequest,
   ): Promise<CommandExecutionApprovalResponse> {
-    const turn = this.requireActiveTurn(params.threadId, params.turnId);
+    const turn = this.#requireActiveTurn(params.threadId, params.turnId);
     if (!shouldRouteApproval(turn.toolPolicy)) {
       return { decision: 'decline' };
     }
@@ -145,10 +164,11 @@ export class CodexExecutionServerRequestRouter {
       proposedExecpolicyAmendment: params.proposedExecpolicyAmendment ?? null,
       proposedNetworkPolicyAmendments: params.proposedNetworkPolicyAmendments ?? null,
     };
-    const pending = this.createPending(requestId, params.threadId);
+    const choices = buildCommandApprovalChoices(params);
+    const pending = this.#createPending(requestId, params.threadId);
     try {
       const response = await this.interactionPort.requestApproval({
-        interactionId: pending.interactionId,
+        interactionId: pending.interaction.interactionId,
         sessionInstanceId: this.sessionInstanceId,
         turnId: turn.localTurnId,
         kind: 'approval',
@@ -156,40 +176,38 @@ export class CodexExecutionServerRequestRouter {
         input,
         description: describeCommandApproval(params),
         ...(params.reason ? { decisionReason: params.reason } : {}),
-        ...(params.additionalPermissions
-          ? { additionalPermissions: params.additionalPermissions }
-          : {}),
-        decisionOptions: buildCommandApprovalDecisionOptions(params),
+        decisionOptions: choices.map(choice => choice.option),
         nativeContext: {
           requestId,
           threadId: params.threadId,
           nativeTurnId: params.turnId,
           itemId: params.itemId,
         },
-      }, pending.controller.signal);
+      }, pending.interaction.signal);
       return {
-        decision: response.interactionId === pending.interactionId
-          ? mapCommandApprovalDecision(response.decision)
+        decision: response.interactionId === pending.interaction.interactionId
+          ? resolveApprovalChoice(choices, response.value) ?? unofferedDecisionReply(response.value)
           : 'decline',
       };
     } finally {
-      this.removePending(pending);
+      this.#removePending(pending);
     }
   }
 
-  private async handleFileChangeApproval(
+  async #handleFileChangeApproval(
     requestId: RequestId,
     params: FileChangeApprovalRequest,
   ): Promise<FileChangeApprovalResponse> {
-    const turn = this.requireActiveTurn(params.threadId, params.turnId);
+    const turn = this.#requireActiveTurn(params.threadId, params.turnId);
     if (!shouldRouteApproval(turn.toolPolicy)) {
       return { decision: 'decline' };
     }
 
-    const pending = this.createPending(requestId, params.threadId);
+    const choices = buildFileChangeApprovalChoices();
+    const pending = this.#createPending(requestId, params.threadId);
     try {
       const response = await this.interactionPort.requestApproval({
-        interactionId: pending.interactionId,
+        interactionId: pending.interaction.interactionId,
         sessionInstanceId: this.sessionInstanceId,
         turnId: turn.localTurnId,
         kind: 'approval',
@@ -198,80 +216,75 @@ export class CodexExecutionServerRequestRouter {
           reason: params.reason ?? null,
           grantRoot: params.grantRoot ?? null,
         },
-        description: params.reason ? `File change: ${params.reason}` : 'File change',
+        description: params.reason ? t('chat.approval.fileChangeReason', { reason: params.reason }) : t('chat.approval.fileChange'),
+        decisionOptions: choices.map(choice => choice.option),
         nativeContext: {
           requestId,
           threadId: params.threadId,
           nativeTurnId: params.turnId,
           itemId: params.itemId,
         },
-      }, pending.controller.signal);
+      }, pending.interaction.signal);
       return {
-        decision: response.interactionId === pending.interactionId
-          ? mapFileChangeApprovalDecision(response.decision)
+        decision: response.interactionId === pending.interaction.interactionId
+          ? resolveApprovalChoice(choices, response.value) ?? unofferedDecisionReply(response.value)
           : 'decline',
       };
     } finally {
-      this.removePending(pending);
+      this.#removePending(pending);
     }
   }
 
-  private async handlePermissionsApproval(
+  async #handlePermissionsApproval(
     requestId: RequestId,
     params: PermissionsApprovalRequest,
   ): Promise<PermissionsApprovalResponse> {
-    const turn = this.requireActiveTurn(params.threadId, params.turnId);
+    const turn = this.#requireActiveTurn(params.threadId, params.turnId);
     if (!shouldRouteApproval(turn.toolPolicy)) {
       return { permissions: {}, scope: 'turn' };
     }
 
-    const pending = this.createPending(requestId, params.threadId);
+    const choices = buildPermissionsApprovalChoices(params, this.supportsStrictReview());
+    const pending = this.#createPending(requestId, params.threadId);
     try {
       const response = await this.interactionPort.requestApproval({
-        interactionId: pending.interactionId,
+        interactionId: pending.interaction.interactionId,
         sessionInstanceId: this.sessionInstanceId,
         turnId: turn.localTurnId,
         kind: 'approval',
         toolName: 'permissions',
         input: params.permissions as Readonly<Record<string, unknown>>,
-        description: params.reason
-          ? `Permission request: ${params.reason}`
-          : 'Permission request',
+        description: describePermissionsApproval(params),
         ...(params.reason ? { decisionReason: params.reason } : {}),
+        decisionOptions: choices.map(choice => choice.option),
         nativeContext: {
           requestId,
           threadId: params.threadId,
           nativeTurnId: params.turnId,
           itemId: params.itemId,
         },
-      }, pending.controller.signal);
-      if (response.interactionId !== pending.interactionId) {
-        return { permissions: {}, scope: 'turn' };
-      }
-      if (response.decision === 'allow') {
-        return { permissions: params.permissions, scope: 'turn' };
-      }
-      if (response.decision === 'allow-always') {
-        return { permissions: params.permissions, scope: 'session' };
-      }
-      return { permissions: {}, scope: 'turn' };
+      }, pending.interaction.signal);
+      const granted = response.interactionId === pending.interaction.interactionId
+        ? resolveApprovalChoice(choices, response.value)
+        : undefined;
+      return granted ?? { permissions: {}, scope: 'turn' };
     } finally {
-      this.removePending(pending);
+      this.#removePending(pending);
     }
   }
 
-  private async handleUserInputRequest(
+  async #handleUserInputRequest(
     requestId: RequestId,
     params: UserInputRequest,
   ): Promise<UserInputResponse> {
-    const turn = this.requireActiveTurn(params.threadId, params.turnId);
+    const turn = this.#requireActiveTurn(params.threadId, params.turnId);
     if (!shouldRouteApproval(turn.toolPolicy)) {
       return { answers: {} };
     }
-    const pending = this.createPending(requestId, params.threadId);
+    const pending = this.#createPending(requestId, params.threadId);
     try {
       const response = await this.interactionPort.askUserQuestion({
-        interactionId: pending.interactionId,
+        interactionId: pending.interaction.interactionId,
         sessionInstanceId: this.sessionInstanceId,
         turnId: turn.localTurnId,
         kind: 'question',
@@ -282,9 +295,9 @@ export class CodexExecutionServerRequestRouter {
           nativeTurnId: params.turnId,
           itemId: params.itemId,
         },
-      }, pending.controller.signal);
+      }, pending.interaction.signal);
       if (
-        response.interactionId !== pending.interactionId
+        response.interactionId !== pending.interaction.interactionId
         || response.answers === null
       ) {
         return { answers: {} };
@@ -292,19 +305,93 @@ export class CodexExecutionServerRequestRouter {
 
       const answers: UserInputResponse['answers'] = {};
       for (const [key, value] of Object.entries(response.answers)) {
-        answers[key] = {
-          answers: (Array.isArray(value) ? value : [value])
-            .map(answer => String(answer))
-            .filter(answer => answer.trim().length > 0),
-        };
+        Object.defineProperty(answers, key, {
+          value: {
+            answers: (Array.isArray(value) ? value : [value])
+              .map(answer => String(answer))
+              .filter(answer => answer.trim().length > 0),
+          },
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
       }
       return { answers };
     } finally {
-      this.removePending(pending);
+      this.#removePending(pending);
     }
   }
 
-  private requireActiveTurn(
+  async #handleMcpElicitation(
+    requestId: RequestId,
+    params: unknown,
+  ): Promise<MCPElicitationResponse> {
+    if (!isMCPElicitationRequest(params) || params.turnId === null) {
+      return { action: 'cancel', content: null };
+    }
+    if (
+      params.mode === 'url'
+      || !isEmptyConfirmationSchema(params.requestedSchema)
+    ) {
+      return { action: 'decline', content: null };
+    }
+
+    let pending: PendingServerRequest | undefined;
+    try {
+      const turn = this.#requireActiveTurn(params.threadId, params.turnId);
+      if (!shouldRouteApproval(turn.toolPolicy)) {
+        return { action: 'decline', content: null };
+      }
+      pending = this.#createPending(requestId, params.threadId);
+      const response = await this.interactionPort.askUserQuestion({
+        interactionId: pending.interaction.interactionId,
+        sessionInstanceId: this.sessionInstanceId,
+        turnId: turn.localTurnId,
+        kind: 'question',
+        input: {
+          questions: [{
+            id: MCP_CONFIRMATION_QUESTION_ID,
+            header: t('chat.approval.mcpRequest'),
+            question: `${t('chat.approval.mcpServer', { server: params.serverName })}\n\n${params.message}`,
+            options: [
+              { label: t('common.cancel'), description: t('chat.approval.cancelRequest'), value: 'cancel' },
+              { label: t('chat.approval.decline'), description: t('chat.approval.declineRequest'), value: 'decline' },
+              { label: t('chat.approval.allow'), description: t('chat.approval.acceptRequest'), value: 'accept' },
+            ],
+            multiSelect: false,
+            isOther: false,
+            isSecret: false,
+          }],
+        },
+        nativeContext: {
+          requestId,
+          threadId: params.threadId,
+          nativeTurnId: params.turnId,
+          serverName: params.serverName,
+        },
+      }, pending.interaction.signal);
+      if (
+        pending.interaction.signal.aborted
+        || !isSameTurn(this.#activeTurn, turn)
+        || this.interactions.isStaleResponse(pending.interaction, response)
+        || !isPlainRecord(response.answers)
+        || Object.keys(response.answers).length !== 1
+      ) {
+        return { action: 'cancel', content: null };
+      }
+      const answer = response.answers[MCP_CONFIRMATION_QUESTION_ID];
+      if (answer === 'accept') return { action: 'accept', content: {} };
+      if (answer === 'decline') return { action: 'decline', content: null };
+      return { action: 'cancel', content: null };
+    } catch {
+      // Stale, aborted, and failed interactions must not grant MCP access.
+      return { action: 'cancel', content: null };
+    } finally {
+      if (pending) this.#removePending(pending);
+    }
+  }
+
+  #requireActiveTurn(
     threadId: string,
     nativeTurnId: string,
   ): ActiveInteractionTurn {
@@ -312,7 +399,7 @@ export class CodexExecutionServerRequestRouter {
       throw new Error('Stale Codex server request');
     }
 
-    const turn = this.activeTurn;
+    const turn = this.#activeTurn;
     if (
       !turn
       || turn.nativeThreadId !== threadId
@@ -323,36 +410,60 @@ export class CodexExecutionServerRequestRouter {
     return turn;
   }
 
-  private createPending(
+  #createPending(
     requestId: RequestId,
     threadId: string,
-  ): PendingInteraction {
-    const interactionId =
-      `${this.sessionInstanceId}:interaction:${++this.interactionCounter}`;
+  ): PendingServerRequest {
     const nativeKey = nativeRequestKey(threadId, requestId);
-    const existing = this.pendingByNativeKey.get(nativeKey);
-    if (existing) {
+    if (this.pendingByNativeKey.has(nativeKey)) {
       throw new Error('Duplicate Codex server request');
     }
 
-    const pending = {
-      interactionId,
-      nativeKey,
-      controller: new AbortController(),
-    };
+    const interactionId =
+      `${this.sessionInstanceId}:interaction:${++this.interactionCounter}`;
+    // Local interaction IDs are unique, so the ledger always admits them.
+    const pending = { interaction: this.interactions.begin(interactionId)!, nativeKey };
     this.pendingByNativeKey.set(nativeKey, pending);
-    this.pendingByLocalId.set(interactionId, pending);
     return pending;
   }
 
-  private removePending(pending: PendingInteraction): void {
+  /** Forgets a request whose interaction the port completed, without dismissing it. */
+  #removePending(pending: PendingServerRequest): void {
     if (this.pendingByNativeKey.get(pending.nativeKey) === pending) {
       this.pendingByNativeKey.delete(pending.nativeKey);
     }
-    if (this.pendingByLocalId.get(pending.interactionId) === pending) {
-      this.pendingByLocalId.delete(pending.interactionId);
-    }
+    this.interactions.release(pending.interaction);
   }
+}
+
+const MCP_CONFIRMATION_QUESTION_ID = 'mcp-elicitation-confirmation';
+const EMPTY_CONFIRMATION_SCHEMA_KEYS = new Set([
+  'type', 'properties', 'required', 'additionalProperties',
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function isMCPElicitationRequest(value: unknown): value is MCPMessageElicitationRequest {
+  return isPlainRecord(value)
+    && typeof value.threadId === 'string' && value.threadId.length > 0
+    && (value.turnId === null || (typeof value.turnId === 'string' && value.turnId.length > 0))
+    && typeof value.serverName === 'string' && value.serverName.trim().length > 0
+    && typeof value.message === 'string'
+    && (value.mode === 'form' || value.mode === 'openai/form' || value.mode === 'openaiForm' || value.mode === 'url');
+}
+
+function isEmptyConfirmationSchema(value: unknown): boolean {
+  return isPlainRecord(value)
+    && Object.keys(value).every(key => EMPTY_CONFIRMATION_SCHEMA_KEYS.has(key))
+    && value.type === 'object'
+    && isPlainRecord(value.properties)
+    && Object.keys(value.properties).length === 0
+    && (!('required' in value) || (Array.isArray(value.required) && value.required.length === 0))
+    && (!('additionalProperties' in value) || typeof value.additionalProperties === 'boolean');
 }
 
 function nativeRequestKey(threadId: string, requestId: RequestId): string {
@@ -364,98 +475,198 @@ function qualifiedToolName(params: DynamicToolCallParams): string {
 }
 
 function shouldRouteApproval(policy: ProviderToolPolicy): boolean {
-  return policy.kind === 'provider-default' || policy.kind === 'unrestricted';
+  return policy.kind === 'provider-default';
 }
 
-function isDynamicToolAllowed(
-  policy: ProviderToolPolicy,
-  params: DynamicToolCallParams,
-): boolean {
-  if (policy.kind === 'provider-default' || policy.kind === 'unrestricted') {
-    return true;
-  }
-  if (policy.kind !== 'allow-list') return false;
-  const qualifiedName = qualifiedToolName(params);
-  return policy.names.includes(params.tool) || policy.names.includes(qualifiedName);
+function isDynamicToolAllowed(policy: ProviderToolPolicy): boolean {
+  return policy.kind === 'provider-default';
 }
 
+/** The panel shows only this text and the reason, so it states any extra access the command requests. */
 function describeCommandApproval(params: CommandApprovalRequest): string {
-  if (params.networkApprovalContext) {
-    return `Allow ${params.networkApprovalContext.protocol} access to ${params.networkApprovalContext.host}`;
-  }
-  return params.command ? `Execute: ${params.command}` : 'Execute command';
+  const subject = params.networkApprovalContext
+    ? t('chat.approval.networkAccess', { protocol: params.networkApprovalContext.protocol, host: params.networkApprovalContext.host })
+    : params.command ? t('chat.approval.execute', { command: params.command }) : t('chat.approval.executeCommand');
+  return [subject, ...describeRequestedAccess(params.additionalPermissions)].join(' · ');
 }
 
-function buildCommandApprovalDecisionOptions(
+/** Dismissal answers `cancel` even when Codex offered no cancel option; anything else unoffered declines. */
+function unofferedDecisionReply(value: string | null): 'cancel' | 'decline' {
+  return value === null ? 'cancel' : 'decline';
+}
+
+function buildCommandApprovalChoices(
   params: CommandApprovalRequest,
-): ProviderApprovalDecisionOption[] {
-  const available = params.availableDecisions
-    ?? ['accept', 'acceptForSession', 'decline'];
-  return available.map(decision => mapDecisionOption(decision, params));
+): ProviderApprovalChoice<CommandExecutionApprovalDecision>[] {
+  const available = (params.availableDecisions ?? evidencedCommandDecisions(params)).filter(isPresentableCommandDecision);
+  return available.map(decision => ({
+    option: mapCommandDecisionOption(decision, params),
+    reply: decision,
+  }));
 }
 
-function mapDecisionOption(
+/** Codex's own menu hides a prefix rule that renders across lines (`exec_options`, tui/src/bottom_pane/approval_overlay.rs). */
+function isPresentableCommandDecision(decision: CommandExecutionApprovalDecision): boolean {
+  return typeof decision === 'string'
+    || !('acceptWithExecpolicyAmendment' in decision)
+    || !decision.acceptWithExecpolicyAmendment.execpolicy_amendment.some(token => /[\r\n]/.test(token));
+}
+
+/** Codex 0.171's own menu for an omitted list (`default_available_decisions`, tui/src/approval_events.rs). */
+function evidencedCommandDecisions(params: CommandApprovalRequest): CommandExecutionApprovalDecision[] {
+  if (params.networkApprovalContext) {
+    const allow = params.proposedNetworkPolicyAmendments?.find(amendment => amendment.action === 'allow');
+    return [
+      'accept',
+      'acceptForSession',
+      ...(allow ? [{ applyNetworkPolicyAmendment: { network_policy_amendment: allow } }] : []),
+      'cancel',
+    ];
+  }
+  if (params.additionalPermissions) return ['accept', 'cancel'];
+  const execPolicy = params.proposedExecpolicyAmendment;
+  return [
+    'accept',
+    ...(execPolicy ? [{ acceptWithExecpolicyAmendment: { execpolicy_amendment: execPolicy } }] : []),
+    'cancel',
+  ];
+}
+
+function mapCommandDecisionOption(
   decision: CommandExecutionApprovalDecision,
   params: CommandApprovalRequest,
 ): ProviderApprovalDecisionOption {
   if (decision === 'accept') {
-    return { label: 'Allow once', value: 'allow-once', decision: 'allow' };
+    return { label: t('chat.approval.allowOnce'), value: 'allow-once', decision: 'allow' };
   }
   if (decision === 'acceptForSession') {
     return {
-      label: 'Always allow',
+      label: t('chat.approval.allowForSession'),
       value: 'allow-always',
       decision: 'allow-always',
     };
   }
   if (decision === 'decline') {
-    return { label: 'Deny', value: 'deny', decision: 'deny' };
+    return { label: t('chat.approval.deny'), value: 'deny', decision: 'deny' };
   }
   if (decision === 'cancel') {
-    return { label: 'Cancel', value: 'cancel', decision: 'cancel' };
+    return { label: t('chat.approval.denyAndStop'), value: 'cancel', decision: 'cancel' };
   }
   if ('acceptWithExecpolicyAmendment' in decision) {
+    const prefix = decision.acceptWithExecpolicyAmendment.execpolicy_amendment.map(quoteShellToken).join(' ');
     return {
-      label: 'Allow similar commands',
-      description: 'Approve and store an exec policy amendment.',
+      label: t('chat.approval.allowSimilar'),
+      description: prefix
+        ? t('chat.approval.execPolicyPrefix', { prefix })
+        : t('chat.approval.execPolicy'),
       value: JSON.stringify(decision),
     };
   }
 
   const amendment = decision.applyNetworkPolicyAmendment.network_policy_amendment;
-  const host = amendment.host || params.networkApprovalContext?.host || 'host';
+  const host = amendment.host || params.networkApprovalContext?.host || t('chat.approval.host');
   return {
-    label: `${amendment.action === 'deny' ? 'Deny' : 'Allow'} ${host} for this session`,
-    description: `Apply a ${amendment.action} rule for ${host}.`,
+    label: t(amendment.action === 'deny' ? 'chat.approval.denyHost' : 'chat.approval.allowHost', { host }),
+    description: t(amendment.action === 'deny' ? 'chat.approval.denyRule' : 'chat.approval.allowRule', { host }),
     value: JSON.stringify(decision),
   };
 }
 
-function mapCommandApprovalDecision(
-  decision: ApprovalDecision,
-): CommandExecutionApprovalDecision {
-  if (decision === 'allow') return 'accept';
-  if (decision === 'allow-always') return 'acceptForSession';
-  if (decision === 'cancel') return 'cancel';
-  if (
-    typeof decision === 'object'
-    && decision !== null
-    && decision.type === 'select-option'
-  ) {
-    try {
-      return JSON.parse(decision.value) as CommandExecutionApprovalDecision;
-    } catch {
-      return 'decline';
-    }
-  }
-  return 'decline';
+function buildFileChangeApprovalChoices(): ProviderApprovalChoice<FileChangeApprovalDecision>[] {
+  return [
+    { option: { label: t('chat.approval.allowOnce'), value: 'allow-once', decision: 'allow' }, reply: 'accept' },
+    {
+      option: { label: t('chat.approval.allowFilesForSession'), value: 'allow-always', decision: 'allow-always' },
+      reply: 'acceptForSession',
+    },
+    // Codex's own file-change menu has no decline that lets the turn continue (tui/src/bottom_pane/approval_overlay.rs).
+    { option: { label: t('chat.approval.denyAndStop'), value: 'cancel', decision: 'cancel' }, reply: 'cancel' },
+  ];
 }
 
-function mapFileChangeApprovalDecision(
-  decision: ApprovalDecision,
-): FileChangeApprovalDecision {
-  if (decision === 'allow') return 'accept';
-  if (decision === 'allow-always') return 'acceptForSession';
-  if (decision === 'cancel') return 'cancel';
-  return 'decline';
+/** States the access a grant would echo back; the panel shows only this text and the reason. */
+function describePermissionsApproval(params: PermissionsApprovalRequest): string {
+  return [
+    params.reason ? t('chat.approval.permissionReason', { reason: params.reason }) : t('chat.approval.permissionRequest'),
+    ...describeRequestedAccess(params.permissions),
+  ].join(' · ');
+}
+
+function describeRequestedAccess(profile: RequestPermissionProfile | null | undefined): string[] {
+  const read = new Set(profile?.fileSystem?.read ?? []);
+  const write = new Set(profile?.fileSystem?.write ?? []);
+  // Deny entries grant nothing but narrow what the grant allows, so Codex lists them too.
+  const denied = new Set<string>();
+  for (const entry of profile?.fileSystem?.entries ?? []) {
+    const path = describeFileSystemPath(entry.path);
+    if (entry.access === 'read') read.add(path);
+    else if (entry.access === 'write') write.add(path);
+    else denied.add(path);
+  }
+  return [
+    ...(read.size > 0 ? [t('chat.approval.permissionRead', { paths: [...read].join(', ') })] : []),
+    ...(write.size > 0 ? [t('chat.approval.permissionWrite', { paths: [...write].join(', ') })] : []),
+    ...(denied.size > 0 ? [t('chat.approval.permissionDenyRead', { paths: [...denied].join(', ') })] : []),
+    ...(profile?.network?.enabled === true ? [t('chat.approval.permissionNetwork')] : []),
+  ];
+}
+
+/** Keeps argument boundaries visible: a rule for `npm run 'build docs'` differs from `npm run build docs`. */
+function quoteShellToken(token: string): string {
+  return /^[\w@%+=:,./-]+$/.test(token) ? token : `'${token.replace(/'/g, `'\\''`)}'`;
+}
+
+function describeFileSystemPath(path: FileSystemPath): string {
+  switch (path.type) {
+    case 'path': return path.path;
+    case 'glob_pattern': return path.pattern;
+    case 'special': return describeSpecialPath(path.value);
+    default: return JSON.stringify(path);
+  }
+}
+
+function describeSpecialPath(value: FileSystemSpecialPath): string {
+  switch (value.kind) {
+    case 'root': return t('chat.approval.permissionFullDisk');
+    case 'minimal': return t('chat.approval.permissionMinimalPaths');
+    case 'project_roots':
+      return value.subpath
+        ? t('chat.approval.permissionProjectRootsSubpath', { subpath: value.subpath })
+        : t('chat.approval.permissionProjectRoots');
+    case 'tmpdir': return '$TMPDIR';
+    case 'slash_tmp': return '/tmp';
+    case 'unknown': return value.subpath ? `${value.path}/${value.subpath}` : value.path;
+    default: return JSON.stringify(value);
+  }
+}
+
+function buildPermissionsApprovalChoices(
+  params: PermissionsApprovalRequest,
+  supportsStrictReview: boolean,
+): ProviderApprovalChoice<PermissionsApprovalResponse>[] {
+  return [
+    {
+      option: { label: t('chat.approval.allowForTurn'), value: 'allow-turn', decision: 'allow' },
+      reply: { permissions: params.permissions, scope: 'turn' },
+    },
+    ...(supportsStrictReview ? [{
+      option: { label: t('chat.approval.allowStrictTurn'), value: 'allow-strict-turn', decision: 'allow' as const },
+      reply: { permissions: params.permissions, scope: 'turn' as const, strictAutoReview: true },
+    }] : []),
+    {
+      option: { label: t('chat.approval.allowForSession'), value: 'allow-session', decision: 'allow-always' },
+      reply: { permissions: params.permissions, scope: 'session' },
+    },
+    {
+      option: { label: t('chat.approval.deny'), value: 'deny', decision: 'deny' },
+      reply: { permissions: {}, scope: 'turn' },
+    },
+  ];
+}
+
+function isSameTurn(current: ActiveInteractionTurn | null, turn: ActiveInteractionTurn): boolean {
+  return current !== null
+    && current.localTurnId === turn.localTurnId
+    && current.nativeThreadId === turn.nativeThreadId
+    && current.nativeTurnId === turn.nativeTurnId;
 }

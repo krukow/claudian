@@ -1,74 +1,83 @@
-import type { UsageInfo } from '../../../core/types';
+import type { UsageInfo } from '@/core/types';
+import { cleanupThinkingBlock } from '@/features/chat/rendering/ThinkingBlockRenderer';
+import { ResponseModel } from '@/features/chat/state/ResponseModel';
+import { SessionAttention } from '@/features/chat/state/SessionAttention';
 import type {
+  ChatActivity,
   ChatMessage,
   ChatStateCallbacks,
   ChatStateData,
   PendingToolCall,
   QueuedMessage,
+  StreamingThinkingBlock,
   TabAttention,
   TabReviewOutcome,
   ThinkingBlockState,
-  TodoItem,
+  TurnActivity,
   WriteEditState,
-} from './types';
+} from '@/features/chat/state/types';
+import { mergeReportedUsage } from '@/features/chat/state/usageInfo';
+
+/** Presentation without a foreground turn owner, such as replayed background output. */
+const NO_TURN_ACTIVITY: TurnActivity = Object.freeze({
+  isInFlight: false,
+  cancelRequested: false,
+  streamGeneration: 0,
+  subscribe: () => () => undefined,
+});
 
 function createInitialState(): ChatStateData {
   return {
     messages: [],
-    isStreaming: false,
-    cancelRequested: false,
-    streamGeneration: 0,
-    isCreatingConversation: false,
-    isSwitchingConversation: false,
     isRewinding: false,
-    hasPendingConversationSave: false,
     currentConversationId: null,
     queuedMessage: null,
     currentContentEl: null,
     currentTextEl: null,
-    currentTextContent: '',
     currentThinkingState: null,
-    thinkingEl: null,
     queueIndicatorEl: null,
-    thinkingIndicatorTimeout: null,
     toolCallElements: new Map(),
     writeEditStates: new Map(),
     pendingTools: new Map(),
     usage: null,
-    ignoreUsageUpdates: false,
-    currentTodos: null,
-    attention: null,
-    autoScrollEnabled: true, // Default; controllers will override based on settings
-    responseStartTime: null,
-    flavorTimerInterval: null,
-    pendingNewSessionPlan: null,
-    planFilePath: null,
-    prePlanPermissionMode: null,
   };
 }
 
 export class ChatState {
+  readonly response = new ResponseModel();
   private state: ChatStateData;
   private _callbacks: ChatStateCallbacks;
-  private readonly pendingActionIds = new Set<string>();
-  private pendingReview: {
-    outcome: TabReviewOutcome;
-    since: number;
-  } | null = null;
-  private thinkingIndicatorTimeoutWindow: Window | null = null;
-  private flavorTimerIntervalWindow: Window | null = null;
+  private readonly subscriptions: Array<() => void> = [];
+  /** Null derives activity from the latest message after transcript changes. */
+  #activity: ChatActivity | null = null;
+  #waitingStatus: string | null = null;
+  readonly #activityListeners = new Set<() => void>();
 
-  constructor(callbacks: ChatStateCallbacks = {}) {
+  #conversationRevision = 0;
+  #savedConversationRevision = 0;
+  #wasStreaming = false;
+  #queuedMessageClaimed = false;
+  #transitionWriterClaimed = false;
+
+  constructor(
+    callbacks: ChatStateCallbacks = {},
+    private readonly conversationIdentity?: { get(): string | null; set(id: string | null): void },
+    /** The single owner of foreground turn state; presentation only derives from it. */
+    private readonly turnActivity: TurnActivity = NO_TURN_ACTIVITY,
+    private readonly sessionAttention = new SessionAttention(),
+  ) {
     this.state = createInitialState();
     this._callbacks = callbacks;
+    this.subscriptions.push(turnActivity.subscribe(() => this.#onTurnActivityChanged()));
+    this.subscriptions.push(sessionAttention.subscribe(() => {
+      this._callbacks.onAttentionChanged?.(sessionAttention.attention);
+      this.#notifyActivity();
+    }));
   }
 
-  get callbacks(): ChatStateCallbacks {
-    return this._callbacks;
-  }
-
-  set callbacks(value: ChatStateCallbacks) {
-    this._callbacks = value;
+  /** A private response cursor for concurrently rendered output; it reads this session's attention, never a copy. */
+  createResponseState(callbacks: ChatStateCallbacks): ChatState {
+    return new ChatState(callbacks, undefined, NO_TURN_ACTIVITY, this.sessionAttention);
   }
 
   // ============================================
@@ -81,17 +90,23 @@ export class ChatState {
 
   set messages(value: ChatMessage[]) {
     this.state.messages = value;
-    this._callbacks.onMessagesChanged?.();
+    this.#resetActivity();
+  }
+
+  get lastMessage(): ChatMessage | null {
+    return this.state.messages.at(-1) ?? null;
   }
 
   addMessage(msg: ChatMessage): void {
     this.state.messages.push(msg);
-    this._callbacks.onMessagesChanged?.();
+    // A new response shell keeps the submitted prompt visible until output arrives.
+    if (msg.role === 'user') this.recordActivity({ kind: 'user', text: msg.displayContent ?? msg.content });
+    else if (this.#activity?.kind !== 'user') this.#resetActivity();
   }
 
   clearMessages(): void {
     this.state.messages = [];
-    this._callbacks.onMessagesChanged?.();
+    this.#resetActivity();
   }
 
   truncateAt(messageId: string): number {
@@ -99,72 +114,95 @@ export class ChatState {
     if (idx === -1) return 0;
     const removed = this.state.messages.length - idx;
     this.state.messages = this.state.messages.slice(0, idx);
-    this._callbacks.onMessagesChanged?.();
+    this.#resetActivity();
     return removed;
+  }
+
+  // ============================================
+  // Runtime-only Activity
+  // ============================================
+
+  get activity(): ChatActivity | null {
+    return this.#activity;
+  }
+
+  recordActivity(activity: ChatActivity): void {
+    this.#activity = activity;
+    this.#notifyActivity();
+  }
+
+  /** Label of the visible waiting indicator, so other presentations can mirror it. */
+  get waitingStatus(): string | null {
+    return this.#waitingStatus;
+  }
+
+  set waitingStatus(value: string | null) {
+    if (value === this.#waitingStatus) return;
+    this.#waitingStatus = value;
+    this.#notifyActivity();
+  }
+
+  /** Listeners must stay cheap; they run for every recorded chunk. */
+  subscribeActivity(listener: () => void): () => void {
+    this.#activityListeners.add(listener);
+    return () => {
+      this.#activityListeners.delete(listener);
+    };
   }
 
   // ============================================
   // Streaming Control
   // ============================================
 
+  /** Derived from the turn owner: a response is admitted and not yet settled. */
   get isStreaming(): boolean {
-    return this.state.isStreaming;
-  }
-
-  set isStreaming(value: boolean) {
-    this.state.isStreaming = value;
-    this._callbacks.onStreamingStateChanged?.(value);
+    return this.turnActivity.isInFlight;
   }
 
   get cancelRequested(): boolean {
-    return this.state.cancelRequested;
-  }
-
-  set cancelRequested(value: boolean) {
-    this.state.cancelRequested = value;
-    this._callbacks.onCancellationChanged?.();
+    return this.turnActivity.cancelRequested;
   }
 
   get streamGeneration(): number {
-    return this.state.streamGeneration;
-  }
-
-  bumpStreamGeneration(): number {
-    this.state.streamGeneration += 1;
-    return this.state.streamGeneration;
-  }
-
-  get isCreatingConversation(): boolean {
-    return this.state.isCreatingConversation;
-  }
-
-  set isCreatingConversation(value: boolean) {
-    this.state.isCreatingConversation = value;
-  }
-
-  get isSwitchingConversation(): boolean {
-    return this.state.isSwitchingConversation;
-  }
-
-  set isSwitchingConversation(value: boolean) {
-    this.state.isSwitchingConversation = value;
+    return this.turnActivity.streamGeneration;
   }
 
   get isRewinding(): boolean {
     return this.state.isRewinding;
   }
 
-  set isRewinding(value: boolean) {
-    this.state.isRewinding = value;
-    this._callbacks.onRewindingStateChanged?.(value);
+  /** ConversationController is the only writer of navigation transition state. */
+  claimTransitionWriter(): (key: 'isRewinding', value: boolean) => void {
+    if (this.#transitionWriterClaimed) throw new Error('Conversation transitions already have an owner.');
+    this.#transitionWriterClaimed = true;
+    return (key, value) => {
+      this.state[key] = value;
+      if (key === 'isRewinding') this._callbacks.onRewindingStateChanged?.(value);
+    };
   }
 
+  /** Local tab state is ahead of persisted conversation metadata. */
   get hasPendingConversationSave(): boolean {
-    return this.state.hasPendingConversationSave;
+    return this.#conversationRevision !== this.#savedConversationRevision;
   }
 
-  set hasPendingConversationSave(value: boolean) {
-    this.state.hasPendingConversationSave = value;
+  markConversationDirty(): void {
+    this.#conversationRevision += 1;
+  }
+
+  /** The revision a save's snapshot covers; capture it before reading the state to write. */
+  get conversationRevision(): number {
+    return this.#conversationRevision;
+  }
+
+  /** Clears pending changes up to `revision`; later changes stay pending for the next save. */
+  markConversationSaved(revision: number): void {
+    this.#savedConversationRevision = Math.max(this.#savedConversationRevision, revision);
+  }
+
+  /** The tab state now matches storage, such as after loading or resetting it. */
+  discardPendingConversationSave(): void {
+    this.#savedConversationRevision = this.#conversationRevision;
   }
 
   // ============================================
@@ -172,11 +210,12 @@ export class ChatState {
   // ============================================
 
   get currentConversationId(): string | null {
-    return this.state.currentConversationId;
+    return this.conversationIdentity ? this.conversationIdentity.get() : this.state.currentConversationId;
   }
 
   set currentConversationId(value: string | null) {
-    this.state.currentConversationId = value;
+    if (this.conversationIdentity) this.conversationIdentity.set(value);
+    else this.state.currentConversationId = value;
     this._callbacks.onConversationChanged?.(value);
   }
 
@@ -188,8 +227,11 @@ export class ChatState {
     return this.state.queuedMessage;
   }
 
-  set queuedMessage(value: QueuedMessage | null) {
-    this.state.queuedMessage = value;
+  /** The tab's turn queue is the single writer; a second claim is a wiring error. */
+  claimQueuedMessageWriter(): (value: QueuedMessage | null) => void {
+    if (this.#queuedMessageClaimed) throw new Error('The queued message already has an owner.');
+    this.#queuedMessageClaimed = true;
+    return value => { this.state.queuedMessage = value; };
   }
 
   // ============================================
@@ -213,11 +255,19 @@ export class ChatState {
   }
 
   get currentTextContent(): string {
-    return this.state.currentTextContent;
+    return this.response.text;
   }
 
   set currentTextContent(value: string) {
-    this.state.currentTextContent = value;
+    this.response.text = value;
+  }
+
+  get currentThinkingBlock(): StreamingThinkingBlock | null {
+    return this.response.thinking;
+  }
+
+  set currentThinkingBlock(value: StreamingThinkingBlock | null) {
+    this.response.thinking = value;
   }
 
   get currentThinkingState(): ThinkingBlockState | null {
@@ -228,29 +278,12 @@ export class ChatState {
     this.state.currentThinkingState = value;
   }
 
-  get thinkingEl(): HTMLElement | null {
-    return this.state.thinkingEl;
-  }
-
-  set thinkingEl(value: HTMLElement | null) {
-    this.state.thinkingEl = value;
-  }
-
   get queueIndicatorEl(): HTMLElement | null {
     return this.state.queueIndicatorEl;
   }
 
   set queueIndicatorEl(value: HTMLElement | null) {
     this.state.queueIndicatorEl = value;
-  }
-
-  get thinkingIndicatorTimeout(): number | null {
-    return this.state.thinkingIndicatorTimeout;
-  }
-
-  set thinkingIndicatorTimeout(value: number | null) {
-    this.state.thinkingIndicatorTimeout = value;
-    this.thinkingIndicatorTimeoutWindow = value === null ? null : this.getDefaultTimerWindow();
   }
 
   // ============================================
@@ -282,253 +315,81 @@ export class ChatState {
     this._callbacks.onUsageChanged?.(value);
   }
 
-  get ignoreUsageUpdates(): boolean {
-    return this.state.ignoreUsageUpdates;
-  }
-
-  set ignoreUsageUpdates(value: boolean) {
-    this.state.ignoreUsageUpdates = value;
-  }
-
-  // ============================================
-  // Current Todos (for persistent bottom panel)
-  // ============================================
-
-  get currentTodos(): TodoItem[] | null {
-    return this.state.currentTodos ? [...this.state.currentTodos] : null;
-  }
-
-  set currentTodos(value: TodoItem[] | null) {
-    // Normalize empty arrays to null for consistency
-    const normalizedValue = (value && value.length > 0) ? value : null;
-    this.state.currentTodos = normalizedValue;
-    this._callbacks.onTodosChanged?.(normalizedValue);
+  reportUsage(next: UsageInfo): void {
+    this.usage = mergeReportedUsage(this.usage, next);
   }
 
   // ============================================
   // Runtime-only Attention State
   // ============================================
 
-  get attention(): TabAttention {
-    return this.state.attention;
-  }
-
-  get requiresAction(): boolean {
-    return this.state.attention?.kind === 'action-required';
-  }
-
-  beginActionRequired(interactionId: string): void {
-    if (this.pendingActionIds.has(interactionId)) return;
-
-    this.pendingActionIds.add(interactionId);
-    if (this.state.attention?.kind === 'review' && this.pendingReview === null) {
-      this.pendingReview = {
-        outcome: this.state.attention.outcome,
-        since: this.state.attention.since,
-      };
-    }
-    if (!this.requiresAction) {
-      this.setAttention({ kind: 'action-required', since: Date.now() });
-    }
-  }
-
-  endActionRequired(interactionId: string): void {
-    if (!this.pendingActionIds.delete(interactionId)) return;
-    if (this.pendingActionIds.size === 0 && this.requiresAction) {
-      const review = this.pendingReview;
-      this.pendingReview = null;
-      this.setAttention(review === null
-        ? null
-        : { kind: 'review', ...review });
-    }
-  }
-
-  markReviewRequired(outcome: TabReviewOutcome = 'completed'): void {
-    if (this.state.attention?.kind === 'review') {
-      if (this.state.attention.outcome === 'error' || outcome === 'completed') return;
-      this.setAttention({
-        kind: 'review',
-        outcome: 'error',
-        since: this.state.attention.since,
-      });
-      return;
-    }
-    if (this.requiresAction) {
-      if (this.pendingReview === null) {
-        this.pendingReview = { outcome, since: Date.now() };
-      } else if (outcome === 'error') {
-        this.pendingReview.outcome = 'error';
-      }
-      return;
-    }
-    this.setAttention({ kind: 'review', outcome, since: Date.now() });
-  }
-
-  acknowledgeReview(): void {
-    this.pendingReview = null;
-    if (this.state.attention?.kind === 'review') {
-      this.setAttention(null);
-    }
-  }
-
-  clearAttention(): void {
-    this.pendingActionIds.clear();
-    this.pendingReview = null;
-    this.setAttention(null);
-  }
-
-  // ============================================
-  // Auto-Scroll Control
-  // ============================================
-
-  get autoScrollEnabled(): boolean {
-    return this.state.autoScrollEnabled;
-  }
-
-  set autoScrollEnabled(value: boolean) {
-    const changed = this.state.autoScrollEnabled !== value;
-    this.state.autoScrollEnabled = value;
-    if (changed) {
-      this._callbacks.onAutoScrollChanged?.(value);
-    }
-  }
+  get attention(): TabAttention { return this.sessionAttention.attention; }
+  get requiresAction(): boolean { return this.sessionAttention.requiresAction; }
+  get reviewEpoch(): number { return this.sessionAttention.reviewEpoch; }
+  setActionRequired(required: boolean): void { this.sessionAttention.setActionRequired(required); }
+  markReviewRequired(outcome: TabReviewOutcome = 'completed'): void { this.sessionAttention.markReviewRequired(outcome); }
+  acknowledgeReview(): void { this.sessionAttention.acknowledgeReview(); }
 
   // ============================================
   // Response Timer State
   // ============================================
 
   get responseStartTime(): number | null {
-    return this.state.responseStartTime;
+    return this.response.startedAt;
   }
 
   set responseStartTime(value: number | null) {
-    this.state.responseStartTime = value;
-  }
-
-  get flavorTimerInterval(): number | null {
-    return this.state.flavorTimerInterval;
-  }
-
-  set flavorTimerInterval(value: number | null) {
-    this.state.flavorTimerInterval = value;
-    this.flavorTimerIntervalWindow = value === null ? null : this.getDefaultTimerWindow();
-  }
-
-  get pendingNewSessionPlan(): string | null {
-    return this.state.pendingNewSessionPlan;
-  }
-
-  set pendingNewSessionPlan(value: string | null) {
-    this.state.pendingNewSessionPlan = value;
-  }
-
-  get planFilePath(): string | null {
-    return this.state.planFilePath;
-  }
-
-  set planFilePath(value: string | null) {
-    this.state.planFilePath = value;
-  }
-
-  get prePlanPermissionMode(): string | null {
-    return this.state.prePlanPermissionMode;
-  }
-
-  set prePlanPermissionMode(value: string | null) {
-    this.state.prePlanPermissionMode = value;
+    this.response.startedAt = value;
   }
 
   // ============================================
   // Reset Methods
   // ============================================
 
-  setThinkingIndicatorTimeout(value: number | null, ownerWindow: Window | null): void {
-    this.state.thinkingIndicatorTimeout = value;
-    this.thinkingIndicatorTimeoutWindow = value === null ? null : ownerWindow;
+  dispose(): void {
+    this.detachPresentation();
+    for (const unsubscribe of this.subscriptions.splice(0)) unsubscribe();
+    this.#activityListeners.clear();
   }
 
-  clearThinkingIndicatorTimeout(fallbackWindow: Window | null = null): void {
-    if (this.state.thinkingIndicatorTimeout) {
-      const ownerWindow = this.thinkingIndicatorTimeoutWindow ?? fallbackWindow ?? this.getDefaultTimerWindow();
-      ownerWindow?.clearTimeout(this.state.thinkingIndicatorTimeout);
-      this.state.thinkingIndicatorTimeout = null;
-      this.thinkingIndicatorTimeoutWindow = null;
-    }
+  /** Releases the current view without ending or discarding an open response. */
+  detachPresentation(): void {
+    cleanupThinkingBlock(this.currentThinkingState);
+    this.currentContentEl = null;
+    this.currentTextEl = null;
+    this.currentThinkingState = null;
+    this.queueIndicatorEl = null;
+    this.toolCallElements.clear();
+    this.writeEditStates.clear();
+    this.pendingTools.clear();
   }
 
-  setFlavorTimerInterval(value: number | null, ownerWindow: Window | null): void {
-    this.state.flavorTimerInterval = value;
-    this.flavorTimerIntervalWindow = value === null ? null : ownerWindow;
+  resetStreamingPresentation(): void {
+    this.response.reset();
+    cleanupThinkingBlock(this.currentThinkingState);
+    this.currentContentEl = null;
+    this.currentTextEl = null;
+    this.currentTextContent = '';
+    this.currentThinkingBlock = null;
+    this.currentThinkingState = null;
+    this.responseStartTime = null;
   }
 
-  clearFlavorTimerInterval(): void {
-    if (this.state.flavorTimerInterval) {
-      const ownerWindow = this.flavorTimerIntervalWindow ?? this.getDefaultTimerWindow();
-      ownerWindow?.clearInterval(this.state.flavorTimerInterval);
-      this.state.flavorTimerInterval = null;
-      this.flavorTimerIntervalWindow = null;
-    }
+  #onTurnActivityChanged(): void {
+    const isStreaming = this.isStreaming;
+    if (isStreaming === this.#wasStreaming) return;
+    this.#wasStreaming = isStreaming;
+    this._callbacks.onStreamingStateChanged?.(isStreaming);
+    this.#notifyActivity();
   }
 
-  resetStreamingState(): void {
-    this.state.currentContentEl = null;
-    this.state.currentTextEl = null;
-    this.state.currentTextContent = '';
-    this.state.currentThinkingState = null;
-    this.state.isStreaming = false;
-    this.state.cancelRequested = false;
-    this._callbacks.onCancellationChanged?.();
-    // Clear thinking indicator timeout
-    this.clearThinkingIndicatorTimeout();
-    // Clear response timer
-    this.clearFlavorTimerInterval();
-    this.state.responseStartTime = null;
+  #resetActivity(): void {
+    this.#activity = null;
+    this.#notifyActivity();
   }
 
-  clearMaps(): void {
-    this.state.toolCallElements.clear();
-    this.state.writeEditStates.clear();
-    this.state.pendingTools.clear();
+  #notifyActivity(): void {
+    for (const listener of this.#activityListeners) listener();
   }
 
-  resetForNewConversation(): void {
-    this.clearMessages();
-    this.resetStreamingState();
-    this.clearMaps();
-    this.state.queuedMessage = null;
-    this.usage = null;
-    this.currentTodos = null;
-    this.clearAttention();
-    this.autoScrollEnabled = true;
-  }
-
-  getPersistedMessages(): ChatMessage[] {
-    // Return messages as-is - image data is single source of truth
-    return this.state.messages;
-  }
-
-  private getDefaultTimerWindow(): Window | null {
-    return typeof window === 'undefined' ? null : window;
-  }
-
-  private setAttention(attention: TabAttention): void {
-    const current = this.state.attention;
-    if (
-      current === attention
-      || (current !== null
-        && attention !== null
-        && current.kind === attention.kind
-        && current.since === attention.since
-        && (current.kind !== 'review'
-          || attention.kind !== 'review'
-          || current.outcome === attention.outcome))
-    ) {
-      return;
-    }
-
-    this.state.attention = attention;
-    this._callbacks.onAttentionChanged?.(attention);
-  }
 }
-
-export { createInitialState };

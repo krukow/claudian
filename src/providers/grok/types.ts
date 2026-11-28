@@ -1,6 +1,8 @@
 import * as path from 'path';
 
 export interface GrokProviderState {
+  historySessionId?: string;
+  historyResumeAt?: string;
   forkSource?: GrokForkSource;
   forkSourceSessionDirectory?: string;
   nativeConversationContextEstablished?: boolean;
@@ -26,6 +28,8 @@ export function parseGrokProviderState(value: unknown): GrokProviderState {
     : undefined;
   const sessionDirectory = parseAbsolutePath(record.sessionDirectory);
   return {
+    ...(normalizeOpaqueString(record.historySessionId) ? { historySessionId: normalizeOpaqueString(record.historySessionId) } : {}),
+    ...(normalizeOpaqueString(record.historyResumeAt) ? { historyResumeAt: normalizeOpaqueString(record.historyResumeAt) } : {}),
     ...(forkSource ? { forkSource } : {}),
     ...(forkSourceSessionDirectory ? { forkSourceSessionDirectory } : {}),
     ...(nativeConversationContextEstablished !== undefined
@@ -33,12 +37,6 @@ export function parseGrokProviderState(value: unknown): GrokProviderState {
       : {}),
     ...(sessionDirectory ? { sessionDirectory } : {}),
   };
-}
-
-export function buildGrokProviderState(
-  sessionDirectory?: string | null,
-): GrokProviderState | undefined {
-  return buildPersistedGrokProviderState({ sessionDirectory: sessionDirectory ?? undefined });
 }
 
 export function buildPersistedGrokProviderState(

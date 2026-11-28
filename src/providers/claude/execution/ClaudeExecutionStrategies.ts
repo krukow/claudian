@@ -3,34 +3,44 @@ import type {
   Query,
   SDKMessage,
   SDKUserMessage,
+  SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-import { loadClaudeAgentQuery } from '../loadClaudeAgentSdk';
-import { runColdStartQuery } from '../runtime/claudeColdStartQuery';
+import { createSessionToolMCPServer, SESSION_TOOL_MCP_SERVER_NAME } from '@/core/session-tools/sessionToolMCP';
+import type { SessionToolCallHandler } from '@/core/session-tools/sessionToolSpecs';
+
+import { loadClaudeAgentQuery } from '../loadClaudeAgentSDK';
 import { MessageChannel } from '../runtime/ClaudeMessageChannel';
-import { buildClaudeSDKUserMessage } from '../runtime/ClaudeUserMessageFactory';
+import {
+  buildClaudeSDKUserMessage,
+  type ClaudeSDKUserMessage,
+} from '../runtime/ClaudeUserMessageFactory';
 import type { ClaudeEncodedExecutionRequest } from './ClaudeExecutionRequestEncoder';
+import { type ClaudeSteerDelivery, ClaudeTurnInputs } from './ClaudeTurnInputs';
+
+export interface ClaudeCommandUpdate {
+  readonly commands?: SlashCommand[];
+  readonly skills?: readonly string[];
+}
 
 export interface ClaudeExecutionStrategySink {
   readonly sessionInstanceId: string;
+  getSessionToolHandler(signal: AbortSignal): SessionToolCallHandler | undefined;
   getProviderSessionId(): string | null;
-  setPendingNativeUserMessageId(
-    nativeUserMessageId: string,
-    queryToken: number,
-  ): void;
+  assertModelAvailable(model: string): void;
+  bindNativeTurnInputs(inputs: ClaudeTurnInputs, queryToken: number): void;
   markNativeTurnHandedOff(queryToken: number): void;
   handleNativeMessage(message: SDKMessage, queryToken: number): Promise<void>;
   handleNativeFailure(error: unknown, queryToken: number): void;
   handleNativeEnd(queryToken: number): void;
   releaseNativeTurnFence(queryToken: number): void;
   handleNativeQueryOpened(query: Query): void;
-  handleNativeQueryClosed(query: Query): void;
-  handleAuthoritativeContextWindow(
-    query: Query,
-    model: string,
-    contextWindow: number,
-  ): void;
-  publishCommands(query: Query, queryToken: number): void;
+  /** `endFollows`: the strategy reports this query's end or failure next; otherwise nothing more will. */
+  handleNativeQueryClosed(query: Query, closure: { endFollows: boolean }): void;
+  /** Init supplies skill names; `commands_changed` supplies commands. */
+  publishCommands(query: Query, update: ClaudeCommandUpdate): void;
+  publishCatalog(query: Query): void;
 }
 
 export interface ClaudeExecutionStrategy {
@@ -38,8 +48,12 @@ export interface ClaudeExecutionStrategy {
     request: ClaudeEncodedExecutionRequest,
     queryToken: number,
   ): Promise<void>;
+  /**
+   * Hands a steer to the live native turn for `queryToken`; its turn inputs
+   * settle `delivery`. Returns false only when nothing was handed off.
+   */
+  steerTurn(message: ClaudeSDKUserMessage, queryToken: number, delivery: ClaudeSteerDelivery): boolean;
   cancel(queryToken: number | null, nativeTurnHandedOff: boolean): void;
-  setMode(mode: Parameters<Query['setPermissionMode']>[0]): Promise<boolean>;
   getRewindQuery(): Query | null;
   ensureReadyForRewind(
     request: ClaudeEncodedExecutionRequest,
@@ -53,34 +67,37 @@ type PersistentNativeTurnOutcome =
   | { readonly type: 'failed'; readonly error: unknown };
 
 interface PersistentNativeTurn {
+  readonly inputs: ClaudeTurnInputs;
   readonly query: Query;
   readonly queryToken: number;
   readonly completion: Promise<PersistentNativeTurnOutcome>;
   settle(outcome: PersistentNativeTurnOutcome): void;
 }
 
+/** The open persistent query and what was opened with it; replaced or cleared as one. */
+interface LiveQuery {
+  readonly query: Query;
+  readonly channel: MessageChannel;
+  readonly abortController: AbortController;
+  /** The configuration the process runs with, updated as dynamic settings apply. */
+  config: ClaudeEncodedExecutionRequest;
+}
+
 export class ClaudePersistentExecutionStrategy
 implements ClaudeExecutionStrategy {
-  private query: Query | null = null;
-  private messageChannel: MessageChannel | null = null;
-  private abortController: AbortController | null = null;
+  #live: LiveQuery | null = null;
+  /** Outlives its query: disposal waits for the consumer to unwind. */
   private consumerPromise: Promise<void> | null = null;
-  private currentConfig: ClaudeEncodedExecutionRequest | null = null;
   private activeNativeTurn: PersistentNativeTurn | null = null;
-  private authoritativeContextWindow: {
-    readonly query: Query;
-    readonly model: string;
-    readonly contextWindow: number;
-  } | null = null;
-  private contextWindowDiscovery: {
-    readonly query: Query;
-    readonly model: string;
-    readonly promise: Promise<void>;
-  } | null = null;
   private preparingTurnToken: number | null = null;
+  private hasNonPersistentContext = false;
   private disposed = false;
 
   constructor(private readonly sink: ClaudeExecutionStrategySink) {}
+
+  private get query(): Query | null {
+    return this.#live?.query ?? null;
+  }
 
   async startTurn(
     request: ClaudeEncodedExecutionRequest,
@@ -90,7 +107,6 @@ implements ClaudeExecutionStrategy {
     const priorTurn = this.activeNativeTurn;
     if (priorTurn) {
       const outcome = await priorTurn.completion;
-      requestSignal?.throwIfAborted();
       if (outcome.type === 'failed') {
         throw outcome.error;
       }
@@ -99,33 +115,56 @@ implements ClaudeExecutionStrategy {
     requestSignal?.throwIfAborted();
     this.preparingTurnToken = queryToken;
     try {
-      await this.ensureQuery(request, queryToken);
+      await this.#ensureQuery(request, queryToken);
       requestSignal?.throwIfAborted();
-      if (!this.query || !this.messageChannel) {
-        throw new Error('Claude persistent query is unavailable');
+      if (!this.#live) {
+        throw new Error('Claude Code persistent query is unavailable');
       }
 
-      await this.applyDynamicUpdates(request);
+      await this.#applyDynamicUpdates(request);
       requestSignal?.throwIfAborted();
-      void this.refreshAuthoritativeContextWindow(request.model);
+      const live = this.#live;
+      if (!live) {
+        throw new Error('Claude Code persistent query is unavailable');
+      }
       const message = buildClaudeSDKUserMessage(
         request.prompt,
         this.sink.getProviderSessionId() ?? '',
         request.images,
       );
-      if (message.uuid) {
-        this.sink.setPendingNativeUserMessageId(message.uuid, queryToken);
-      }
-      requestSignal?.throwIfAborted();
-      const query = this.query;
-      this.messageChannel.enqueue(message);
-      this.activeNativeTurn = createPersistentNativeTurn(query, queryToken);
+      const inputs = new ClaudeTurnInputs(message.uuid);
+      this.sink.bindNativeTurnInputs(inputs, queryToken);
+      this.sink.assertModelAvailable(request.model);
+      live.channel.enqueue(message);
+      this.activeNativeTurn = createPersistentNativeTurn(live.query, queryToken, inputs);
+      this.hasNonPersistentContext ||= request.options.persistSession === false;
       this.sink.markNativeTurnHandedOff(queryToken);
     } finally {
       if (this.preparingTurnToken === queryToken) {
         this.preparingTurnToken = null;
       }
     }
+  }
+
+  steerTurn(message: ClaudeSDKUserMessage, queryToken: number, delivery: ClaudeSteerDelivery): boolean {
+    const nativeTurn = this.activeNativeTurn;
+    const live = this.#live;
+    if (
+      this.disposed
+      || !nativeTurn
+      || !live
+      || nativeTurn.queryToken !== queryToken
+      || nativeTurn.query !== live.query
+      || nativeTurn.inputs.settled
+      // Recalling a queued steer restarts the process, which non-persistent context cannot survive.
+      || this.hasNonPersistentContext
+    ) {
+      return false;
+    }
+    nativeTurn.inputs.addSteer(message.uuid, delivery);
+    // 'next' folds at the next native boundary; 'now' would abort the running tool.
+    live.channel.enqueue({ ...message, priority: 'next' });
+    return true;
   }
 
   cancel(
@@ -137,26 +176,24 @@ implements ClaudeExecutionStrategy {
       && queryToken !== null
       && this.preparingTurnToken === queryToken
     ) {
-      void this.closeCurrentQuery().catch(() => undefined);
+      void this.#closeCurrentQuery().catch(() => undefined);
       return;
     }
+    const nativeTurn = this.activeNativeTurn;
     if (
       nativeTurnHandedOff
       && (
         queryToken === null
-        || this.activeNativeTurn?.queryToken === queryToken
+        || nativeTurn?.queryToken === queryToken
       )
     ) {
+      if (nativeTurn?.inputs.hasUndeliveredSteers()) {
+        // Queued sends survive a native interrupt; ending the process recalls them.
+        void this.#closeCurrentQuery().catch(() => undefined);
+        return;
+      }
       void this.query?.interrupt().catch(() => undefined);
     }
-  }
-
-  async setMode(
-    mode: Parameters<Query['setPermissionMode']>[0],
-  ): Promise<boolean> {
-    if (!this.query) return false;
-    await this.query.setPermissionMode(mode);
-    return true;
   }
 
   getRewindQuery(): Query | null {
@@ -167,49 +204,48 @@ implements ClaudeExecutionStrategy {
     request: ClaudeEncodedExecutionRequest,
     queryToken: number,
   ): Promise<Query | null> {
-    await this.ensureQuery(request, queryToken);
+    await this.#ensureQuery(request, queryToken);
     return this.query;
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    const query = this.query;
-    this.messageChannel?.close();
-    this.abortController?.abort();
-    this.query = null;
-    this.messageChannel = null;
-    this.abortController = null;
-    this.authoritativeContextWindow = null;
-    this.contextWindowDiscovery = null;
+    const live = this.#live;
+    this.#live = null;
+    live?.channel.close();
+    live?.abortController.abort();
+    const query = live?.query;
     if (query) {
-      this.sink.handleNativeQueryClosed(query);
-      this.finishNativeTurn(query, {
+      this.sink.handleNativeQueryClosed(query, { endFollows: false });
+      this.#finishNativeTurn(query, {
         type: 'failed',
-        error: new Error('Claude persistent query was disposed.'),
+        error: new Error('Claude Code persistent query was disposed.'),
       });
       await query.interrupt().catch(() => undefined);
     }
     await this.consumerPromise?.catch(() => undefined);
     this.consumerPromise = null;
-    this.currentConfig = null;
   }
 
-  private async ensureQuery(
+  async #ensureQuery(
     request: ClaudeEncodedExecutionRequest,
     queryToken: number,
   ): Promise<void> {
     const requestSignal = request.options.abortController?.signal;
-    requestSignal?.throwIfAborted();
     if (this.disposed) {
-      throw new Error('Claude persistent strategy is disposed');
+      throw new Error('Claude Code persistent strategy is disposed');
     }
     if (
-      this.query
-      && this.currentConfig
-      && this.currentConfig.restartKey !== request.restartKey
+      this.hasNonPersistentContext
+      && this.#live?.config.restartKey !== request.restartKey
     ) {
-      await this.closeCurrentQuery();
+      throw new Error(
+        'This non-persistent Claude Code session cannot be restored after its configuration or process changes. Start a new request.',
+      );
+    }
+    if (this.#live && this.#live.config.restartKey !== request.restartKey) {
+      await this.#closeCurrentQuery();
       requestSignal?.throwIfAborted();
     }
     if (this.query) {
@@ -230,150 +266,99 @@ implements ClaudeExecutionStrategy {
       ...request.options,
       abortController,
     };
+    attachSessionTools(options, this.sink, abortController.signal);
     const query = agentQuery({
       prompt: messageChannel,
       options,
     });
-    this.abortController = abortController;
-    this.messageChannel = messageChannel;
-    this.query = query;
-    this.currentConfig = request;
-    this.authoritativeContextWindow = null;
-    this.contextWindowDiscovery = null;
+    this.#live = { abortController, channel: messageChannel, config: request, query };
     this.sink.handleNativeQueryOpened(query);
-    this.consumerPromise = this.consume(query, queryToken);
+    this.consumerPromise = this.#consume(query, queryToken);
   }
 
-  private async applyDynamicUpdates(
+  async #applyDynamicUpdates(
     request: ClaudeEncodedExecutionRequest,
   ): Promise<void> {
-    const query = this.query;
-    const current = this.currentConfig;
-    if (!query || !current) return;
+    const live = this.#live;
+    if (!live) return;
+    const { query } = live;
+    let current = live.config;
 
     if (request.model !== current.model) {
       await query.setModel(request.model);
-      if (this.query !== query || this.disposed) return;
+      if (this.#live !== live || this.disposed) return;
+      live.config = current = { ...current, model: request.model };
     }
-    if (request.effort !== current.effort) {
-      await query.applyFlagSettings({ effortLevel: request.effort });
-      if (this.query !== query || this.disposed) return;
+    const flagSettings: Parameters<Query['applyFlagSettings']>[0] = {
+      ...(request.effort !== current.effort
+        ? { effortLevel: request.effort }
+        : {}),
+      // null clears the flag layer so Claude Code's own setting applies again.
+      ...(request.outputStyle !== current.outputStyle
+        ? { outputStyle: request.outputStyle }
+        : {}),
+    };
+    if (Object.keys(flagSettings).length > 0) {
+      await query.applyFlagSettings(flagSettings);
+      if (this.#live !== live || this.disposed) return;
+      live.config = current = { ...current, effort: request.effort, outputStyle: request.outputStyle };
     }
     if (request.sdkPermissionMode !== current.sdkPermissionMode) {
       await query.setPermissionMode(request.sdkPermissionMode);
-      if (this.query !== query || this.disposed) return;
+      if (this.#live !== live || this.disposed) return;
     }
-    this.currentConfig = request;
+    live.config = request;
   }
 
-  private refreshAuthoritativeContextWindow(model: string): Promise<void> {
-    const query = this.query;
-    if (!query || typeof query.getContextUsage !== 'function') {
-      return Promise.resolve();
-    }
-    if (
-      this.authoritativeContextWindow?.query === query
-      && this.authoritativeContextWindow.model === model
-    ) {
-      return Promise.resolve();
-    }
-    if (
-      this.contextWindowDiscovery?.query === query
-      && this.contextWindowDiscovery.model === model
-    ) {
-      return this.contextWindowDiscovery.promise;
-    }
-
-    let request: ReturnType<Query['getContextUsage']>;
-    try {
-      request = query.getContextUsage();
-    } catch {
-      return Promise.resolve();
-    }
-    const promise = request
-      .then((contextUsage) => {
-        if (
-          this.query !== query
-          || this.currentConfig?.model !== model
-          || this.disposed
-        ) {
-          return;
-        }
-        const contextWindow = contextUsage.rawMaxTokens;
-        if (!isFinitePositiveNumber(contextWindow)) {
-          return;
-        }
-        this.authoritativeContextWindow = { query, model, contextWindow };
-        this.sink.handleAuthoritativeContextWindow(
-          query,
-          model,
-          contextWindow,
-        );
-      })
-      .catch(() => {
-        // Result model metadata remains the fallback when control discovery fails.
-      })
-      .finally(() => {
-        if (this.contextWindowDiscovery?.promise === promise) {
-          this.contextWindowDiscovery = null;
-        }
-      });
-    this.contextWindowDiscovery = { query, model, promise };
-    return promise;
-  }
-
-  private async consume(query: Query, queryToken: number): Promise<void> {
+  async #consume(query: Query, queryToken: number): Promise<void> {
     try {
       for await (const message of query) {
         if (this.query !== query || this.disposed) {
           return;
         }
         if (message.type === 'system' && message.subtype === 'init') {
-          this.sink.publishCommands(query, queryToken);
+          this.sink.publishCommands(query, { skills: message.skills });
+          this.sink.publishCatalog(query);
         }
-        const nativeTurn = this.getNativeTurn(query);
+        if (message.type === 'system' && message.subtype === 'commands_changed') {
+          this.sink.publishCommands(query, { commands: message.commands });
+        }
+        const nativeTurn = this.#getNativeTurn(query);
+        nativeTurn?.inputs.observe(message);
         await this.sink.handleNativeMessage(
           message,
           nativeTurn?.queryToken ?? queryToken,
         );
-        if (
-          message.type === 'system'
-          && message.subtype === 'init'
-          && message.session_id
-        ) {
-          this.messageChannel?.setSessionId(message.session_id);
-        }
-        if (message.type === 'result') {
-          this.messageChannel?.onTurnComplete();
-          this.finishNativeTurn(query, { type: 'completed' });
+        if (nativeTurn?.inputs.settled) {
+          this.#finishNativeTurn(query, { type: 'completed' });
         }
       }
       if (this.query === query && !this.disposed) {
-        const nativeTurn = this.getNativeTurn(query);
+        const nativeTurn = this.#getNativeTurn(query);
         const nativeTurnToken = nativeTurn?.queryToken ?? queryToken;
-        const error = new Error('Claude persistent query ended unexpectedly.');
-        this.detachCurrentQuery(query);
+        const error = new Error('Claude Code persistent query ended unexpectedly.');
+        this.#detachCurrentQuery(query, true);
         this.sink.handleNativeEnd(nativeTurnToken);
-        this.finishNativeTurn(query, { type: 'failed', error });
+        this.#finishNativeTurn(query, { type: 'failed', error });
       }
     } catch (error) {
       if (this.query === query && !this.disposed) {
-        const nativeTurn = this.getNativeTurn(query);
+        const nativeTurn = this.#getNativeTurn(query);
         const nativeTurnToken = nativeTurn?.queryToken ?? queryToken;
-        this.detachCurrentQuery(query);
+        this.#detachCurrentQuery(query, true);
         this.sink.handleNativeFailure(error, nativeTurnToken);
-        this.finishNativeTurn(query, { type: 'failed', error });
+        this.#finishNativeTurn(query, { type: 'failed', error });
       }
     }
   }
 
-  private async closeCurrentQuery(): Promise<void> {
+  async #closeCurrentQuery(): Promise<void> {
     const query = this.query;
     if (query) {
-      this.detachCurrentQuery(query);
-      this.finishNativeTurn(query, {
+      this.#detachCurrentQuery(query, false);
+      this.#finishNativeTurn(query, {
         type: 'failed',
-        error: new Error('Claude persistent query was replaced.'),
+        error: new Error('Claude Code persistent query was replaced.'),
       });
     }
     if (query) {
@@ -381,33 +366,29 @@ implements ClaudeExecutionStrategy {
     }
   }
 
-  private getNativeTurn(query: Query): PersistentNativeTurn | null {
+  #getNativeTurn(query: Query): PersistentNativeTurn | null {
     return this.activeNativeTurn?.query === query
       ? this.activeNativeTurn
       : null;
   }
 
-  private finishNativeTurn(
+  #finishNativeTurn(
     query: Query,
     outcome: PersistentNativeTurnOutcome,
   ): void {
-    const nativeTurn = this.getNativeTurn(query);
+    const nativeTurn = this.#getNativeTurn(query);
     if (!nativeTurn) return;
     this.activeNativeTurn = null;
     nativeTurn.settle(outcome);
   }
 
-  private detachCurrentQuery(query: Query): void {
-    if (this.query !== query) return;
-    this.messageChannel?.close();
-    this.abortController?.abort();
-    this.query = null;
-    this.messageChannel = null;
-    this.abortController = null;
-    this.currentConfig = null;
-    this.authoritativeContextWindow = null;
-    this.contextWindowDiscovery = null;
-    this.sink.handleNativeQueryClosed(query);
+  #detachCurrentQuery(query: Query, endFollows: boolean): void {
+    const live = this.#live;
+    if (live?.query !== query) return;
+    this.#live = null;
+    live.channel.close();
+    live.abortController.abort();
+    this.sink.handleNativeQueryClosed(query, { endFollows });
   }
 }
 
@@ -426,17 +407,17 @@ implements ClaudeExecutionStrategy {
   ): Promise<void> {
     const turn = this.turnBarrier
       .catch(() => undefined)
-      .then(() => this.runTurn(request, queryToken));
+      .then(() => this.#runTurn(request, queryToken));
     this.turnBarrier = turn;
     await turn;
   }
 
-  private async runTurn(
+  async #runTurn(
     request: ClaudeEncodedExecutionRequest,
     queryToken: number,
   ): Promise<void> {
     if (this.disposed) {
-      throw new Error('Claude ephemeral strategy is disposed');
+      throw new Error('Claude Code ephemeral strategy is disposed');
     }
     const abortController = request.options.abortController
       ?? new AbortController();
@@ -449,40 +430,33 @@ implements ClaudeExecutionStrategy {
       this.sink.getProviderSessionId() ?? '',
       request.images,
     );
-    if (message.uuid) {
-      this.sink.setPendingNativeUserMessageId(message.uuid, queryToken);
-    }
+    const inputs = new ClaudeTurnInputs(message.uuid);
+    this.sink.bindNativeTurnInputs(inputs, queryToken);
     const prompt = toSingleMessagePrompt(message);
     this.activeAbortController = abortController;
     let query: Query | null = null;
     try {
-      await runColdStartQuery({
-        options,
-        prompt,
-        stopAfterResult: true,
-        onQuery: (openedQuery) => {
-          query = openedQuery;
-          this.activeQuery = openedQuery;
-          this.sink.handleNativeQueryOpened(openedQuery);
-          this.sink.markNativeTurnHandedOff(queryToken);
-        },
-        onMessage: async (message) => {
-          if (
-            !query
-            || this.activeQuery !== query
-            || this.disposed
-          ) {
-            return;
-          }
-          if (
-            message.type === 'system'
-            && message.subtype === 'init'
-          ) {
-            this.sink.publishCommands(query, queryToken);
-          }
-          await this.sink.handleNativeMessage(message, queryToken);
-        },
-      });
+      const agentQuery = await loadClaudeAgentQuery();
+      abortController.signal.throwIfAborted();
+      this.sink.assertModelAvailable(request.model);
+      attachSessionTools(options, this.sink, abortController.signal);
+      query = agentQuery({ options, prompt });
+      this.activeQuery = query;
+      this.sink.handleNativeQueryOpened(query);
+      this.sink.markNativeTurnHandedOff(queryToken);
+      for await (const message of query) {
+        if (this.activeQuery !== query || this.disposed) break;
+        if (message.type === 'system' && message.subtype === 'init') {
+          this.sink.publishCommands(query, { skills: message.skills });
+          this.sink.publishCatalog(query);
+        }
+        if (message.type === 'system' && message.subtype === 'commands_changed') {
+          this.sink.publishCommands(query, { commands: message.commands });
+        }
+        inputs.observe(message);
+        await this.sink.handleNativeMessage(message, queryToken);
+        if (message.type === 'result') break;
+      }
     } catch (error) {
       if (
         (!query || this.activeQuery === query)
@@ -493,7 +467,7 @@ implements ClaudeExecutionStrategy {
     } finally {
       if (!query || this.activeQuery === query) {
         if (query) {
-          this.sink.handleNativeQueryClosed(query);
+          this.sink.handleNativeQueryClosed(query, { endFollows: false });
         }
         this.activeQuery = null;
         this.activeAbortController = null;
@@ -502,16 +476,17 @@ implements ClaudeExecutionStrategy {
     }
   }
 
+  steerTurn(): boolean {
+    // A single-message prompt closes native input after its first send.
+    return false;
+  }
+
   cancel(
     _queryToken: number | null,
     _nativeTurnHandedOff: boolean,
   ): void {
     this.activeAbortController?.abort();
     void this.activeQuery?.interrupt().catch(() => undefined);
-  }
-
-  setMode(): Promise<boolean> {
-    return Promise.resolve(false);
   }
 
   getRewindQuery(): Query | null {
@@ -530,15 +505,11 @@ implements ClaudeExecutionStrategy {
     this.activeAbortController = null;
     this.activeQuery = null;
     if (query) {
-      this.sink.handleNativeQueryClosed(query);
+      this.sink.handleNativeQueryClosed(query, { endFollows: false });
       await query.interrupt().catch(() => undefined);
     }
     await this.turnBarrier.catch(() => undefined);
   }
-}
-
-function isFinitePositiveNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
 async function* toSingleMessagePrompt(
@@ -550,6 +521,7 @@ async function* toSingleMessagePrompt(
 function createPersistentNativeTurn(
   query: Query,
   queryToken: number,
+  inputs: ClaudeTurnInputs,
 ): PersistentNativeTurn {
   let resolve!: (outcome: PersistentNativeTurnOutcome) => void;
   const completion = new Promise<PersistentNativeTurnOutcome>(
@@ -557,15 +529,28 @@ function createPersistentNativeTurn(
       resolve = innerResolve;
     },
   );
-  let settled = false;
   return {
     query,
     queryToken,
+    inputs,
     completion,
-    settle: (outcome) => {
-      if (settled) return;
-      settled = true;
-      resolve(outcome);
-    },
+    settle: resolve,
+  };
+}
+
+/** Construct at query launch: an SDK server instance belongs to one transport. */
+function attachSessionTools(options: Options, sink: ClaudeExecutionStrategySink, signal: AbortSignal): void {
+  const handler = sink.getSessionToolHandler(signal);
+  if (!handler) return;
+  options.mcpServers = {
+    ...options.mcpServers,
+    [SESSION_TOOL_MCP_SERVER_NAME]: {
+      type: 'sdk',
+      name: SESSION_TOOL_MCP_SERVER_NAME,
+      instance: createSessionToolMCPServer(handler) as unknown as McpServer,
+      timeout: 60_000,
+      // Supported by the pinned SDK runtime, but not yet by its public type.
+      disableAutoBackground: true,
+    } as NonNullable<Options['mcpServers']>[string],
   };
 }

@@ -1,4 +1,30 @@
-export type ComposerInputElement = HTMLInputElement | HTMLTextAreaElement;
+import type { ProviderCommandKind } from '@/core/providers/commands/ProviderCommandEntry';
+
+/** Text/caret contract shared by native inputs and the Main Chat rich editor. */
+export interface ComposerInputElement extends HTMLElement {
+  value: string;
+  selectionStart: number | null;
+  selectionEnd: number | null;
+  placeholder: string;
+  replaceText?: (from: number, to: number, text: string) => void;
+  /** Whether an IME composition owns the input, from `compositionstart` until `compositionend`. */
+  isComposing?: () => boolean;
+  /** Transient placeholder presentation, never part of value or undo history. */
+  setGhostText?: (text: string | null) => void;
+  /** Lets an input present completed command and skill tokens; setting it again re-resolves them. */
+  setCommandResolver?: (resolver: ComposerCommandResolver | null) => void;
+  /** Completed chips are not editable completion queries. */
+  isChipRange?: (from: number, to: number) => boolean;
+  /**
+   * Whether the collapsed caret is on the first (`up`) or last (`down`) rendered row, counting soft
+   * wraps. Null when the input cannot measure its layout.
+   */
+  isCaretOnEdgeRow?: (direction: 'up' | 'down') => boolean | null;
+  /** Element currently exposed as the textbox; popup relationships belong on it. Defaults to the input itself. */
+  getAccessibleTextbox?: () => HTMLElement;
+}
+
+export type ComposerCommandResolver = (token: string, atInputStart: boolean) => ProviderCommandKind | null;
 
 export interface ComposerTriggerMatch {
   readonly atInputStart: boolean;
@@ -6,6 +32,12 @@ export interface ComposerTriggerMatch {
   readonly query: string;
   readonly start: number;
   readonly trigger: string;
+}
+
+/** Half-open character range of the typed query within a displayed text. */
+export interface ComposerTextMatch {
+  readonly start: number;
+  readonly end: number;
 }
 
 export interface ComposerDropdownValueItem {
@@ -16,23 +48,11 @@ export interface ComposerDropdownValueItem {
   readonly id: string;
   readonly kind: 'value';
   readonly label: string;
+  readonly labelMatch?: ComposerTextMatch;
+  /** Secondary name shown in parentheses after the label, such as the alias the query matched. */
+  readonly labelNote?: { readonly text: string; readonly match?: ComposerTextMatch };
   readonly replacement: string;
   readonly value?: unknown;
-}
-
-export interface ComposerDropdownFolderItem {
-  readonly className?: string;
-  readonly detail?: string;
-  readonly disabled?: boolean;
-  readonly icon?: string;
-  readonly id: string;
-  readonly inputPrefix?: string;
-  readonly kind: 'folder';
-  readonly label: string;
-  load(
-    query: string,
-    signal: AbortSignal,
-  ): Promise<readonly ComposerDropdownItem[]> | readonly ComposerDropdownItem[];
 }
 
 export interface ComposerDropdownStatusItem {
@@ -46,7 +66,6 @@ export interface ComposerDropdownStatusItem {
 
 export type ComposerDropdownItem =
   | ComposerDropdownValueItem
-  | ComposerDropdownFolderItem
   | ComposerDropdownStatusItem;
 
 export type ComposerSelectionAction =
@@ -58,12 +77,12 @@ export type ComposerSelectionAction =
   | {
     readonly kind: 'replace';
     readonly text: string;
-    readonly onApplied?: () => void;
   };
 
 export interface ComposerDropdownSource {
   readonly id: string;
-  readonly inputLoadPolicy?: 'debounced' | 'immediate';
+  onOpen?(): void;
+  onClose?(): void;
   load(
     match: ComposerTriggerMatch,
     signal: AbortSignal,

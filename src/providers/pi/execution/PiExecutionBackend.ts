@@ -3,25 +3,22 @@ import type {
   ProviderExecutionSession,
   ProviderSessionConfig,
 } from '../../../core/execution';
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
-import type { PiWorkspaceServices } from '../app/PiWorkspaceServices';
+import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
 import {
   createPiForkSessionFile,
   rollbackCreatedPiForkSessionFile,
 } from '../history/PiHistoryStore';
-import type { PiExtensionUiRenderer } from '../runtime/PiExtensionUiBridge';
+import type { PiExtensionUIRenderer } from '../runtime/PiExtensionUIBridge';
 import {
   createPiExecutionKernel,
   type PiExecutionKernelFactory,
 } from './PiExecutionKernel';
 import { PiExecutionSession } from './PiExecutionSession';
 
-type PiExecutionServices = Pick<PiWorkspaceServices, 'commandCatalog'>;
-
 export interface PiExecutionBackendOptions {
   readonly createForkSessionFile?: typeof createPiForkSessionFile;
   readonly createKernel?: PiExecutionKernelFactory;
-  readonly extensionUiRenderer?: PiExtensionUiRenderer | null;
+  readonly extensionUiRenderer?: PiExtensionUIRenderer | null;
   readonly rollbackForkSessionFile?: typeof rollbackCreatedPiForkSessionFile;
 }
 
@@ -29,15 +26,13 @@ export class PiExecutionBackend implements ProviderExecutionBackend {
   readonly providerId = 'pi' as const;
 
   constructor(
-    private readonly host: ProviderHost,
-    private readonly services: PiExecutionServices,
+    private readonly host: ProviderRuntimeHost,
     private readonly options: PiExecutionBackendOptions = {},
   ) {}
 
   createSession(config: ProviderSessionConfig): ProviderExecutionSession {
     return new PiExecutionSession(
       this.host,
-      this.services,
       config,
       {
         createForkSessionFile: this.options.createForkSessionFile

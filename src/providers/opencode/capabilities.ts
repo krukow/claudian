@@ -2,14 +2,15 @@ import type { ProviderCapabilities } from '../../core/providers/types';
 
 export const OPENCODE_PROVIDER_CAPABILITIES: Readonly<ProviderCapabilities> = Object.freeze({
   providerId: 'opencode',
-  commandDiscoveryDeadline: 'provider-owned',
+  supportsResponseThroughput: true,
   supportsNativeHistory: true,
-  supportsPlanMode: true,
+  startsSharedRuntimeOnTabPresence: true,
+  supportsEphemeralSessions: true,
   supportsRewind: false,
-  supportsFork: false,
+  supportsFork: true,
+  supportsEphemeralFork: true,
   supportsProviderCommands: true,
   supportsImageAttachments: true,
-  supportsInstructionMode: true,
-  supportsTurnSteer: false,
+  supportsTurnSteer: true,
   reasoningControl: 'effort',
 });

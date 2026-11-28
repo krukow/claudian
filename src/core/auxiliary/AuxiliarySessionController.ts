@@ -2,7 +2,7 @@ import type {
   ProviderExecutionRequest,
   ProviderExecutionRun,
   ProviderExecutionSessionLease,
-  ProviderNativePersistence,
+  ProviderExplicitInstructionPurpose,
   ProviderToolPolicy,
 } from '../execution';
 import type { AuxiliaryExecutionContext } from './AuxiliaryExecutionContext';
@@ -10,41 +10,28 @@ import { TextResponseCollector } from './TextResponseCollector';
 
 export interface AuxiliaryRequest {
   readonly model?: string;
-  readonly onProgress?: (text: string) => void;
+  readonly reasoning?: string | null;
   readonly prompt: string;
   readonly systemPrompt: string;
 }
 
-type AuxiliaryExecutionOwner = 'title' | 'instruction' | 'inline-edit';
-
-const NATIVE_PERSISTENCE_BY_OWNER = {
-  title: 'disabled-if-supported',
-  instruction: 'provider-default',
-  'inline-edit': 'provider-default',
-} as const satisfies Record<
-  AuxiliaryExecutionOwner,
-  ProviderNativePersistence
->;
-
 export class AuxiliarySessionController {
-  private abortController: AbortController | null = null;
-  private activeRun: ProviderExecutionRun | null = null;
+  private activeRun: { readonly run: ProviderExecutionRun; readonly abortController: AbortController } | null = null;
   private cancelled = false;
   private generation = 0;
-  private invalidationUnsubscribe: (() => void) | null = null;
-  private lease: ProviderExecutionSessionLease | null = null;
+  private binding: { readonly lease: ProviderExecutionSessionLease; readonly unsubscribe: () => void } | null = null;
   private releasePromise: Promise<void> | null = null;
   private resetRequired = false;
 
   constructor(
     private readonly context: AuxiliaryExecutionContext,
-    private readonly owner: AuxiliaryExecutionOwner,
+    private readonly owner: ProviderExplicitInstructionPurpose,
     private readonly toolPolicy: ProviderToolPolicy,
     private readonly collector = new TextResponseCollector(),
   ) {}
 
   get hasSession(): boolean {
-    return this.lease !== null;
+    return this.binding !== null;
   }
 
   get requiresReset(): boolean {
@@ -54,7 +41,7 @@ export class AuxiliarySessionController {
   async startRoot(): Promise<void> {
     const generation = ++this.generation;
     this.cancelled = false;
-    await this.releaseCurrent();
+    await this.#releaseCurrent();
     if (generation !== this.generation) {
       throw new Error('Cancelled');
     }
@@ -64,28 +51,22 @@ export class AuxiliarySessionController {
       {
         interactionPort: this.context.interactionPort,
         lifecycle: 'ephemeral',
-        nativePersistence: NATIVE_PERSISTENCE_BY_OWNER[this.owner],
-        vaultWorkingDirectory: this.context.vaultWorkingDirectory,
+        nativePersistence: this.context.nativePersistence,
+        workingDirectory: this.context.workingDirectory,
       },
       this.owner,
     );
-    this.lease = lease;
-    this.invalidationUnsubscribe = lease.onInvalidated(() => {
-      if (this.lease !== lease) return;
-      this.generation += 1;
-      this.lease = null;
-      this.invalidationUnsubscribe = null;
+    const unsubscribe = lease.onInvalidated(() => {
+      if (this.binding?.lease !== lease) return;
+      this.binding = null;
       this.resetRequired = true;
-      this.cancelled = true;
-      this.abortController?.abort();
-      this.activeRun?.cancel();
-      this.abortController = null;
-      this.activeRun = null;
+      this.#stopRun();
     });
+    this.binding = { lease, unsubscribe };
   }
 
   async execute(request: AuxiliaryRequest): Promise<string> {
-    const lease = this.lease;
+    const lease = this.binding?.lease;
     if (!lease) {
       throw new Error(
         this.cancelled
@@ -96,37 +77,31 @@ export class AuxiliarySessionController {
     const abortController = new AbortController();
     const executionRequest: ProviderExecutionRequest = {
       configuration: {
+        ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
         ...(request.model ? { model: request.model } : {}),
         systemInstructions: {
           instructions: request.systemPrompt,
           kind: 'explicit',
+          purpose: this.owner,
         },
       },
       input: [{ text: request.prompt, type: 'text' }],
       signal: abortController.signal,
       toolPolicy: this.toolPolicy,
     };
-    this.abortController = abortController;
     const run = lease.session.execute(executionRequest);
-    this.activeRun = run;
+    const active = { abortController, run };
+    this.activeRun = active;
     try {
-      return await this.collector.collect(run, request.onProgress);
+      return await this.collector.collect(run);
     } finally {
-      if (this.activeRun === run) {
-        this.activeRun = null;
-        this.abortController = null;
-      }
+      if (this.activeRun === active) this.activeRun = null;
     }
   }
 
   cancel(): void {
-    this.generation += 1;
-    this.cancelled = true;
-    this.abortController?.abort();
-    this.activeRun?.cancel();
-    this.abortController = null;
-    this.activeRun = null;
-    const release = this.releaseCurrent();
+    this.#stopRun();
+    const release = this.#releaseCurrent();
     // Observe fire-and-forget cleanup without replacing the promise awaited by
     // startRoot() or dispose(), which must still surface lifecycle failures.
     void release.catch(() => undefined);
@@ -138,22 +113,27 @@ export class AuxiliarySessionController {
   }
 
   async dispose(): Promise<void> {
-    this.generation += 1;
-    this.cancelled = true;
-    this.abortController?.abort();
-    this.activeRun?.cancel();
-    this.abortController = null;
-    this.activeRun = null;
-    await this.releaseCurrent();
+    this.#stopRun();
+    await this.#releaseCurrent();
   }
 
-  private releaseCurrent(): Promise<void> {
+  /** Supersedes pending startup and stops the active run. */
+  #stopRun(): void {
+    this.generation += 1;
+    this.cancelled = true;
+    const active = this.activeRun;
+    this.activeRun = null;
+    active?.abortController.abort();
+    active?.run.cancel();
+  }
+
+  #releaseCurrent(): Promise<void> {
     if (this.releasePromise) return this.releasePromise;
-    const lease = this.lease;
-    this.lease = null;
-    this.invalidationUnsubscribe?.();
-    this.invalidationUnsubscribe = null;
-    if (!lease) return Promise.resolve();
+    const binding = this.binding;
+    this.binding = null;
+    if (!binding) return Promise.resolve();
+    binding.unsubscribe();
+    const { lease } = binding;
     const release = lease.release().finally(() => {
       if (this.releasePromise === release) {
         this.releasePromise = null;

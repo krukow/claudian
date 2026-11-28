@@ -7,7 +7,7 @@
 /* Code blocks in chat messages */
 .claudian-code-wrapper pre,
 .claudian-message-content pre {
-  background: rgba(0, 0, 0, 0.2);
+  background: rgb(0 0 0 / 20%);
   padding: 8px 12px;
   border-radius: 6px;
   overflow-x: auto;
@@ -17,13 +17,13 @@
 /* Light mode: use a lighter background so hljs comment colors stay readable */
 body.theme-light .claudian-code-wrapper pre,
 body.theme-light .claudian-message-content pre {
-  background: rgba(0, 0, 0, 0.08);
+  background: rgb(0 0 0 / 8%);
 }
 
 /* Code blocks without language - wrap content */
 .claudian-code-wrapper:not(.has-language) pre {
   white-space: pre-wrap;
-  word-wrap: break-word;
+  overflow-wrap: break-word;
   overflow-x: hidden;
 }
 
@@ -34,16 +34,35 @@ body.theme-light .claudian-message-content pre {
 
 .claudian-message-content code {
   font-family: var(--font-monospace);
-  font-size: 13px;
+  font-size: calc(13 * var(--claudian-font-px));
 }
 
-/* Clickable language label - positioned outside scroll area */
+.claudian-container .claudian-message-content :not(pre) > code {
+  background-color: var(--code-background, var(--background-secondary));
+  color: var(--code-normal, var(--text-normal));
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* Copy control with a language label, positioned outside the scroll area. */
+.claudian-code-wrapper .claudian-code-lang-label,
+.claudian-code-wrapper .claudian-code-lang-label:hover,
+.claudian-code-wrapper .claudian-code-lang-label:focus,
+.claudian-code-wrapper .claudian-code-lang-label:active,
+.claudian-code-wrapper .claudian-code-lang-label:disabled {
+  height: auto;
+  border: none;
+  box-shadow: none;
+}
+
 .claudian-code-wrapper .claudian-code-lang-label {
   position: absolute;
   top: 6px;
   inset-inline-end: 6px;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: calc(12 * var(--claudian-font-px));
   font-family: var(--font-monospace);
   color: var(--text-faint);
   background: var(--background-primary);
@@ -53,9 +72,29 @@ body.theme-light .claudian-message-content pre {
   transition: color 0.15s ease, background 0.15s ease;
 }
 
-.claudian-code-wrapper .claudian-code-lang-label:hover {
+.claudian-code-wrapper .claudian-code-lang-label:hover,
+.claudian-code-wrapper .claudian-code-lang-label:focus-visible,
+.claudian-code-wrapper .claudian-code-lang-label:active {
   color: var(--text-normal);
   background: var(--background-modifier-hover);
+}
+
+.claudian-code-wrapper .claudian-code-lang-label:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+/* Screen-reader-only announcement of the language label's copied feedback. */
+.claudian-code-wrapper .claudian-code-copy-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* Hide default copy button when language label exists */
@@ -69,7 +108,7 @@ body.theme-light .claudian-message-content pre {
   top: 6px;
   inset-inline-end: 6px;
   padding: 4px 8px;
-  font-size: 11px;
+  font-size: calc(11 * var(--claudian-font-px));
   background: var(--background-primary);
   border: none;
   color: var(--text-muted);
@@ -94,4 +133,77 @@ body.theme-light .claudian-message-content pre {
 .claudian-code-wrapper .copy-code-button:hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
+}
+
+.claudian-container .claudian-mermaid img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.claudian-container .claudian-mermaid {
+  position: relative;
+  padding: 32px 8px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+}
+
+.claudian-container .claudian-mermaid > img[hidden],
+.claudian-container .claudian-mermaid-toggle[hidden] {
+  display: none;
+}
+
+.claudian-container .claudian-mermaid-toggle {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  height: 24px;
+  width: 24px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.claudian-container .claudian-mermaid-toggle:hover,
+.claudian-container .claudian-mermaid-toggle:focus-visible {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--text-normal);
+}
+
+.claudian-container .claudian-mermaid-toggle:disabled {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.claudian-container .claudian-mermaid-toggle svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentcolor;
+}
+
+.claudian-mermaid-staging {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Match Obsidian's treatment of its bundled Mermaid renderer's light palette. */
+.theme-dark .claudian-container .claudian-mermaid img {
+  filter: invert(100%) hue-rotate(180deg) saturate(1.25);
+}
+
+.claudian-container .claudian-mermaid--source {
+  padding: 0;
+  border: none;
 }

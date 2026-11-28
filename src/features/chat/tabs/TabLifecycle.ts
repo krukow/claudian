@@ -1,17 +1,16 @@
-import { Notice } from 'obsidian';
+import type { ChatFeatureHost } from '@/features/chat/ChatFeatureHost';
+import type { AssembledTabRuntime } from '@/features/chat/tabs/types';
 
-import type { FeatureHost } from '../../FeatureHost';
-import type {
-  AssembledTabRuntime,
-  TabRuntimeCleanupFailure,
-  TabRuntimeResourceOwner,
-} from './types';
+export interface TabRuntimeCleanupFailure {
+  readonly resource: string;
+  readonly error: unknown;
+}
+
+export interface TabRuntimeResourceOwner {
+  dispose(): Promise<readonly TabRuntimeCleanupFailure[]>;
+}
 
 const tabDestructionPromises = new WeakMap<AssembledTabRuntime, Promise<void>>();
-const tabShutdownDrainPromises = new WeakMap<
-  AssembledTabRuntime,
-  Promise<TabShutdownDrainResult>
->();
 const tabRuntimeResourceOwners = new WeakMap<
   AssembledTabRuntime,
   TabRuntimeResourceOwner
@@ -27,34 +26,28 @@ export function registerTabRuntimeResourceOwner(
   tabRuntimeResourceOwners.set(tab, resourceOwner);
 }
 
-export function isClosingLifecycleState(
-  state: AssembledTabRuntime['lifecycleState'],
-): boolean {
-  return state === 'closing';
-}
-
 export function commitProvisionalTab(tab: AssembledTabRuntime): void {
   tab.session.claimUserOwnership();
   if (tab.lifecycleState === 'provisional') {
-    tab.lifecycleState = 'cold';
+    tab.session.commitAdmission();
   }
 }
 
 export function activateTab(tab: AssembledTabRuntime): void {
   tab.dom.contentEl.removeClass('claudian-hidden');
   tab.controllers.streamController.setTabActive(true);
-  tab.controllers.selectionController.start();
-  tab.controllers.browserSelectionController.start();
-  tab.controllers.canvasSelectionController.start();
+  tab.controllers.sideChatController.setTabActive(true);
+  tab.controllers.composerSelections.start();
   tab.ui.navigationSidebar.updateVisibility();
 }
 
 export function deactivateTab(tab: AssembledTabRuntime): void {
+  tab.ui.composerDropdown.hide();
+  tab.ui.promptSuggestion.discard();
   tab.controllers.streamController.setTabActive(false);
+  tab.controllers.sideChatController.setTabActive(false);
   tab.dom.contentEl.addClass('claudian-hidden');
-  tab.controllers.selectionController.stop();
-  tab.controllers.browserSelectionController.stop();
-  tab.controllers.canvasSelectionController.stop();
+  tab.controllers.composerSelections.stop();
 }
 
 export class TabRuntimeTeardownError extends Error {
@@ -71,7 +64,6 @@ export class TabRuntimeTeardownError extends Error {
 }
 
 export interface TabShutdownDrainResult {
-  readonly cancelledActiveTurn: boolean;
   readonly cleanupFailures: readonly TabRuntimeCleanupFailure[];
 }
 
@@ -90,45 +82,11 @@ async function captureTeardownFailure(
 export async function drainTabForShutdownSnapshot(
   tab: AssembledTabRuntime,
 ): Promise<TabShutdownDrainResult> {
-  const existingDrain = tabShutdownDrainPromises.get(tab);
-  if (existingDrain) return existingDrain;
-
-  const drain = drainTabForShutdownSnapshotOnce(tab);
-  tabShutdownDrainPromises.set(tab, drain);
-  return drain;
-}
-
-async function drainTabForShutdownSnapshotOnce(
-  tab: AssembledTabRuntime,
-): Promise<TabShutdownDrainResult> {
-  tab.session.pauseIntentAdmission();
-  tab.session.pauseBackgroundWork();
   const cleanupFailures: TabRuntimeCleanupFailure[] = [];
+  await captureTeardownFailure(cleanupFailures, 'conversation shell creation',
+    () => tab.session.runtime.awaitIdentitySettlement());
 
-  await captureTeardownFailure(
-    cleanupFailures,
-    'tab pending provider interaction',
-    () => tab.controllers.inputController.dismissPendingApproval(),
-  );
-  const activeTurn = tab.session.activeTurn;
-  const cancelledActiveTurn = activeTurn !== null;
-  if (activeTurn) {
-    tab.state.cancelRequested = true;
-    tab.state.bumpStreamGeneration();
-    await captureTeardownFailure(
-      cleanupFailures,
-      'tab active execution cancellation',
-      () => tab.executionCoordinator.cancel(),
-    );
-    await activeTurn.catch(() => undefined);
-  }
-  await captureTeardownFailure(
-    cleanupFailures,
-    'tab background work',
-    () => tab.session.awaitBackgroundWork(),
-  );
-
-  return { cancelledActiveTurn, cleanupFailures };
+  return { cleanupFailures };
 }
 
 export async function destroyTab(tab: AssembledTabRuntime): Promise<void> {
@@ -144,25 +102,12 @@ export async function destroyTab(tab: AssembledTabRuntime): Promise<void> {
 }
 
 async function destroyTabOnce(tab: AssembledTabRuntime): Promise<void> {
-  tab.lifecycleState = 'closing';
-  const drainResult = await drainTabForShutdownSnapshot(tab);
-  const cleanupFailures = [...drainResult.cleanupFailures];
-  const { cancelledActiveTurn } = drainResult;
-
-  await captureTeardownFailure(cleanupFailures, 'tab subagent activity', () => {
-    tab.services.subagentManager.orphanAllActive();
-  });
-  if (tab.state.currentConversationId) {
-    try {
-      await tab.controllers.conversationController.save(cancelledActiveTurn);
-    } catch {
-      new Notice('Background task state could not be saved before closing the tab.');
-    }
-  }
+  tab.session.beginClose();
+  const cleanupFailures: TabRuntimeCleanupFailure[] = [];
   await captureTeardownFailure(
     cleanupFailures,
     'tab resume dropdown',
-    () => tab.controllers.inputController.destroyResumeDropdown(),
+    () => tab.controllers.builtInCommandController.destroyResumeDropdown(),
   );
   const resourceOwner = tabRuntimeResourceOwners.get(tab);
   if (resourceOwner) {
@@ -179,9 +124,9 @@ async function destroyTabOnce(tab: AssembledTabRuntime): Promise<void> {
   }
 }
 
-export function getTabTitle(tab: AssembledTabRuntime, plugin: FeatureHost): string {
+export function getTabTitle(tab: Pick<AssembledTabRuntime, 'conversationId'>, plugin: ChatFeatureHost): string {
   if (tab.conversationId) {
-    const conversation = plugin.getConversationSync(tab.conversationId);
+    const conversation = plugin.getConversationSummary(tab.conversationId);
     if (conversation?.title) {
       return conversation.title;
     }

@@ -1,52 +1,30 @@
-import { createCliPathFingerprintInputs } from '../../../core/providers/cli/CliPathFingerprintInputs';
+import { resolveExecutionTarget } from '@/core/process/execution-target/ExecutionTargetResolver';
+
 import { getRuntimeEnvironmentText } from '../../../core/providers/providerEnvironment';
-import { createRuntimeInputFingerprint } from '../../../core/providers/settings/RuntimeInputFingerprint';
 import type { ProviderSettingsReconciler } from '../../../core/providers/types';
-import { getHostnameKey, parseEnvironmentVariables } from '../../../utils/env';
 import {
   decodeGrokModelId,
   encodeGrokModelId,
 } from '../models';
+import { computeGrokRuntimeInputHash } from '../runtime/GrokRuntimeEnvironment';
 import {
-  clearCurrentGrokCatalog,
   getGrokProviderSettings,
-  updateGrokProviderSettings,
+  updateGrokProviderSettings
 } from '../settings';
 
-export function computeGrokEnvironmentHash(settings: Record<string, unknown>): string {
-  const providerSettings = getGrokProviderSettings(settings);
-  const cliPathInputs = createCliPathFingerprintInputs(
-    providerSettings.cliPathsByHost[getHostnameKey()],
-    providerSettings.cliPath,
-  );
-  const environment = Object.entries(parseEnvironmentVariables(
-    getRuntimeEnvironmentText(settings, 'grok'),
-  )).sort(([left], [right]) => left.localeCompare(right));
-  return createRuntimeInputFingerprint({
-    additionalInputs: cliPathInputs,
-    environmentKeys: environment.map(([key]) => key),
-    environmentText: getRuntimeEnvironmentText(settings, 'grok'),
-  });
-}
-
 export const grokSettingsReconciler: ProviderSettingsReconciler = {
-  environmentSessionPolicy: 'reload',
-
-  invalidateConversationSessions: () => [],
-
-  reconcileModelWithEnvironment(settings) {
+  reconcileModelWithEnvironment(settings, context) {
     if (!getGrokProviderSettings(settings).enabled) {
-      return { changed: false, invalidatedConversations: [] };
+      return { changed: false };
     }
 
-    const environmentHash = computeGrokEnvironmentHash(settings);
-    if (getGrokProviderSettings(settings).environmentHash === environmentHash) {
-      return { changed: false, invalidatedConversations: [] };
-    }
-
-    clearCurrentGrokCatalog(settings);
+    const current = getGrokProviderSettings(settings);
+    const target = resolveExecutionTarget({ settings: current, hostVaultPath: context?.vaultPath });
+    const environmentText = getRuntimeEnvironmentText(settings, 'grok');
+    const environmentHash = computeGrokRuntimeInputHash(current, environmentText, target);
+    if (current.environmentHash === environmentHash) return { changed: false };
     updateGrokProviderSettings(settings, { environmentHash });
-    return { changed: true, invalidatedConversations: [] };
+    return { changed: true };
   },
 
   normalizeModelVariantSettings(settings): boolean {

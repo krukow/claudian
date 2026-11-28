@@ -1,28 +1,33 @@
 {
   "common": {
+    "inputSuggestions": "Input suggestions",
     "save": "Save",
     "cancel": "Cancel",
     "delete": "Delete",
     "edit": "Edit",
-    "preview": "Preview",
     "add": "Add",
-    "remove": "Remove",
-    "clear": "Clear",
     "clearAll": "Clear all",
-    "loading": "Loading",
     "error": "Error",
-    "success": "Success",
-    "warning": "Warning",
     "confirm": "Confirm",
-    "settings": "Settings",
-    "advanced": "Advanced",
-    "enabled": "Enabled",
-    "disabled": "Disabled",
-    "platform": "Platform",
     "refresh": "Refresh",
-    "rewind": "Rewind"
+    "retry": "Retry",
+    "none": "None"
   },
   "chat": {
+    "queue": {
+      "queued": "Queued",
+      "steering": "Steering",
+      "steerNow": "Steer Now",
+      "steerShortcut": "Shortcut: {shortcut}",
+      "edit": "Edit queued message",
+      "discard": "Discard queued message",
+      "images": "[images]"
+    },
+    "promptSuggestionHint": "Tab to accept",
+    "selectAvailableModel": "Select an available model before sending.",
+    "reloadingHistory": "This chat changed outside Claudian and is reloading. Send again when it finishes.",
+    "changedOutsideWithBackgroundTask": "This chat continued outside Claudian while a background task from its earlier session is still running. Stop the task or wait for it to finish, then send again.",
+    "selectAvailableTitleModel": "Select an available title model in Claudian settings.",
     "rewind": {
       "confirmMessage": "Rewind to this point? File changes after this message may be overwritten or removed. This cannot be undone.",
       "confirmMessageConflicts": "Rewind to this point? {count} file(s) were modified outside the agent and will be overwritten:\n{files}",
@@ -51,389 +56,738 @@
       "failed": "Fork failed: {error}",
       "unavailableStreaming": "Cannot fork while streaming",
       "unavailableNoUuid": "Cannot fork: missing message identifiers",
-      "unavailableNoResponse": "Cannot fork: no response to fork from",
       "errorMessageNotFound": "Message not found",
       "errorNoSession": "No session ID available",
-      "errorNoActiveTab": "No active tab",
-      "commandNoMessages": "Cannot fork: no messages in conversation",
-      "commandNoAssistantUuid": "Cannot fork: no assistant response with identifiers"
+      "errorNoActiveTab": "No active tab"
     },
-    "bangBash": {
-      "placeholder": "> Run a bash command...",
-      "commandPanel": "Command panel",
-      "copyAriaLabel": "Copy latest command output",
-      "clearAriaLabel": "Clear bash output",
-      "commandLabel": "{command}",
-      "statusLabel": "Status: {status}",
-      "collapseOutput": "Collapse command output",
-      "expandOutput": "Expand command output",
+    "quote": {
+      "buttonLabel": "Quote"
+    },
+    "codeBlock": {
+      "copyAriaLabel": "Copy {language} code",
+      "copied": "Copied!"
+    },
+    "mermaid": {
+      "diagramAlt": "Mermaid diagram",
+      "showSource": "Show diagram source"
+    },
+    "sideChat": {
+      "title": "Side chat",
+      "collapse": "Collapse",
+      "fullHeight": "Full height",
+      "discard": "Discard",
+      "statusPreparing": "Preparing",
+      "statusQueued": "{count} queued",
+      "statusWorking": "Working",
+      "statusError": "Needs attention",
+      "statusActionRequired": "Needs input",
+      "placeholder": "Ask a follow-up in the side chat",
+      "composerLabel": "Side chat message",
+      "needsPrompt": "Add a prompt after /side to start a side chat.",
+      "unsupportedProvider": "Side chat is not supported by this provider.",
+      "unavailableBusy": "Side chat needs a completed reply. Wait for the current turn to finish.",
+      "unavailableNoCheckpoint": "Side chat needs a completed reply in this conversation first.",
+      "unavailableNoSession": "Side chat could not resolve this conversation's provider session.",
+      "alreadyExists": "A side chat already exists for this conversation. Discard it to start another.",
+      "nestedUnavailable": "Side chat cannot start another side chat. Collapse to Main first.",
+      "mainOnlyCommand": "/{command} is available in the main chat only.",
+      "startFailed": "Side chat could not start: {error}",
+      "queued": "Queued for the side chat.",
+      "busySide": "The side chat is still responding. Wait for it to finish."
+    },
+    "zen": {
+      "regionLabel": "Claudian chat",
+      "showHistory": "Show conversation",
+      "move": "Move chat panel",
+      "working": "Working…",
+      "thinking": "Thinking…",
+      "interrupted": "Interrupted",
+      "workedFor": "Worked for {duration}",
+      "workedForResult": "Worked for {duration} · {result}",
+      "actionRequired": "Needs your input",
+      "error": "Error: {message}",
+      "toolRunning": "{tool} · running",
+      "toolCompleted": "{tool} · done",
+      "toolFailed": "{tool} · failed",
+      "toolBlocked": "{tool} · blocked"
+    },
+    "composer": {
+      "placeholder": "Ask to make changes, @mention files, run /commands",
+      "message": "Message",
+      "dropImage": "Drop image here",
+      "moreContext": "Show {count} more context items",
+      "showLess": "Show less",
+      "moreItems": "+{count} more"
+    },
+    "welcome": {
+      "sunday": "Happy Sunday",
+      "sundayNamed": "Happy Sunday, {name}",
+      "monday": "Happy Monday",
+      "mondayNamed": "Happy Monday, {name}",
+      "tuesday": "Happy Tuesday",
+      "tuesdayNamed": "Happy Tuesday, {name}",
+      "wednesday": "Happy Wednesday",
+      "wednesdayNamed": "Happy Wednesday, {name}",
+      "thursday": "Happy Thursday",
+      "thursdayNamed": "Happy Thursday, {name}",
+      "friday": "Happy Friday",
+      "fridayNamed": "Happy Friday, {name}",
+      "saturday": "Happy Saturday!",
+      "saturdayNamed": "Happy Saturday, {name}",
+      "backAtIt": "Back at it!",
+      "backAtItNamed": "Back at it, {name}",
+      "fridayFeeling": "That Friday feeling",
+      "fridayFeelingNamed": "That Friday feeling, {name}",
+      "weekend": "Welcome to the weekend",
+      "weekendNamed": "Welcome to the weekend, {name}",
+      "sundaySession": "Sunday session?",
+      "morning": "Good morning",
+      "morningNamed": "Good morning, {name}",
+      "coffee": "Coffee and {brand} time?",
+      "afternoon": "Good afternoon",
+      "afternoonNamed": "Good afternoon, {name}",
+      "hey": "Hey there",
+      "heyNamed": "Hey there, {name}",
+      "howGoing": "How's it going?",
+      "howGoingNamed": "How's it going, {name}?",
+      "evening": "Good evening",
+      "eveningNamed": "Good evening, {name}",
+      "eveningShort": "Evening",
+      "eveningShortNamed": "Evening, {name}",
+      "howDay": "How was your day?",
+      "howDayNamed": "How was your day, {name}?",
+      "nightOwl": "Hello, night owl",
+      "hiHow": "Hi, how are you?",
+      "hiHowNamed": "Hi {name}, how are you?",
+      "welcomeBack": "Welcome back!",
+      "welcomeBackNamed": "Welcome back, {name}!",
+      "whatsNew": "What's new?",
+      "whatsNewNamed": "What's new, {name}?",
+      "returnsNamed": "{name} returns!",
+      "right": "You are absolutely right!"
+    },
+    "worked": "Worked",
+    "taskNotification": "Task notification",
+    "stopHook": "Stop hook",
+    "copyMessage": "Copy message",
+    "showEarlierMessages": "Show earlier messages",
+    "renderFailed": "Failed to render message content.",
+    "interruptedHint": "· What should Claudian do instead?",
+    "sessions": {
+      "empty": "No conversations",
+      "noMatch": "No matching sessions",
+      "resume": "Resume conversation",
+      "loading": "Loading conversation…",
+      "current": "Current session",
+      "loadFailed": "Failed to load conversation",
+      "search": "Search sessions",
+      "searchArchived": "Search archived sessions",
+      "clearSearch": "Clear search",
+      "showArchive": "Show archived sessions",
+      "showSessions": "Show active sessions"
+    },
+    "linkedContent": {
+      "label": "Linked content:",
+      "choices": "Linked content choices",
+      "noMatch": "No matching files or folders",
+      "missing": "Missing content",
+      "path": "Linked content: {path}",
+      "missingPath": "Linked content: {path}. Missing content",
+      "noContent": "No Linked content",
+      "missingNotice": "Linked content is missing: {path}",
+      "openFailed": "Failed to open Linked content: {error}"
+    },
+    "selectedContext": {
+      "line": "{count} line selected",
+      "lines": "{count} lines selected",
+      "node": "{count} node selected",
+      "nodes": "{count} nodes selected"
+    },
+    "questions": {
+      "title": "Question",
+      "submit": "Submit",
+      "review": "Review your answers",
+      "ready": "Ready to submit your answers?",
+      "sending": "Sending...",
+      "submitAnswers": "Submit answers",
+      "notAnswered": "Not answered",
+      "customAnswer": "Type your own answer…",
+      "secret": "Enter secret…",
+      "editAnswer": "Edit answer to {question}",
+      "waiting": "Waiting for answer...",
+      "noOptions": "No options recorded",
+      "sendFailed": "Could not send the answer. Please try again.",
+      "answerBelow": "Answer in the question panel below.",
+      "expired": "Question expired.",
+      "notSent": "The answer was not sent. Please try again.",
+      "unsupportedReply": "This question cannot accept that reply.",
+      "uncertainDelivery": "Answer delivery could not be confirmed. It was not requeued to avoid sending it twice.",
+      "differentConversation": "This question belongs to a different conversation.",
+      "sideUnavailable": "This side chat is no longer available."
+    },
+    "tools": {
+      "calls": "Tool calls",
+      "output": "Output",
+      "noResult": "No result",
+      "noMatches": "No matches found",
+      "tasksUpdated": "Tasks updated",
+      "noChanges": "No changes",
+      "moreLines": "... {count} more lines",
+      "moreCharacters": "... {count} more characters",
       "running": "Running...",
-      "copyFailed": "Failed to copy to clipboard"
-    }
-  },
-  "collab": {
-    "surfaceGroupLabel": "Sidebar view",
-    "sessionsSurfaceLabel": "Sessions",
-    "commands": {
-      "open": "Open Collab",
-      "createProject": "Create Collab project",
-      "joinProject": "Join Collab project",
-      "resumeSetup": "Resume Collab project setup"
-    },
-    "notices": {
-      "desktopRequired": "Collab requires a local desktop vault.",
-      "createRequiresGit": "Native Git setup is required before creating a Collab project.",
-      "joinRequiresGit": "Native Git setup is required before joining a Collab project.",
-      "initializationFailed": "Collab could not initialize. Open Collab for recovery options.",
-      "setupReady": "Collab project \"{name}\" is ready.",
-      "setupNeedsAttention": "Collab project setup still needs attention.",
-      "noInterruptedSetup": "No interrupted Collab project setup was found.",
-      "projectFilesAvailable": "Project files are available in {path}.",
-      "conflictUnavailable": "Collab conflict resolution is unavailable.",
-      "reviewUnavailable": "Collab request review is unavailable."
-    },
-    "surfaceLabel": "Collab",
-    "gitSetup": {
-      "title": "Native Git required",
-      "ready": "Native Git {version} is ready.",
-      "missing": "Install Native Git 2.38 or newer to use Collab.",
-      "incompatible": "This Git installation does not meet Collab requirements.",
-      "officialGuide": "Open official Git installation guide",
-      "agentPrompt": "Agent install prompt",
-      "copyPrompt": "Copy prompt",
-      "rescan": "Rescan",
-      "manualPath": "Advanced Git path",
-      "savePath": "Save path"
-    },
-    "createProject": {
-      "title": "Create Collab project",
-      "projectName": "Project name",
-      "projectNamePlaceholder": "Research notes",
-      "memberName": "Your display name",
-      "memberNamePlaceholder": "Alice",
-      "create": "Create project",
-      "creating": "Creating project...",
-      "createFailed": "Could not create the project.",
-      "resumeRequired": "The project authority was saved, but setup is incomplete.",
-      "resume": "Resume setup",
-      "resumeFailed": "Setup still needs attention. Try Resume setup again."
-    },
-    "joinProject": {
-      "title": "Join Collab project",
-      "invitation": "Invitation",
-      "invitationPlaceholder": "Paste the invitation string",
-      "memberName": "Your display name",
-      "memberNamePlaceholder": "Alice",
-      "join": "Join project",
-      "joining": "Joining project...",
-      "joinFailed": "Could not join the project.",
-      "resumeRequired": "Your membership was saved, but setup is incomplete.",
-      "resume": "Resume joining",
-      "resumeFailed": "Joining still needs attention. Try again."
-    },
-    "reconnectProject": {
-      "title": "Reconnect project",
-      "description": "Paste a fresh invitation from the Host to reconnect {name}.",
-      "invitation": "Invitation",
-      "invitationPlaceholder": "Paste the new invitation string",
-      "reconnect": "Reconnect",
-      "reconnecting": "Reconnecting project...",
-      "failed": "Could not reconnect the project. Check the invitation and try again."
-    },
-    "panel": {
-      "title": "Collab",
-      "addProject": "Add project",
-      "createProject": "Create",
-      "projectPicker": "Select project",
-      "emptyDescription": "Create a local project or join one from another Claudian user.",
-      "joinProject": "Join",
-      "reconnectProject": "Reconnect project...",
-      "joinUnavailable": "Joining becomes available with LAN collaboration.",
-      "openProject": "Open project",
-      "setupIncomplete": "Project setup is incomplete, but its saved authority is safe.",
-      "workingCopyMissing": "The working copy is missing. The saved project was not deleted.",
-      "myChanges": "My changes",
-      "myChangesReady": "This project is ready. Change publishing arrives in the next milestone.",
-      "membersAccess": "Members & access",
-      "lanHost": "LAN Host",
-      "startHost": "Start LAN Host",
-      "stopHost": "Stop Host",
-      "createInvitation": "Create invitation",
-      "invitation": "Invitation string",
-      "hostUnavailable": "Only the project Host can start LAN sharing.",
-      "hostRunning": "Host running",
-      "hostStopped": "Host stopped",
-      "offline": "Offline",
-      "manager": "Manager",
-      "member": "Member",
-      "loading": "Loading Collab...",
-      "loadFailed": "Collab needs attention before it can continue.",
-      "retry": "Retry"
-    },
-  "projectManagement": {
-    "title": "Project management"
-  },
-  "retired": {
-    "title": "Retired",
-    "ended": "Collaboration ended on {date}.",
-    "unknownDate": "an unknown date",
-    "files": "Your current files are still in {path}.",
-    "keepFiles": "Keep files",
-    "deleteFiles": "Delete files",
-    "retryCleanup": "Retry cleanup",
-    "finishingCleanup": "Finishing local cleanup…",
-    "cleanupFailed": "Project cleanup needs attention. Retry when ready."
-  },
-  "access": {
-      "memberCount": "{count} members",
-      "noMembers": "No members are available.",
-      "loading": "Loading members…",
-      "loadFailed": "Members could not be loaded.",
-      "retry": "Retry",
-      "invitations": "Invitations",
-      "createInvitation": "Create invitation",
-      "creatingInvitation": "Creating invitation…",
-      "invitation": "Invitation string",
-      "copyInvitation": "Copy invitation",
-      "revokeInvitation": "Revoke invitation",
-      "invitationCopied": "Invitation copied.",
-      "invitationRevoked": "Invitation revoked.",
-      "invitationFailed": "The invitation action could not be completed.",
-      "copyFailed": "The invitation could not be copied.",
-      "manager": "Manager",
-      "managerCount": "Managers: {count}",
-      "host": "Host",
-      "you": "You",
+      "noOutput": "No output",
       "status": {
-        "active": "Active",
-        "pending": "Pending",
-        "revoked": "Removed",
-        "left": "Left"
+        "running": "Status: running",
+        "completed": "Status: completed",
+        "error": "Status: error",
+        "cancelled": "Status: cancelled",
+        "blocked": "Status: blocked"
       },
-    "makeManager": "Make Manager",
-    "makeMember": "Make Member",
-    "completePromotion": "Complete promotion",
-    "promotionPending": "Waiting for acknowledgement",
-    "cancelPromotion": "Cancel promotion",
-    "cancelManagerSuccession": "Cancel successor selection",
-    "transferHost": "Transfer Host",
-    "acceptHost": "Accept Host",
-    "decline": "Decline",
-    "cancelTransfer": "Cancel transfer",
-    "managerSuccessorRequired": "Choose a successor before leaving.",
-    "lastManagerRequired": "At least one Manager must remain.",
-    "chooseManagerSuccessor": "Choose a successor to receive Manager responsibility.",
-    "waitingForManagerAcknowledgement": "Waiting for {name} to acknowledge Manager responsibility.",
-    "managerSuccessorAcknowledged": "The successor acknowledged. You can now leave.",
-    "hostTransferRequired": "Transfer Host before leaving.",
-      "removeMember": "Remove",
-    "leaveProject": "Leave project",
-    "retireProject": "Retire project",
-      "hostRemovalBlocked": "The LAN Host membership cannot be removed.",
-      "confirmPromote": "Make {name} a Manager? You will both remain Managers.",
-      "confirmDemote": "Make {name} a Member?",
-      "demoteHostUnchanged": "This changes their role only. If they are the LAN Host, Host responsibility stays with them.",
-      "confirmRemove": "Remove {name} from collaboration?",
-    "confirmLeave": "Leave this collaboration?",
-    "confirmRetire": "Retire this project for everyone?",
-      "removedFilesRetained": "Their local Project files and history stay on their device.",
-    "leaveCleanupWarning": "Choose what happens to this local copy. Git history and unpublished Git-only work cannot be recovered after cleanup.",
-    "retireWarning": "This ends collaboration for every Member. Visible files remain on each device, but collaboration history and Git-only work are not recoverable.",
-      "confirm": "Confirm",
-      "actionFailed": "The access change could not be completed. You can retry safely.",
-      "actionComplete": "Access updated."
+      "inProgress": "Status: in progress",
+      "writing": "Writing...",
+      "done": "DONE",
+      "errorResult": "ERROR",
+      "tasks": "Tasks",
+      "taskProgress": "Tasks {completed}/{total}",
+      "taskProgressLabel": "Tasks ({completed}/{total})",
+      "changes": "Changes: +{added} -{removed}",
+      "fileDeleted": "File deleted",
+      "noTextDiff": "No textual diff available",
+      "patch": "patch",
+      "files": "{count} files",
+      "file": "file",
+      "enteringPlan": "Entering plan mode",
+      "planComplete": "Plan complete",
+      "messageAgent": "Message agent",
+      "listDestinations": "List destinations",
+      "messageSession": "Message session",
+      "stopSession": "Stop session",
+      "readSession": "Read session",
+      "continueAgent": "Continue agent",
+      "listAgents": "List agents",
+      "interruptAgent": "Interrupt agent",
+      "startAgent": "Start agent",
+      "closeAgent": "Close agent",
+      "allAgents": "All agents",
+      "commandPlaceholder": "command",
+      "filesPlaceholder": "files",
+      "patternPlaceholder": "pattern",
+      "toolsPlaceholder": "tools",
+      "agentCount": "{count} agent",
+      "agentCountPlural": "{count} agents"
     },
-    "host": {
-      "summary": "LAN Host",
-      "hostedHere": "Hosted on this device",
-      "hostedElsewhere": "Hosted on another device",
-      "legacyClaimConfirmation": "Use this device as the Host owner?",
-      "legacyClaimAction": "Use this device",
-      "status": {
-        "stopped": "Stopped",
-        "starting": "Starting",
-        "running": "Running",
-        "stopping": "Stopping",
-        "needsAttention": "Needs attention"
+    "subagentUI": {
+      "prompt": "Prompt",
+      "result": "Result",
+      "taskLabel": "Subagent task: {description} - {status}",
+      "backgroundTaskLabel": "Background task: {description} - {status}",
+      "statusLabel": "Status: {status}",
+      "initializing": "Initializing",
+      "error": "Error",
+      "orphaned": "Orphaned",
+      "completed": "Completed",
+      "runningInBackground": "Running in background",
+      "running": "Running",
+      "orphanedResult": "Conversation ended before task completed",
+      "lastTool": "Last tool: {name}",
+      "toolUse": "{count} tool use",
+      "toolUses": "{count} tool uses",
+      "tokens": "{value} tokens",
+      "compactTokens": "{value}k tokens",
+      "previousRuns": "Previous runs ({count})",
+      "runLabel": "Run {number} · {status}"
+    },
+    "citations": {
+      "memoryUsed": "Memory used",
+      "source": "{count} source",
+      "sources": "{count} sources"
+    },
+    "web": {
+      "findInPage": "Find in page",
+      "openPage": "Open page",
+      "urlUnavailable": "URL unavailable",
+      "clickLink": "Click link {id}",
+      "pattern": "Pattern: {pattern}",
+      "query": "Query: {query}",
+      "altQuery": "Alt query: {query}",
+      "search": "Search web",
+      "moreQueries": "... {count} more queries",
+      "clickInPage": "Click link {id} in {url}",
+      "open": "Open {url}",
+      "find": "Find \"{pattern}\"",
+      "inPage": "{action} in {url}",
+      "operations": "{count} web operations",
+      "searchTerm": "search"
+    },
+    "permissionMode": {
+      "label": "Permission mode",
+      "current": "Permission mode: {mode}",
+      "changeFailed": "Failed to change permission mode",
+      "antigravity": {
+        "autoDesc": "Approve sandboxed commands and edits, including some outside the vault; review riskier access"
       },
-      "start": "Start Host",
-      "starting": "Starting Host…",
-      "stop": "Stop Host",
-      "stopping": "Stopping Host…",
-      "diagnostics": "Diagnostics",
-      "copyDiagnostics": "Copy diagnostics",
-      "diagnosticsCopied": "Diagnostics copied.",
-      "diagnosticsCopyFailed": "Diagnostics could not be copied.",
-      "retry": "Retry",
-      "startFailed": "Host could not be started. Check diagnostics and retry.",
-      "stopFailed": "Host could not be stopped cleanly. Check diagnostics and retry."
-    },
-    "publish": {
-      "title": "My changes",
-      "loading": "Checking changes…",
-      "updateAvailable": "Update available",
-      "clean": "Up to date",
-      "changedFiles": "{count} changed files",
-      "action": "Publish",
-      "publishing": "Publishing…",
-      "offline": "Offline · changes saved locally",
-      "pushed": "Changes sent to Host",
-      "awaitingRequest": "Request sync pending",
-      "conflict": "Conflict needs review",
-      "cancelled": "Publishing cancelled",
-      "error": "Publish needs attention",
-      "description": "Description",
-      "descriptionRequired": "Add a description before publishing.",
-      "descriptionPlaceholder": "Describe this review point. Use #171 to reference a Ticket or Fixes #171 to resolve it.",
-      "saveDescription": "Save description",
-      "savingDescription": "Saving description…",
-      "descriptionSaved": "Description saved.",
-      "descriptionNotSynced": "Local draft — not synced.",
-      "descriptionSaveFailed": "Could not save the description.",
-      "references": "References",
-      "resolves": "Resolves",
-      "fileKind": {
-        "added": "Added",
-        "modified": "Modified",
-        "deleted": "Deleted",
-        "renamed": "Renamed",
-        "copied": "Copied",
-        "typeChanged": "Changed"
+      "claude": {
+        "autoDesc": "Claude handles permission decisions",
+        "manualDesc": "Always ask before making changes",
+        "acceptEditsDesc": "Automatically accept all file edits",
+        "yoloDesc": "Accept all permissions without asking"
+      },
+      "codex": {
+        "autoReviewDesc": "Auto-review extra access.",
+        "readOnlyDesc": "Ask before edits or internet.",
+        "normalDesc": "Ask before extra access.",
+        "yoloDesc": "Unrestricted files and internet."
       }
     },
-    "review": {
-      "title": "Review changes",
-      "publicationTitle": "Review before publishing",
-      "reviewAndPublish": "Review and publish",
-      "confirmPublish": "Confirm and publish",
-      "confirmingPublish": "Publishing…",
-      "confirmPublishFailed": "Could not publish changes",
-      "readyToPublish": "Ready to publish",
-      "openRequest": "Open a team change to review it.",
-      "loading": "Loading review…",
-      "loadFailed": "This review changed or could not be loaded. Open it again.",
-      "fileCount": "{count} changed files",
-      "sections": "Review sections",
-      "overview": "Overview",
-      "changes": "Changes ({count})",
-      "scope": "Files",
-      "currentFile": "Current file",
-      "allFiles": "All files",
-      "openFile": "Open this file",
-      "layout": "Diff layout",
-      "unified": "Unified",
-      "split": "Side by side",
-      "clean": "Ready to accept",
-      "conflicting": "Conflicts need resolution",
-      "stale": "Newer changes were published",
-      "noFiles": "No changed files",
-      "loadingFile": "Loading file…",
-      "accept": "Accept changes",
-      "acceptRequiresSync": "Reconnect and synchronize with the Host before accepting.",
-      "largeText": "This text file is too large for line-by-line review.",
-      "binary": "Binary file",
-      "fileSize": "Before: {oldSize} · After: {newSize}",
-      "fileLoadFailed": "Could not load this file for review.",
-      "accepting": "Accepting…",
-      "accepted": "Changes accepted",
-      "acceptFailed": "Could not accept changes"
+    "thinking": {
+      "active": "Thinking {seconds}s...",
+      "completed": "Thought for {seconds}s",
+      "label": "Thought"
     },
-    "tickets": {
-      "editorTitle": "Ticket",
-      "sectionTitle": "Tickets",
-      "open": "Open",
-      "closed": "Closed",
-      "add": "Add Ticket",
-      "loading": "Loading Tickets…",
-      "loadMore": "Load more",
-      "loadFailed": "Tickets could not be loaded.",
-      "offlineReadOnly": "Offline · showing saved Tickets read-only",
-      "offlineCreateUnavailable": "Reconnect to create a Ticket.",
-      "offlineCacheUnavailable": "No saved Tickets are available offline.",
-      "empty": "No Tickets",
-      "createTitle": "Create Ticket",
-      "create": "Create Ticket",
-      "title": "Title",
-      "body": "Description",
-      "save": "Save",
-      "saving": "Saving…",
-      "saveFailed": "The Ticket could not be saved.",
-      "close": "Close",
-      "reopen": "Reopen",
-      "acceptedChanges": "Accepted changes",
-      "noAcceptedChanges": "No accepted changes reference this Ticket.",
-      "resolvedBy": "Resolved by",
-      "referencedBy": "Referenced by",
-      "activity": "Activity ({count})",
-      "comments": "Comments ({count})",
-      "addComment": "Add a comment",
-      "comment": "Comment"
-    },
-    "conflict": {
-      "title": "View conflicts",
-      "requestTitle": "Request conflict",
-      "myChangesTitle": "My changes conflict",
-      "fileCount": "{count} conflicted files",
-      "editAndPublish": "Edit the project files, then publish again.",
-      "loading": "Loading conflicts…",
-      "loadFailed": "These conflicts could not be loaded. Try again.",
-      "loadingFile": "Loading file versions…",
-      "fileLoadFailed": "This file could not be loaded.",
-      "kind": {
-        "text": "Text conflict",
-        "binary": "Binary file",
-        "deleteModify": "Deleted on one side",
-        "renameDelete": "Renamed on one side",
-        "directoryFile": "File and folder collision",
-        "portability": "Filename collision"
+    "busyIndicator": {
+      "flavors": {
+        "thinking": "Thinking...",
+        "pondering": "Pondering...",
+        "processing": "Processing...",
+        "analyzing": "Analyzing...",
+        "considering": "Considering...",
+        "workingOnIt": "Working on it...",
+        "vibing": "Vibing...",
+        "oneMoment": "One moment...",
+        "onIt": "On it...",
+        "ruminating": "Ruminating...",
+        "contemplating": "Contemplating...",
+        "reflecting": "Reflecting...",
+        "mullingItOver": "Mulling it over...",
+        "letMeThink": "Let me think...",
+        "hmm": "Hmm...",
+        "cogitating": "Cogitating...",
+        "deliberating": "Deliberating...",
+        "weighingOptions": "Weighing options...",
+        "gatheringThoughts": "Gathering thoughts...",
+        "brewingIdeas": "Brewing ideas...",
+        "connectingDots": "Connecting dots...",
+        "assemblingThoughts": "Assembling thoughts...",
+        "spinningUpNeurons": "Spinning up neurons...",
+        "loadingBrilliance": "Loading brilliance...",
+        "consultingTheOracle": "Consulting the oracle...",
+        "summoningKnowledge": "Summoning knowledge...",
+        "crunchingThoughts": "Crunching thoughts...",
+        "dustingOffNeurons": "Dusting off neurons...",
+        "wranglingIdeas": "Wrangling ideas...",
+        "herdingThoughts": "Herding thoughts...",
+        "jugglingConcepts": "Juggling concepts...",
+        "untanglingThis": "Untangling this...",
+        "piecingItTogether": "Piecing it together...",
+        "sippingCoffee": "Sipping coffee...",
+        "warmingUp": "Warming up...",
+        "gettingCozyWithThis": "Getting cozy with this...",
+        "settlingIn": "Settling in...",
+        "makingTea": "Making tea...",
+        "grabbingASnack": "Grabbing a snack...",
+        "parsing": "Parsing...",
+        "compilingThoughts": "Compiling thoughts...",
+        "runningInference": "Running inference...",
+        "queryingTheVoid": "Querying the void...",
+        "defragmentingBrain": "Defragmenting brain...",
+        "allocatingMemory": "Allocating memory...",
+        "optimizing": "Optimizing...",
+        "indexing": "Indexing...",
+        "syncingNeurons": "Syncing neurons...",
+        "breathing": "Breathing...",
+        "findingClarity": "Finding clarity...",
+        "channelingFocus": "Channeling focus...",
+        "centering": "Centering...",
+        "aligningChakras": "Aligning chakras...",
+        "meditatingOnThis": "Meditating on this...",
+        "askingTheStars": "Asking the stars...",
+        "readingTeaLeaves": "Reading tea leaves...",
+        "shakingTheMagic8Ball": "Shaking the magic 8-ball...",
+        "consultingAncientScrolls": "Consulting ancient scrolls...",
+        "decodingTheMatrix": "Decoding the matrix...",
+        "communingWithTheEther": "Communing with the ether...",
+        "peeringIntoTheAbyss": "Peering into the abyss...",
+        "channelingTheCosmos": "Channeling the cosmos...",
+        "divingIn": "Diving in...",
+        "rollingUpSleeves": "Rolling up sleeves...",
+        "gettingToWork": "Getting to work...",
+        "tacklingThis": "Tackling this...",
+        "onTheCase": "On the case...",
+        "investigating": "Investigating...",
+        "exploring": "Exploring...",
+        "diggingDeeper": "Digging deeper...",
+        "bearWithMe": "Bear with me...",
+        "hangTight": "Hang tight...",
+        "justASec": "Just a sec...",
+        "workingMyMagic": "Working my magic...",
+        "almostThere": "Almost there...",
+        "giveMeAMoment": "Give me a moment..."
       },
-      "mine": "Mine",
-      "accepted": "Accepted version",
-      "deleted": "Deleted",
-      "sideSummary": "{path} · {size}",
-      "blocking": "This collision cannot be resolved automatically. Rename the affected file outside Collab, then try again.",
-      "reload": "Reload conflicts"
+      "hint": " (esc to interrupt · {duration})"
     },
-    "team": {
-      "title": "Team changes",
-      "loading": "Loading change requests…",
-      "loadFailed": "Could not load change requests.",
-      "retry": "Retry",
-      "stale": "Showing saved change requests · Offline",
-      "empty": "No open changes",
-      "unknownMember": "Unknown member",
-      "ownMember": "You",
-      "comments": "{count} comments"
+    "contextUsage": {
+      "label": "Context usage",
+      "details": "Context usage: {details}",
+      "nearLimit": " (Approaching limit, run {command} to continue)"
     },
-    "comments": {
-      "title": "Comments ({count})",
-      "empty": "No comments yet",
-      "input": "Add a comment",
-      "placeholder": "Add context or feedback…",
-      "required": "Enter a comment.",
-      "tooLarge": "Comment is too large.",
-      "submitFailed": "Could not add comment.",
-      "submit": "Comment",
-      "submitting": "Adding…",
-      "retry": "Retry comment",
-      "outdated": "Outdated"
+    "suggestions": {
+      "loading": "Loading…",
+      "noMatches": "No matches",
+      "loadFailed": "Could not load suggestions",
+      "retryHint": "Type again to retry",
+      "providerLoading": "Loading provider commands…",
+      "providerRetry": "Try provider command discovery again",
+      "builtInDescriptions": {
+        "new": "Start a new conversation",
+        "compact": "Compact conversation history",
+        "sessions": "Resume a previous conversation",
+        "fast": "Toggle fast mode",
+        "side": "Ask a temporary side question from the latest reply"
+      }
+    },
+    "approval": {
+      "title": "Permission required",
+      "question": "Allow this action?",
+      "deny": "Deny",
+      "allowOnce": "Allow once",
+      "alwaysAllow": "Always allow",
+      "alwaysAllowActionInProject": "Always allow {action} in this project.",
+      "alwaysAllowPatternsInProject": "Always allow these patterns in this project: {patterns}",
+      "mcpRequest": "MCP request",
+      "mcpServer": "MCP server: {server}",
+      "decline": "Decline",
+      "allow": "Allow",
+      "cancelRequest": "Cancel this request.",
+      "declineRequest": "Decline this request.",
+      "acceptRequest": "Accept this request.",
+      "fileChange": "File change",
+      "fileChangeReason": "File change: {reason}",
+      "permissionRequest": "Permission request",
+      "permissionReason": "Permission request: {reason}",
+      "permissionRead": "Read: {paths}",
+      "permissionWrite": "Write: {paths}",
+      "permissionDenyRead": "Deny read: {paths}",
+      "permissionNetwork": "Network access",
+      "permissionFullDisk": "entire filesystem",
+      "permissionMinimalPaths": "minimal system paths",
+      "permissionProjectRoots": "project roots",
+      "permissionProjectRootsSubpath": "{subpath} in project roots",
+      "networkAccess": "Allow {protocol} access to {host}",
+      "execute": "Execute: {command}",
+      "executeCommand": "Execute command",
+      "allowSimilar": "Allow similar commands",
+      "execPolicy": "Approve and store an exec policy amendment.",
+      "host": "host",
+      "allowHost": "Always allow {host}",
+      "denyHost": "Always block {host}",
+      "allowRule": "Apply an allow rule for {host}.",
+      "denyRule": "Apply a deny rule for {host}.",
+      "allowStrictTurn": "Allow for this turn with strict auto-review",
+      "review": {
+        "inProgress": "Reviewing {action}",
+        "approved": "Auto-review approved {action}",
+        "denied": "Auto-review denied {action}",
+        "timedOut": "Auto-review timed out for {action}",
+        "aborted": "Auto-review was interrupted for {action}",
+        "retryHint": "While this session is connected, use /approve to authorize one retry.",
+        "terminalInput": "Terminal input for {process}: {input}",
+        "risk": "Risk: {level}",
+        "riskLevels": {
+          "low": "low",
+          "medium": "medium",
+          "high": "high",
+          "critical": "critical"
+        },
+        "strictRequired": "Strict auto-review is required for this turn.",
+        "noDenials": "No recent auto-review denials in this session.",
+        "chooseRetry": "Select a denied action to approve for one retry.",
+        "pickerSubtitle": "Approving allows one retry. Auto-review still checks it.",
+        "pickerTitle": "Approve a denied action",
+        "selectHint": "Select",
+        "approveHint": "Approve",
+        "cancelHint": "Cancel",
+        "retryUnconfirmed": "Could not confirm whether Codex recorded the approval.",
+        "retryRecorded": "Approval recorded for one retry. Codex will review the retry."
+      },
+      "allowForTurn": "Allow for this turn",
+      "allowForSession": "Allow for this session",
+      "allowFilesForSession": "Allow changes to these files for this session",
+      "denyAndStop": "Deny and stop the turn",
+      "execPolicyPrefix": "Save a rule allowing commands that start with: {prefix}",
+      "details": "{tool} approval details",
+      "unexpectedSelection": "Unexpected approval selection: \"{value}\"",
+      "runCommand": "Run command: {pattern}",
+      "readFile": "Read file: {pattern}",
+      "writeFile": "Write to file: {pattern}",
+      "editFile": "Edit file: {pattern}",
+      "searchFiles": "Search files matching: {pattern}",
+      "searchContent": "Search content matching: {pattern}",
+      "unknownPattern": "(unknown)",
+      "deepseekRequest": "DeepSeek requests permission.",
+      "deepseekTool": "DeepSeek tool"
+    },
+    "disclosure": {
+      "expand": "{label} - click to expand",
+      "collapse": "{label} - click to collapse"
+    },
+    "removeItem": "Remove {item}",
+    "agent": "Agent: {agent}",
+    "promptLine": "Prompt: {prompt}",
+    "executionNotices": {
+      "initializeFailed": "Failed to initialize agent execution. Please try again.",
+      "unavailable": "Agent execution is not available. Please reload the plugin.",
+      "sessionUnavailable": "This conversation's native session isn't available under the current CLI configuration. Start a new chat to continue.",
+      "unsentFallback": "Message was not sent. Please try again.",
+      "providerRetry": "Retrying after a provider error (attempt {attempt}): {message}"
+    },
+    "images": {
+      "unsupportedProvider": "Image attachments are not supported by this provider.",
+      "tooLarge": "Image exceeds {size} limit.",
+      "unsupportedType": "Unsupported image type.",
+      "attachFailed": "Failed to attach image.",
+      "label": "Image",
+      "numbered": "Image {number}",
+      "attachment": "Image attachment: {name} · {size}",
+      "fileNotFound": "{message} (File not found)",
+      "permissionDenied": "{message} (Permission denied)",
+      "preview": "Image preview: {name}",
+      "closePreview": "Close image preview",
+      "previewImage": "Preview {name}",
+      "zoomLevel": "{percent}%"
+    },
+    "pi": {
+      "extension": "Pi extension",
+      "notification": "Pi extension notification.",
+      "retrying": "Pi is retrying the turn (attempt {attempt} of {maxAttempts}).",
+      "retryingUnknownAttempt": "Pi is retrying the turn.",
+      "retryFinished": "Pi retry finished.",
+      "compacting": "Pi is compacting the conversation context."
+    },
+    "sessionMessage": {
+      "undelivered": "Messages from {senders} could not be delivered.",
+      "fromLabel": "From session:"
+    },
+    "lifecycleFeedback": {
+      "runningArchive": "Running sessions cannot be archived",
+      "archiveSkippedOne": "Skipped {count} session that is open or running",
+      "archiveSkippedOther": "Skipped {count} sessions that are open or running",
+      "runningDelete": "Running sessions cannot be deleted",
+      "deleteSkippedOne": "Skipped {count} session that is running",
+      "deleteSkippedOther": "Skipped {count} sessions that are running",
+      "deletedCloseFallback": "Failed to close the deleted session",
+      "autoFailed": "Failed to auto-archive inactive sessions",
+      "autoOne": "Auto-archived {count} inactive session",
+      "autoOther": "Auto-archived {count} inactive sessions",
+      "nativeFailure": "{provider} could not archive or restore its sessions: {reason}"
+    },
+    "sessionTools": {
+      "noSessions": "No sessions",
+      "thisSession": "This session",
+      "truncated": "More sessions not shown",
+      "recipient": "Recipient",
+      "model": "Model",
+      "reasoning": "Reasoning",
+      "message": "Message",
+      "openSession": "Open session {sessionId}",
+      "openProviderSession": "Open {provider} session {sessionId}",
+      "sessionMissing": "That session no longer exists.",
+      "openFailed": "Failed to open session: {message}",
+      "openUnavailable": "Sessions cannot be opened from here.",
+      "providersIncluded": "Included available providers and models",
+      "newSession": "New session",
+      "session": "Session",
+      "turns": "Turns",
+      "turnRange": "{from}–{to} of {total}",
+      "noTurns": "None yet",
+      "mode": "Delivery",
+      "modeSteer": "Steer into running turn",
+      "modeInterrupt": "Interrupt current work"
+    },
+    "modelPicker": {
+      "options": "Model options",
+      "provider": "Provider",
+      "modelLabel": "Model: {label}",
+      "unavailable": "Model unavailable",
+      "setup": "Set up models",
+      "guidance": "Choose an enabled model in provider settings. If discovery failed, refresh the model list.",
+      "model": "Model",
+      "empty": "No models available. Check provider settings and refresh the model list if discovery failed.",
+      "changeModelFailed": "Failed to change model",
+      "defaultEffort": "Default",
+      "effortLabel": "effort {label}",
+      "thinking": "Thinking",
+      "changeEffortFailed": "Failed to change effort level",
+      "fastActive": "fast mode on",
+      "fast": "Fast",
+      "fastLabel": "Fast mode: {label}",
+      "speed": "Speed",
+      "speedActive": "speed {label}",
+      "standard": "Standard",
+      "changeTierFailed": "Failed to change service tier"
+    },
+    "navigation": {
+      "scrollToTop": "Scroll to top",
+      "previousMessage": "Previous message",
+      "directory": "Conversation directory",
+      "nextMessage": "Next message",
+      "scrollToBottom": "Scroll to bottom",
+      "emptyDirectory": "No user prompts in this conversation"
+    },
+    "tabNavigation": {
+      "tabName": "Tab name",
+      "renameTab": "Rename tab…",
+      "resetName": "Reset tab name",
+      "showNumber": "Show number",
+      "showName": "Show name",
+      "showTitle": "Show title",
+      "moveLeft": "Move left",
+      "moveRight": "Move right",
+      "closeTab": "Close tab",
+      "active": "active",
+      "needsInput": "needs your input",
+      "working": "working",
+      "errorReview": "stopped with an error, ready to review",
+      "finishedReview": "finished, ready to review",
+      "idle": "idle",
+      "badge": "{title}, {status}",
+      "namedBadge": "{label} ({title}), {status}",
+      "newTab": "New tab",
+      "newConversation": "New conversation",
+      "showWideFailed": "Failed to show the session in the wide layout",
+      "createTabFailed": "Failed to create tab",
+      "createConversationFailed": "Failed to create conversation",
+      "startConversationFailed": "Failed to start a new conversation",
+      "switchFailed": "Failed to switch tab",
+      "closeFailed": "Failed to close tab",
+      "resize": "Resize conversation sessions",
+      "previewCloseFailed": "Failed to close the provisional session preview",
+      "commandNew": "New",
+      "commandReplace": "Replace current conversation",
+      "commandClose": "Close current tab",
+      "commandRename": "Rename current tab"
+    },
+    "projects": {
+      "header": "Projects",
+      "noSessions": "No sessions",
+      "newSessionIn": "New session in {name}",
+      "actionsFor": "Actions for {name}",
+      "newProjectAction": "New project",
+      "chipLabel": "Project: {name}",
+      "noProject": "No project",
+      "menu": {
+        "edit": "Edit project",
+        "openMemory": "Open project memory",
+        "archive": "Archive project",
+        "restore": "Restore project",
+        "pin": "Pin project",
+        "unpin": "Unpin project",
+        "delete": "Delete project",
+        "moveTo": "Move to project…",
+        "moveSelectionTo": "Move {count} sessions to project…",
+        "removeFrom": "Remove from project",
+        "removeSelectionFrom": "Remove {count} session from project",
+        "removeSelectionFromPlural": "Remove {count} sessions from project",
+        "newProject": "New project…"
+      },
+      "deleteConfirm": "Delete project “{name}” and move its memory file to the trash? Its sessions stay, outside any project.",
+      "errors": {
+        "create": "Failed to create project",
+        "update": "Failed to update project",
+        "delete": "Failed to delete project",
+        "archive": "Failed to archive project",
+        "restore": "Failed to restore project",
+        "pin": "Failed to update project pin",
+        "reorder": "Failed to reorder projects",
+        "move": "Failed to move sessions to project",
+        "remove": "Failed to remove sessions from project",
+        "start": "Failed to start a session in this project"
+      },
+      "editor": {
+        "titleNew": "New project",
+        "titleEdit": "Edit project",
+        "name": "Name",
+        "nameDesc": "Shown in the session manager and in member sessions.",
+        "namePlaceholder": "Project name",
+        "iconButton": "Project icon: {icon}",
+        "iconDefault": "Default folder",
+        "iconPicker": "Choose project icon",
+        "iconSearch": "Search icons",
+        "iconNoMatches": "No icons match.",
+        "instructions": "Instructions",
+        "instructionsDesc": "Added to the system prompt of every member session from its next turn.",
+        "memoryPath": "Memory file",
+        "memoryPathDesc": "Vault path of the project memory file. A missing .md extension is added. Changing it moves the file.",
+        "memoryPathPlaceholder": "Folder/MEMORY.md",
+        "memoryPathInvalid": "Enter a file path inside the vault, such as Projects/MEMORY.md.",
+        "memoryPathTaken": "{path} is already used by a file or another project.",
+        "openMemory": "Open",
+        "nameRequired": "Enter a project name."
+      },
+      "memory": {
+        "title": "Project memory: {name}",
+        "reload": "Reload",
+        "overwrite": "Overwrite",
+        "recreate": "Recreate from template",
+        "edit": "Edit",
+        "preview": "Preview",
+        "missing": "The project memory file is missing.",
+        "conflict": "The memory file changed since it was loaded. Reload to discard your edits, or overwrite to keep them.",
+        "loadFailed": "Failed to load the project memory",
+        "saveFailed": "Failed to save the project memory",
+        "saved": "Project memory saved",
+        "loading": "Loading…",
+        "updated": "Updated {time}",
+        "changedOutside": "The memory file was updated outside this window, probably by an agent.",
+        "keepMine": "Keep my edits",
+        "discardConfirm": "Discard your unsaved changes to the project memory?",
+        "discard": "Discard",
+        "emptyHint": "Agents fill this in as the project progresses."
+      }
     }
   },
+  "inlineEdit": {
+    "commandName": "Inline edit",
+    "viewUnavailable": "Inline edit unavailable: could not access the active Markdown view.",
+    "inserted": "Inserted",
+    "applied": "Edit applied",
+    "editorUnavailable": "Inline edit unavailable: could not access the active editor. Try reopening the note.",
+    "stale": "Inline edit was not applied because the source document or selection changed.",
+    "initialProviderFailed": "Inline edit unavailable: failed to start the {provider} provider.",
+    "vaultFailed": "Failed to load vault files. Vault @-mentions may be unavailable.",
+    "editLabel": "Edit instructions",
+    "insertLabel": "Insert instructions",
+    "editPlaceholder": "Edit instructions...",
+    "insertPlaceholder": "Insert instructions...",
+    "modelUnavailable": "Select an available model in Claudian settings.",
+    "providerFailed": "Failed to start the {provider} provider.",
+    "actionsLabel": "Inline edit actions",
+    "lineOne": "line",
+    "lineOther": "lines",
+    "reject": "Reject",
+    "accept": "Accept",
+    "rejectLabel": "Reject inline edit",
+    "acceptLabel": "Accept inline edit",
+    "retryFallback": "Error - try again",
+    "replyPlaceholder": "Reply to continue...",
+    "noResponseFallback": "No response from agent",
+    "followUpPlaceholder": "Ask for changes, or press Enter to accept"
+  },
   "settings": {
-    "title": "Claudian Settings",
     "tabs": {
       "general": "General",
-      "collab": "Collab",
       "providers": "Providers",
-      "claude": "Claude",
-      "codex": "Codex"
+      "skills": "Skills"
+    },
+    "providerSettings": {
+      "unavailable": "Provider settings are unavailable.",
+      "loadFailed": "Could not load provider settings: {message}"
     },
     "display": "Display",
     "conversations": "Conversations",
     "content": "Content",
     "input": "Input",
-    "setup": "Setup",
     "models": "Models",
+    "responses": "Responses",
     "experimental": "Experimental",
     "userName": {
       "name": "What should Claudian call you?",
@@ -451,6 +805,14 @@
       "name": "Custom system prompt",
       "desc": "Additional instructions appended to the default system prompt"
     },
+    "showTabTitlesByDefault": {
+      "name": "Show tab titles by default",
+      "desc": "New chat tabs show their conversation title instead of a number. Open tabs keep their display, and any tab can still switch."
+    },
+    "chatFontScale": {
+      "name": "Chat font size",
+      "desc": "Scale chat text relative to the note font size. 100% matches notes."
+    },
     "autoTitle": {
       "name": "Auto-generate conversation titles",
       "desc": "Automatically generate conversation titles after the first user message is sent."
@@ -463,7 +825,8 @@
     "titleModel": {
       "name": "Title generation model",
       "desc": "Model used for auto-generating conversation titles.",
-      "auto": "Auto (Haiku)"
+      "select": "Select a model",
+      "unavailableWarning": "Automatic titles are paused. Select an available title model."
     },
     "navMappings": {
       "name": "Vim-style navigation mappings",
@@ -471,124 +834,33 @@
     },
     "requireCommandOrControlEnterToSend": {
       "name": "Require Command/Ctrl+Enter to send",
-      "desc": "When enabled, Enter inserts a newline. Command+Enter sends on macOS; Ctrl+Enter sends on Windows and Linux."
-    },
-    "hotkeys": "Hotkeys",
-    "inlineEditHotkey": {
-      "name": "Inline Edit",
-      "descWithKey": "Current hotkey: {hotkey}",
-      "descNoKey": "No hotkey set",
-      "btnChange": "Change",
-      "btnSet": "Set hotkey"
-    },
-    "openChatHotkey": {
-      "name": "Open Chat",
-      "descWithKey": "Current hotkey: {hotkey}",
-      "descNoKey": "No hotkey set",
-      "btnChange": "Change",
-      "btnSet": "Set hotkey"
-    },
-    "newSessionHotkey": {
-      "name": "Replace Current Conversation",
-      "descWithKey": "Current hotkey: {hotkey}",
-      "descNoKey": "No hotkey set",
-      "btnChange": "Change",
-      "btnSet": "Set hotkey"
-    },
-    "newTabHotkey": {
-      "name": "New",
-      "descWithKey": "Current hotkey: {hotkey}",
-      "descNoKey": "No hotkey set",
-      "btnChange": "Change",
-      "btnSet": "Set hotkey"
-    },
-    "closeTabHotkey": {
-      "name": "Close Tab",
-      "descWithKey": "Current hotkey: {hotkey}",
-      "descNoKey": "No hotkey set",
-      "btnChange": "Change",
-      "btnSet": "Set hotkey"
-    },
-    "slashCommands": {
-      "name": "Commands and Skills",
-      "desc": "Manage vault-level commands and skills stored in .claude/commands/ and .claude/skills/. Triggered by /name."
-    },
-    "hiddenSlashCommands": {
-      "name": "Hidden Commands and Skills",
-      "desc": "Hide specific commands and skills from the dropdown. Useful for hiding Claude Code entries that are not relevant to Claudian. Enter names without the leading slash, one per line.",
-      "placeholder": "commit\nbuild\ntest"
-    },
-    "mcpServers": {
-      "name": "MCP Servers",
-      "descBeforeCommand": "Claude Code manages MCP servers via its own CLI. Configure with ",
-      "descAfterCommand": " and they will be available in Claudian. ",
-      "learnMore": "Learn more"
-    },
-    "plugins": {
-      "name": "Claude Code Plugins",
-      "desc": "Manage Claude Code plugins discovered from ~/.claude/plugins. Enabled plugins are stored per vault in .claude/settings.json."
-    },
-    "subagents": {
-      "name": "Subagents",
-      "desc": "Manage vault-level subagents stored in .claude/agents/. Each Markdown file defines one custom agent.",
-      "noAgents": "No subagents configured. Click + to create one.",
-      "deleteConfirm": "Delete subagent \"{name}\"?",
-      "saveFailed": "Failed to save subagent: {message}",
-      "refreshFailed": "Failed to refresh subagents: {message}",
-      "deleteFailed": "Failed to delete subagent: {message}",
-      "renameCleanupFailed": "Warning: could not remove old file for \"{name}\"",
-      "created": "Subagent \"{name}\" created",
-      "updated": "Subagent \"{name}\" updated",
-      "deleted": "Subagent \"{name}\" deleted",
-      "duplicateName": "An agent named \"{name}\" already exists",
-      "descriptionRequired": "Description is required",
-      "promptRequired": "System prompt is required",
-      "modal": {
-        "titleEdit": "Edit Subagent",
-        "titleAdd": "Add Subagent",
-        "name": "Name",
-        "nameDesc": "Lowercase letters, numbers, and hyphens only",
-        "namePlaceholder": "code-reviewer",
-        "description": "Description",
-        "descriptionDesc": "Brief description of this agent",
-        "descriptionPlaceholder": "Reviews code for bugs and style",
-        "advancedOptions": "Advanced options",
-        "model": "Model",
-        "modelDesc": "Model override for this agent",
-        "tools": "Tools",
-        "toolsDesc": "Comma-separated list of allowed tools (empty = all)",
-        "disallowedTools": "Disallowed tools",
-        "disallowedToolsDesc": "Comma-separated list of tools to disallow",
-        "skills": "Skills",
-        "skillsDesc": "Comma-separated list of skills",
-        "prompt": "System prompt",
-        "promptDesc": "Instructions for the agent",
-        "promptPlaceholder": "You are a code reviewer. Analyze the given code for..."
-      }
+      "descByDefault": "Enter sends, Shift+Enter inserts a newline, and Cmd/Ctrl+Enter steers a running turn.",
+      "descWhenRequired": "Enter inserts a newline, Cmd/Ctrl+Enter sends, and Cmd/Ctrl+Shift+Enter steers a running turn."
     },
     "safety": "Safety",
     "loadUserSettings": {
-      "name": "Load user Claude settings",
-      "desc": "Load ~/.claude/settings.json. When enabled, user's Claude Code permission rules may bypass Safe mode."
+      "name": "Load user Claude Code settings",
+      "desc": "Load user-level Claude Code configuration from ~/.claude: settings.json, skills, commands, agents, and plugins. When disabled, only vault-level configuration is available. When enabled, user permission rules also apply and may allow actions without asking."
     },
-    "claudeSafeMode": {
-      "name": "Safe mode",
-      "desc": "Permission mode used when the Safe toggle is active."
-    },
-    "codexSafeMode": {
-      "name": "Safe mode",
-      "desc": "Sandbox mode used when the Safe toggle is active."
+    "codexSandbox": {
+      "name": "Sandbox",
+      "desc": "File access in Approve for me and Ask for approval modes. Read only asks before every edit; Full access ignores this."
     },
     "environment": "Environment",
+    "sharedEnvironment": {
+      "name": "Shared environment",
+      "desc": "Provider-neutral runtime variables shared across all providers. Use this for PATH, proxy, cert, and temp variables."
+    },
     "customVariables": {
       "name": "Custom variables",
-      "desc": "Environment variables for Claude SDK (KEY=VALUE format, one per line). Shell export prefix supported."
+      "desc": "Runtime variables owned by Claude Code only. Use this for ANTHROPIC_* and Claude Code-specific toggles."
     },
     "envSnippets": {
       "name": "Snippets",
       "addBtn": "Add snippet",
-      "noSnippets": "No saved environment snippets yet. Click + to save your current environment configuration.",
+      "saveCurrent": "Save current environment as a snippet",
       "nameRequired": "Please enter a name for the snippet",
+      "insert": "Insert",
       "modal": {
         "titleEdit": "Edit snippet",
         "titleSave": "Save snippet",
@@ -601,65 +873,18 @@
         "save": "Save",
         "update": "Update",
         "cancel": "Cancel"
-      }
-    },
-    "customModelOverrides": {
-      "name": "Custom model overrides",
-      "desc": "Set model selector aliases and context window sizes for custom models."
+      },
+      "insertFailed": "Failed to insert snippet",
+      "deleteConfirm": "Delete environment snippet \"{name}\"?",
+      "deleteFailed": "Failed to delete snippet"
     },
     "customModelAliases": {
-      "placeholder": "Alias"
-    },
-    "customContextLimits": {
-      "name": "Custom Context Limits",
-      "desc": "Set context window sizes for your custom models. Leave empty to use the default (200k tokens).",
-      "invalid": "Invalid format. Use: 256k, 1m, or exact count (1000-10000000)."
-    },
-    "customModels": {
-      "name": "Custom models",
-      "desc": "Append additional Claude model IDs to the picker, one per line. Environment model overrides still replace the picker.",
-      "placeholder": "claude-opus-4-6\nclaude-opus-4-5-20251101"
+      "ariaLabel": "Alias for {model}",
+      "ariaDescription": "Custom label shown in the model selector. Leave empty to use the default."
     },
     "enableChrome": {
       "name": "Enable Chrome extension",
-      "desc": "Allow Claude to interact with Chrome via the claude-in-chrome extension. Requires the extension to be installed. Requires session restart."
-    },
-    "enableBangBash": {
-      "name": "Enable bash mode (!)",
-      "desc": "Type ! on empty input to enter bash mode. Runs commands directly via Node.js child_process. Requires view reopen.",
-      "validation": {
-        "noNode": "Node.js not found on PATH. Install Node.js or check your PATH configuration."
-      }
-    },
-    "maxWarmAgentProcesses": {
-      "name": "Maximum concurrent running sessions",
-      "desc": "Maximum number of agent sessions kept ready at once (5-10). Older idle sessions pause automatically and resume when used."
-    },
-    "collabGitInstallation": {
-      "summary": "Git setup help",
-      "requirement": "Claudian Collab uses Native Git 2.38 or newer installed on your computer.",
-      "verify": "Ask Claudian to check and verify your installation:",
-      "prompt": "Check my Git installation on this computer.\n1. Report whether Git is installed, the executable path, and the version.\n2. If Git is not installed, advise me how to install it on this device.\n3. Do not install or change anything."
-    },
-    "collabGitStatus": {
-      "checking": "Checking Git…",
-      "available": "Git executable detected",
-      "unavailable": "Git executable not found"
-    },
-    "collabReadMore": "Read more about Claudian Collab Mode",
-    "collabGitPath": {
-      "name": "Native Git path",
-      "desc": "Optional absolute path to Native Git for Collab. Leave empty to detect Git automatically.",
-      "placeholder": "Auto-detect Git"
-    },
-    "collabEnabled": {
-      "name": "Enable Collab",
-      "desc": "Enable local collaboration, Collab references, and the Agent Runtime for this Vault."
-    },
-    "collabProjectsFolder": {
-      "name": "Projects folder",
-      "desc": "Vault-relative folder for future Collab Projects. You do not need to create it first; Claudian creates or claims it on the next Create or Join. Existing Projects stay in place.",
-      "placeholder": "workspace"
+      "desc": "Allow Claude Code to interact with Chrome via the claude-in-chrome extension. Requires the extension to be installed. Requires session restart."
     },
     "enableDualPane": {
       "name": "Enable dual-pane mode",
@@ -669,9 +894,14 @@
       "name": "Restore tabs on startup",
       "desc": "Reopen all tabs in single-pane mode or the last active tab in dual-pane mode."
     },
-    "enableFilePane": {
-      "name": "Enable file pane",
-      "desc": "Show a Files tab in the dual-pane session manager."
+    "sessionAutoArchiveAfter": {
+      "name": "Auto-archive inactive sessions",
+      "desc": "Archive unpinned sessions with no activity for the chosen period. Open and running sessions are skipped.",
+      "multiSelectHint": "Option-click (Alt-click on Windows and Linux) sessions to select several, then right-click to pin or archive them.",
+      "off": "Off",
+      "days7": "After 7 days",
+      "days14": "After 14 days",
+      "days30": "After 30 days"
     },
     "dualPaneSide": {
       "name": "Dual-pane side",
@@ -687,6 +917,10 @@
       "name": "Defer math rendering during streaming",
       "desc": "Show raw LaTeX while responses stream, then render math once when each text block completes."
     },
+    "pluginRenderedFenceLanguages": {
+      "name": "Fence languages rendered by plugins",
+      "desc": "Code block languages, one per line, passed to the plugin that renders them in notes (for example vega-lite). They render once the response finishes. Other code blocks always display as code."
+    },
     "expandFileEditsByDefault": {
       "name": "Expand file edits by default",
       "desc": "Show Write and Edit diffs expanded when they first appear."
@@ -698,14 +932,31 @@
       "leftSidebar": "Left sidebar",
       "mainTab": "Main editor tab"
     },
+    "enableZenMode": {
+      "name": "Enable zen mode",
+      "desc": "Keep a minimal chat interface visible when the sidebar is hidden."
+    },
+    "cliInstallation": {
+      "disclosure": "{name} installation",
+      "description": "Optional CLI path for this computer. Leave empty to detect automatically.",
+      "checking": "Checking CLI…",
+      "versionUnavailable": "Version unavailable",
+      "notFound": "Not found",
+      "custom": "Custom path",
+      "auto": "Auto-detected",
+      "checkFailed": "Could not check CLI",
+      "saveFailed": "Could not save the path. Try again."
+    },
     "cliPath": {
-      "name": "Claude CLI path",
-      "desc": "Custom path to Claude Code CLI. Leave empty for auto-detection.",
-      "descWindows": "For the native installer, use claude.exe. For npm/pnpm/yarn or other package manager installs, use the cli-wrapper.cjs path (not claude.cmd).",
-      "descUnix": "Paste the output of \"which claude\" — works for both native and npm/pnpm/yarn installs.",
+      "name": "Claude Code CLI path",
+      "genericName": "CLI path",
       "validation": {
         "notExist": "Path does not exist",
-        "isDirectory": "Path is a directory, not a file"
+        "isDirectory": "Path is a directory, not a file",
+        "mustBeAbsolute": "Path must be absolute",
+        "notFile": "Path must point to a file",
+        "notAccessible": "Path is not accessible",
+        "notExecutable": "Path must be executable"
       }
     },
     "language": {
@@ -714,38 +965,73 @@
     },
     "providerEnablement": {
       "name": "Enable {provider}",
-      "desc": "Make enabled {provider} models available for new conversations. Existing sessions are preserved when disabled.",
       "lastProviderWarning": "At least one provider must remain enabled for Claudian to work.",
       "noModelsWarning": "No {provider} models are enabled. Go to Models below and enable at least one model."
     },
+    "modelPicker": {
+      "name": "Visible models",
+      "desc": "Choose which models are available in the chat selector. Drag to reorder them; the provider uses the first currently usable model as its default. Select at least one model to use this provider.",
+      "browse": "Browse models",
+      "filterLabel": "Filter {provider} models",
+      "searchPlaceholder": "Filter by model, provider, or ID...",
+      "providerFilterLabel": "Filter model providers",
+      "allProviders": "All providers ({count})",
+      "discover": "Discover",
+      "visible": "Visible: ",
+      "ofDiscovered": " of {count} discovered",
+      "oneProvider": " | 1 provider",
+      "manyProviders": " | {count} providers",
+      "loadingModels": "Loading models...",
+      "loading": "Loading...",
+      "available": "{count} available",
+      "noneDiscovered": "No models discovered yet",
+      "selected": "Selected ({count})",
+      "clearAllLabel": "Clear all selected {provider} models",
+      "reorderLabel": "Reorder {model}; drag or use the Up and Down Arrow keys",
+      "default": "Default",
+      "unavailable": "Unavailable",
+      "aliasLabel": "Alias (optional)",
+      "removeLabel": "Remove {model}",
+      "noMatch": "No models match your filter.",
+      "emptyCatalog": "No {provider} models reported. Check your configuration and click Discover.",
+      "loadingCatalog": "Loading {provider} models…",
+      "stale": "{provider} model catalog is stale. Click Discover to refresh it."
+    },
+    "claude": {
+      "promptSuggestions": {
+        "name": "Prompt suggestions",
+        "desc": "Show Claude’s predicted next prompt in the empty composer. Each suggestion is an extra Claude request after every turn and can drain your usage limits faster."
+      },
+      "configuration": "Configuration",
+      "responseStyle": {
+        "name": "Response style",
+        "desc": "Claude Code output style for replies, including custom styles. “Claude Code setting” follows your Claude Code configuration. The list updates when models are refreshed or a chat starts.",
+        "default": "Default",
+        "inherit": "Claude Code setting"
+      }
+    },
     "codex": {
-      "installationMethod": {
-        "name": "Installation method",
-        "desc": "How Claudian should launch Codex on Windows. Native Windows uses a Windows executable path. WSL launches the Linux CLI inside a selected distro.",
-        "nativeWindows": "Native Windows",
-        "wsl": "WSL"
-      },
       "cliPath": {
-        "name": "Codex CLI path",
-        "descUnix": "Custom path to the local Codex CLI. Leave empty to prefer known Codex installs, then PATH.",
-        "descWindows": "Custom path to the local Codex CLI. Leave empty to auto-detect from PATH. Use the native Windows executable path, usually `codex.exe`.",
-        "descWsl": "Linux-side Codex command or absolute path to run inside WSL. Leave empty for PATH lookup inside the selected distro.",
-        "validation": {
-          "wslWindowsPath": "WSL mode expects a Linux command or Linux absolute path, not a Windows executable path."
-        }
-      },
-      "wslDistroOverride": {
-        "name": "WSL distro override",
-        "desc": "Optional advanced override. Leave empty to infer the distro from a WSL workspace path when possible, otherwise use the default WSL distro."
+        "name": "Codex CLI path"
       },
       "safeMode": {
         "workspaceWrite": "Workspace write",
         "readOnly": "Read only"
       },
-      "customModels": {
-        "name": "Custom models",
-        "desc": "Append additional Codex model IDs to the picker, one per line. `OPENAI_MODEL` still takes precedence when set.",
-        "placeholder": "gpt-5.4\ngpt-5.3-codex-spark"
+      "responseStyle": {
+        "name": "Response style",
+        "desc": "Choose how Codex communicates on supported models.",
+        "pragmatic": "Pragmatic",
+        "friendly": "Friendly",
+        "neutral": "Neutral"
+      },
+      "responseVerbosity": {
+        "name": "Response verbosity",
+        "desc": "Choose the amount of detail in responses on supported models. Default uses your Codex configuration.",
+        "default": "Default",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High"
       },
       "reasoningSummary": {
         "name": "Reasoning summary",
@@ -759,30 +1045,12 @@
         "name": "Enable ultra effort",
         "desc": "Allow Ultra in the effort selector for Codex models that advertise support. Ultra uses maximum reasoning with automatic task delegation."
       },
-      "skills": {
-        "name": "Codex skills",
-        "desc": "Manage shared vault-level skills stored only in .agents/skills/.",
-        "hiddenName": "Hidden Skills",
-        "hiddenDesc": "Hide specific Codex skills from the dropdown. Enter skill names without the leading $, one per line.",
-        "hiddenPlaceholder": "analyze\nexplain\nfix"
-      },
-      "subagents": {
-        "name": "Codex subagents",
-        "desc": "Manage vault-level Codex subagents stored in .codex/agents/. Each TOML file defines one custom agent."
-      },
-      "mcp": {
-        "descBeforeCommand": "Codex manages MCP servers via its own CLI. Configure with ",
-        "descAfterCommand": " and they will be available in Claudian. ",
-        "learnMore": "Learn more"
-      },
       "environment": {
         "name": "Codex environment",
-        "desc": "Codex-owned runtime variables only. Use this for OPENAI_* and CODEX_* settings. If Codex auto-detection needs help, add its install directory to shared PATH instead of this provider section."
+        "desc": "Runtime variables owned by Codex only. Use this for OPENAI_* and CODEX_* settings. If Codex auto-detection needs help, add its install directory to shared PATH instead of this provider section."
       }
     },
     "agentSkills": {
-      "sectionTitle": "Skills",
-      "fixedRoot": "Managed in .agents/skills",
       "sharedExpectation": "Manage shared skills in .agents/skills/ for compatible providers.",
       "noSkills": "No shared skills configured. Click + to create one.",
       "skillBadge": "skill",
@@ -797,9 +1065,12 @@
       "created": "Shared skill \"{name}\" created.",
       "updated": "Shared skill \"{name}\" updated.",
       "deleted": "Shared skill \"{name}\" moved to trash.",
+      "fix": "Fix",
+      "fixed": "Skill \"{name}\" fixed.",
       "modal": {
         "titleEdit": "Edit Shared Skill",
         "titleAdd": "Add Shared Skill",
+        "titleFix": "Fix Skill",
         "name": "Skill name",
         "nameDesc": "Lowercase letters and numbers separated by single hyphens",
         "namePlaceholder": "code-reviewer",
@@ -816,75 +1087,155 @@
         "confirm": "Move to trash"
       }
     },
-    "codexSkills": {
-      "modal": {
-        "titleEdit": "Edit Codex Skill",
-        "titleAdd": "Add Codex Skill",
-        "directory": "Directory",
-        "directoryDesc": "Where to store the skill",
-        "skillName": "Skill name",
-        "skillNameDesc": "The name used after $ (e.g., \"analyze\" for $analyze)",
-        "description": "Description",
-        "descriptionDesc": "Optional description shown in dropdown",
-        "instructions": "Instructions",
-        "instructionsDesc": "The skill instructions (SKILL.md content)",
-        "instructionsPlaceholder": "Analyze the code for..."
+    "opencode": {
+      "emptyModels": "OpenCode server returned no enabled models for this vault. Check the vault's .opencode/opencode.json and OpenCode logs (run opencode debug paths to locate them). For OpenCode v2, configured V1 plugins may be incompatible. Compare opencode models --standalone in the vault, then click Discover.",
+      "environment": {
+        "name": "OpenCode environment variables",
+        "desc": "Extra environment variables passed to OpenCode."
       },
-      "instructionsRequired": "Instructions are required",
-      "saveFailed": "Failed to save Codex skill",
-      "header": "Codex Skills",
-      "noSkills": "No Codex skills in vault. Click + to create one.",
-      "skillBadge": "skill",
-      "deleted": "Codex skill \"{name}\" deleted",
-      "deleteFailed": "Failed to delete Codex skill",
-      "created": "Codex skill \"{name}\" created",
-      "updated": "Codex skill \"{name}\" updated"
+      "migrationNotice": {
+        "text": "OpenCode v1 is no longer supported. Update to OpenCode v2 to use it in Claudian.",
+        "link": "Migrate to OpenCode v2"
+      }
     },
-    "codexSubagents": {
-      "modal": {
-        "titleEdit": "Edit Codex Subagent",
-        "titleAdd": "Add Codex Subagent",
-        "nameDesc": "Agent name Codex uses when spawning (lowercase, hyphens, underscores)",
-        "descriptionDesc": "When Codex should use this agent",
-        "modelDesc": "Model override (leave empty to inherit)",
-        "namePlaceholder": "code_reviewer"
+    "pi": {
+      "environment": {
+        "name": "Pi environment variables",
+        "desc": "Environment variables passed only to Pi."
       },
-      "reasoningEffort": {
-        "name": "Reasoning effort",
-        "desc": "Model reasoning effort level",
-        "inherit": "Inherit",
-        "low": "Low",
-        "medium": "Medium",
-        "high": "High",
-        "xhigh": "Extra High"
+      "models": {
+        "desc": "Claudian keeps its own model list, separate from Pi's enabledModels. Discover lists every model Pi can authenticate in its current environment, grouped by the provider route Pi will call. The route determines credentials and billing."
+      }
+    },
+    "grok": {
+      "environment": {
+        "name": "Grok Build environment variables",
+        "desc": "Environment variables passed only to Grok Build. Custom-model secrets stay in this provider scope and are referenced from native config by env_key."
+      }
+    },
+    "antigravity": {
+      "environment": {
+        "name": "Antigravity environment variables",
+        "desc": "Environment variables passed only to Antigravity (agy), such as GEMINI_API_KEY."
       },
-      "sandboxMode": {
-        "name": "Sandbox mode",
-        "desc": "Sandbox restriction for this agent",
-        "inherit": "Inherit",
-        "readOnly": "Read only",
-        "dangerFullAccess": "Danger full access",
-        "workspaceWrite": "Workspace write"
+      "listModelsFailed": "Could not list Antigravity models. Run agy models in a terminal for details. To sign in, run agy acp --login.",
+      "updateReminder": "Claudian supports only the latest agy release, and agy changes quickly. Keep it up to date:"
+    },
+    "deepseek": {
+      "installation": {
+        "desc": "Auto prefers dsh, then discovers Desktop on macOS or Windows. To use Desktop when both are installed, enter its .app path or Windows install folder. Open Desktop once to complete setup.",
+        "wslDesc": "WSL requires Linux Node.js and npm dsh inside the selected distro, with its native Web profile configured. DeepSeek Harness Desktop cannot supply a WSL installation. Install @deepseek-ai/dsh in the distro or select Native Windows to use Desktop."
       },
-      "nicknameCandidates": {
-        "name": "Nickname candidates",
-        "desc": "Comma-separated display nicknames (e.g., atlas, delta, echo)"
+      "preset": "Preset",
+      "codeMode": {
+        "name": "Enable code mode",
+        "desc": "Applies from each conversation's next turn, including existing conversations. The model calls tools from native run_code programs instead of directly."
       },
-      "developerInstructions": {
-        "name": "Developer instructions",
-        "desc": "Core instructions that define the agent's behavior",
-        "placeholder": "Review code like an owner.\nPrioritize correctness, security, and missing test coverage.",
-        "required": "Developer instructions are required"
+      "presetPlugins": {
+        "name": "Additional preset plugins",
+        "desc": "Advanced. A YAML list (dsh's format) of native dsh plugin rows appended to Claudian's chat preset, each with its own \"id\" and \"name\". Rows cannot replace Claudian's own. Saving restarts DeepSeek Harness, which stops running turns. Plugins Claudian has no interface for, such as plan mode, may not work."
       },
-      "validation": {
-        "nameRequired": "Subagent name is required",
-        "nameTooLong": "Subagent name must be {count} characters or fewer",
-        "nameInvalid": "Subagent name can only contain lowercase letters, numbers, hyphens, and underscores",
-        "nicknameInvalid": "Nickname candidates can only contain ASCII letters, numbers, spaces, hyphens, and underscores",
-        "nicknameDuplicate": "Nickname candidates must be unique"
+      "presetPreview": "Preset preview",
+      "environment": {
+        "name": "DeepSeek Harness environment variables",
+        "desc": "Environment variables passed only to DeepSeek Harness. Uses your selected native Web or Desktop profile, credentials, models and MCP servers."
+      }
+    },
+    "skills": {
+      "subTabs": {
+        "claude": "Claude Code",
+        "shared": "Other providers"
       },
-      "header": "Codex Subagents",
-      "noAgents": "No Codex subagents in vault. Click + to create one."
+      "claudeHelp": "Claude Code skills in .claude/skills/ and commands in .claude/commands/.",
+      "sharedHelp": "Shared skills in .agents/skills/ for Codex, OpenCode, Pi, Grok Build and DeepSeek Harness.",
+      "status": {
+        "error": "Could not read the skill folders: {message}"
+      },
+      "synced": "Synced",
+      "actions": {
+        "sync": "Sync",
+        "resync": "Resync"
+      },
+      "commands": {
+        "title": "Claude Code commands",
+        "hint": "Commands work only in Claude Code. Converting them to skills is recommended.",
+        "badge": "command",
+        "empty": "No commands in .claude/commands.",
+        "convert": "Convert to skill",
+        "editTitle": "Edit Command",
+        "convertTitle": "Convert Command to Skill",
+        "nameDesc": "Path under .claude/commands without .md; nested commands use /",
+        "descriptionDesc": "Optional description shown in the command menu",
+        "updated": "Command \"{name}\" updated.",
+        "converted": "Command converted to skill \"{name}\".",
+        "deleted": "Command \"{name}\" moved to trash.",
+        "deleteTitle": "Delete Command",
+        "deleteDescription": "The command file will be moved to trash.",
+        "collisionFailed": "A command named \"{name}\" already exists."
+      },
+      "droppedFrontmatterWarning": "Saving keeps only name and description. These keys will be removed and provider behavior may change: {keys}",
+      "hidden": {
+        "name": "Hidden commands and skills",
+        "desc": "Hide commands and skills from every provider's command menu. Enter exact names without the leading slash, one per line (Pi skills use skill:name).",
+        "placeholder": "commit\ncompact\nskill:review"
+      },
+      "sync": {
+        "title": "Sync Skills",
+        "repairTitle": "Repair Skills Link",
+        "loading": "Checking skill folders...",
+        "intro": "Sync merges Claude Code's skills and commands into .agents/skills and links .claude/skills to it.",
+        "pros": {
+          "oneList": "One list for every provider.",
+          "newSkills": "New skills appear everywhere."
+        },
+        "cons": {
+          "dropped": "Only name and description are kept; provider-specific settings are dropped and behavior may change.",
+          "claudeSyntax": "Claude Code-only syntax won't work in other providers: {names}"
+        },
+        "attentionTitle": "Needs attention",
+        "nothingNeedsAttention": "Nothing needs attention.",
+        "nameField": "Name",
+        "descriptionField": "Description",
+        "ready": "Ready",
+        "problems": {
+          "name": "Invalid name. Use lowercase letters, numbers and hyphens.",
+          "description": "Missing description.",
+          "instructions": "No instructions. Add them to the file and sync again.",
+          "unreadable": "Its frontmatter can't be read. Fix the file and sync again.",
+          "sharedConflict": "A shared skill named \"{name}\" already exists.",
+          "itemConflict": "Another item is also named \"{name}\"."
+        },
+        "options": {
+          "fix": "Fix",
+          "replace": "Replace shared skill",
+          "discard": "Discard (move to trash)",
+          "keep": "Keep as command"
+        },
+        "continue": "Continue",
+        "confirmTitle": "Replace .claude/skills with a link?",
+        "confirmBody": ".claude/skills will be replaced by a link to .agents/skills. This can't be undone.",
+        "repairBody": ".claude/skills will be replaced by a link to .agents/skills. The folder it points to now is not changed.",
+        "linkBody": "Creates .claude/skills as a link to .agents/skills so Claude Code uses the shared skills. No files move.",
+        "linkWithItemsBody": "Commands become skills, then .claude/skills is created as a link to .agents/skills. This can't be undone.",
+        "devicesWarning": "Syncing this vault across devices? The link may not sync; run Sync on each device.",
+        "confirm": "Sync and link",
+        "partial": "Sync stopped before linking. Fix the items below and run Sync again.",
+        "failed": "Sync failed: {message}",
+        "summary": "Moved {moved}, converted {converted}, trashed {trashed}, removed {unlinked} link(s)."
+      }
+    },
+    "executionTarget": {
+      "installationMethod": {
+        "name": "Installation method",
+        "desc": "How Claudian should launch {provider} on Windows. Native Windows uses a Windows executable path. WSL launches the Linux CLI inside a selected distro.",
+        "nativeWindows": "Native Windows",
+        "wsl": "WSL"
+      },
+      "wslDistroOverride": {
+        "name": "WSL distro override",
+        "desc": "Optional advanced override. Leave empty to infer the distro from a WSL workspace path when possible, otherwise use the default WSL distro."
+      },
+      "wslWindowsPath": "WSL mode expects a Linux command or Linux absolute path, not a Windows executable path."
     }
   }
 }

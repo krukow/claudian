@@ -1,102 +1,414 @@
-/* Model selector */
-.claudian-model-selector {
+/*
+ * Input toolbar: one row of native chip buttons whose menus open on click.
+ * Shared chip and menu styles live here; each control's file adds its own modifiers.
+ */
+.claudian-input-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 6px 6px;
+}
+
+/* Narrow composers keep the model name and drop reasoning and fast-mode details (input box container). */
+@container (max-width: 300px) {
+  .claudian-toolbar-chip .claudian-toolbar-chip-secondary {
+    display: none;
+  }
+}
+
+/* Each menu is placed and sized against its own button. */
+.claudian-toolbar-chip-anchor {
   position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
 }
 
-.claudian-model-btn {
-  display: flex;
+/* Only the model chip gives up width; its name truncates first. */
+.claudian-toolbar-chip-anchor--model {
+  flex: 0 1 auto;
+}
+
+.claudian-input-toolbar button.claudian-toolbar-chip,
+.claudian-input-toolbar button.claudian-toolbar-chip:is(:hover, :focus, :focus-visible, :active) {
+  /* The button already shows its value, so Obsidian's aria-label hover tooltip would only repeat it. */
+  --no-tooltip: true;
+
+  appearance: none;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: 4px;
+  gap: 5px;
+  min-width: 0;
+  height: 24px;
+  overflow: hidden;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: calc(12 * var(--claudian-font-px));
+  font-weight: normal;
+  white-space: nowrap;
   cursor: pointer;
-  color: var(--claudian-brand);
-  font-size: 12px;
 }
 
-.claudian-model-label {
+/* Chips brighten their text on hover, focus and while open; they take no fill. */
+.claudian-input-toolbar button.claudian-toolbar-chip:is(:hover, :focus-visible, [aria-expanded='true']) {
+  color: var(--text-normal);
+}
+
+.claudian-input-toolbar button.claudian-toolbar-chip:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.claudian-toolbar-chip-primary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-normal);
   font-weight: 500;
+  text-overflow: ellipsis;
 }
 
-.claudian-model-chevron {
+.claudian-toolbar-chip-secondary {
+  flex: 0 0 auto;
+}
+
+.claudian-toolbar-chip-icon,
+.claudian-toolbar-chip-chevron {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
 }
 
-.claudian-model-chevron svg {
+.claudian-toolbar-chip-icon:empty {
+  display: none;
+}
+
+.claudian-toolbar-chip-icon svg {
   width: 12px;
   height: 12px;
 }
 
-.claudian-model-dropdown {
+.claudian-toolbar-chip-chevron svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0.6;
+}
+
+/* The chevron points up while its menu is open above the button. */
+.claudian-toolbar-chip[aria-expanded='true']:not([data-menu-placement='below']) .claudian-toolbar-chip-chevron {
+  transform: rotate(180deg);
+}
+
+/*
+ * Menu surface, opening above its button from the button's start edge. It fits its longest
+ * row: never narrower than the button, never wider than the input box.
+ */
+.claudian-toolbar-popover {
+  /* The surface's own aria-label would otherwise pop up as a tooltip over every control inside it. */
+  --no-tooltip: true;
+
   position: absolute;
-  bottom: 100%;
-  left: 0;
-  margin-bottom: 0;
+
+  /* Clears the toolbar's top padding, then a 4px gap. */
+  bottom: calc(100% + 8px);
+  inset-inline-start: 0;
+  z-index: 1000;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  background: var(--background-secondary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 4px;
-  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.15);
-  z-index: 1000;
+  box-sizing: border-box;
   width: max-content;
+  min-width: 100%;
+  max-width: min(280px, calc(100cqi - 12px));
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
   padding: 4px;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.15s ease, visibility 0.15s ease;
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 8px;
+
+  /* Secondary stays opaque when translucent themes clear the primary background. */
+  background-color: var(--background-secondary);
 }
 
-.claudian-model-selector:hover .claudian-model-dropdown {
-  opacity: 1;
-  visibility: visible;
+
+/* Floating menus choose the side with room and stay within the viewport's vertical edges. */
+.claudian-toolbar-popover.claudian-toolbar-popover--floating {
+  position: fixed;
+  top: var(--claudian-toolbar-popover-top, auto);
+  bottom: var(--claudian-toolbar-popover-bottom);
+  max-height: min(var(--claudian-toolbar-popover-max-height, 420px), 60vh);
+  inset-inline-start: auto;
+  right: var(--claudian-toolbar-popover-right);
+  min-width: var(--claudian-toolbar-popover-min-width);
+  max-width: 280px;
 }
 
-.claudian-model-group {
-  padding: 3px 8px;
-  font-size: 8px;
-  font-weight: 600;
-  color: var(--text-faint);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  pointer-events: none;
+.claudian-toolbar-popover[hidden] {
+  display: none;
 }
 
-.claudian-model-group:not(:first-child) {
+.claudian-toolbar-popover-section + .claudian-toolbar-popover-section,
+.claudian-toolbar-popover-group + .claudian-toolbar-popover-group {
   margin-top: 4px;
+  padding-top: 4px;
   border-top: 1px solid var(--background-modifier-border);
-  padding-top: 6px;
+}
+
+.claudian-toolbar-popover-heading {
+  padding: 6px 8px 3px;
+  color: var(--text-faint);
+  font-size: calc(10 * var(--claudian-font-px));
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.claudian-toolbar-popover-empty {
+  padding: 6px 8px;
+  color: var(--text-muted);
+  font-size: calc(12 * var(--claudian-font-px));
+}
+
+.claudian-toolbar-popover button.claudian-toolbar-popover-option,
+.claudian-toolbar-popover button.claudian-toolbar-popover-option:is(:hover, :focus, :focus-visible, :active) {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: auto;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: calc(12 * var(--claudian-font-px));
+  font-weight: normal;
+  text-align: start;
+  cursor: pointer;
+}
+
+.claudian-toolbar-popover button.claudian-toolbar-popover-option:is(:hover, :focus-visible) {
+  background: var(--background-modifier-hover);
+}
+
+/* Every provider icon carries that provider's logo colour; names stay normal text. */
+.claudian-toolbar-chip .claudian-model-provider-icon,
+.claudian-model-provider-tab .claudian-model-provider-icon {
+  color: var(--claudian-provider-logo);
+}
+
+/* Hover and focus share a fill, so keyboard focus also needs an outline. */
+.claudian-toolbar-popover button.claudian-toolbar-popover-option:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+
+.claudian-toolbar-popover-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.claudian-toolbar-popover-option-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.claudian-toolbar-popover-option-detail {
+  color: var(--text-muted);
+  font-size: calc(11 * var(--claudian-font-px));
+  line-height: 1.3;
+}
+
+.claudian-toolbar-popover-option-icon,
+.claudian-toolbar-popover-option-check {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.claudian-toolbar-popover-option-icon svg,
+.claudian-toolbar-popover-option-check svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Only the tick marks the current choice; the row keeps a plain surface. */
+.claudian-toolbar-popover-option-check {
+  color: var(--claudian-selection-check);
 }
 
 .claudian-model-provider-icon {
   flex-shrink: 0;
 }
 
-.claudian-model-option .claudian-model-provider-icon {
-  opacity: 0.7;
+/*
+ * Model popover: columns side by side (providers, models, then reasoning and fast mode), each
+ * scrolling on its own. Its size is fixed, so browsing providers or models never reshapes it:
+ * the height fits the model heading and four models with a one-line description, and longer
+ * lists scroll. Fixed line heights keep that sum exact under any theme.
+ */
+.claudian-toolbar-popover.claudian-model-popover {
+  --claudian-model-provider-tab-size: 28px;
+  --claudian-model-provider-tab-min-size: 20px;
+  --claudian-model-provider-gap: 2px;
+  --claudian-model-heading-height: calc(4px + 13px + 6px);
+  --claudian-model-row-height: calc(4px + 16px + 1px + 14px + 4px);
+
+  flex-direction: row;
+  align-items: stretch;
+  height: min(
+    calc(var(--claudian-model-heading-height) + 4 * var(--claudian-model-row-height) + 2px + 12px + 2px),
+    60vh
+  );
+  max-width: calc(100cqi - 12px);
+  overflow: hidden;
+  padding: 6px;
+  border-radius: 12px;
 }
 
-.claudian-model-option {
+.claudian-toolbar-popover.claudian-model-popover.claudian-toolbar-popover--floating {
+  max-width: min(560px, calc(100vw - 24px));
+}
+
+.claudian-model-column {
   display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 2px;
+}
+
+.claudian-model-column .claudian-toolbar-popover-heading {
+  padding-top: 4px;
+  padding-bottom: 6px;
+  line-height: calc(13 * var(--claudian-font-px));
+}
+
+/* Upstream groups in the model list are set apart by their headings alone, with no divider. */
+.claudian-model-list > .claudian-toolbar-popover-group + .claudian-toolbar-popover-group {
+  margin-top: 4px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/*
+ * A sub-heading sits close to the models under it, compact enough that three groups holding four
+ * undescribed models fit the popover's fixed height.
+ */
+.claudian-model-list .claudian-model-group {
+  padding-top: 1px;
+  padding-bottom: 0;
+}
+
+.claudian-model-providers {
+  flex: 0 0 auto;
   align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  cursor: pointer;
-  font-size: 12px;
-  color: var(--text-muted);
-  border-radius: 3px;
-  transition: background 0.1s ease, color 0.1s ease;
-  white-space: nowrap;
+  justify-content: flex-start;
+  gap: var(--claudian-model-provider-gap);
+
+  /* Icons stack from the top of the column. */
+  padding: 0 8px 2px;
+  border-inline-end: 1px solid var(--background-modifier-border);
 }
 
-.claudian-model-option:hover {
-  background: var(--background-modifier-hover);
-  color: var(--text-normal);
+.claudian-model-options {
+  flex: 0 1 220px;
+  width: 220px;
 }
 
-.claudian-model-option.selected {
-  background: rgba(var(--claudian-brand-rgb), 0.15);
-  color: var(--claudian-brand);
+.claudian-model-parts {
+  flex: 0 0 116px;
+  width: 116px;
+  transition: opacity 0.15s ease;
+  border-inline-start: 1px solid var(--background-modifier-border);
+}
+
+/* While another provider is browsed, the current model's settings fade and cannot be changed. */
+.claudian-model-parts--inert {
+  opacity: 0.45;
+}
+
+/* The columns' own sections stack without the menu's separators. */
+.claudian-model-parts > .claudian-toolbar-popover-section + .claudian-toolbar-popover-section {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.claudian-toolbar-popover button.claudian-toolbar-popover-option {
+  border-radius: 7px;
+}
+
+.claudian-model-option .claudian-toolbar-popover-option-label {
   font-weight: 500;
+  line-height: calc(16 * var(--claudian-font-px));
+}
+
+/* A description wraps to two lines at most; its full text stays in the row's tooltip. */
+.claudian-model-option .claudian-toolbar-popover-option-detail {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: calc(14 * var(--claudian-font-px));
+}
+
+/*
+ * Provider tabs: a bare icon each with no fill; the browsed provider is at full strength with a bar in its colour.
+ * Tabs shrink from their full size so every provider fits the popover's fixed height; only a list too long even at
+ * the minimum scrolls.
+ */
+.claudian-toolbar-popover button.claudian-model-provider-tab,
+.claudian-toolbar-popover button.claudian-model-provider-tab:is(:hover, :focus, :focus-visible, :active) {
+  position: relative;
+  justify-content: center;
+  flex: 0 1 var(--claudian-model-provider-tab-size);
+  width: auto;
+  height: auto;
+  min-height: var(--claudian-model-provider-tab-min-size);
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  opacity: 0.5;
+}
+
+.claudian-toolbar-popover button.claudian-model-provider-tab:is(:hover, :focus-visible, [aria-selected='true']) {
+  opacity: 1;
+}
+
+.claudian-model-provider-tile {
+  display: grid;
+  place-items: center;
+  color: var(--claudian-provider-logo);
+}
+
+.claudian-model-provider-tile svg {
+  width: 13px;
+  height: 13px;
+}
+
+.claudian-model-provider-tab[aria-selected='true']::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -8px;
+  top: 4px;
+  bottom: 4px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--claudian-provider-logo);
 }

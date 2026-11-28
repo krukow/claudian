@@ -1,26 +1,26 @@
 import type {
+  ACPLoadSessionRequest,
+  ACPLoadSessionResponse,
+  ACPNewSessionRequest,
+  ACPNewSessionResponse,
+  ACPPromptRequest,
+  ACPPromptResponse,
+  ACPRequestPermissionRequest,
+  ACPRequestPermissionResponse,
+  ACPSessionModelState,
+  ACPSessionNotification,
+  ACPSetSessionModelRequest,
+  ACPSetSessionModelResponse,
+  ACPSetSessionModeRequest,
+} from '@/providers/acp';
+
+import type {
   ProviderExecutionBackend,
   ProviderExecutionSession,
   ProviderSessionConfig,
 } from '../../../core/execution';
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
+import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
 import type { SlashCommand } from '../../../core/types';
-import type {
-  AcpLoadSessionRequest,
-  AcpLoadSessionResponse,
-  AcpNewSessionRequest,
-  AcpNewSessionResponse,
-  AcpPromptRequest,
-  AcpPromptResponse,
-  AcpRequestPermissionRequest,
-  AcpRequestPermissionResponse,
-  AcpSessionModelState,
-  AcpSessionNotification,
-  AcpSetSessionModelRequest,
-  AcpSetSessionModelResponse,
-  AcpSetSessionModeRequest,
-} from '../../acp';
-import type { GrokCommandCatalog } from '../commands/GrokCommandCatalog';
 import { loadGrokPromptIndexAfterAssistant } from '../history/GrokHistoryStore';
 import type { GrokModelCatalogCoordinator } from '../runtime/GrokModelCatalogCoordinator';
 import { GrokExecutionNativeConnectionImpl } from './GrokExecutionNativeConnection';
@@ -43,23 +43,28 @@ export interface GrokExecutionNativeConnection {
   initialize(): Promise<void>;
   isAlive?(): boolean;
   interject?(request: {
-    content: AcpPromptRequest['prompt'];
+    content: ACPPromptRequest['prompt'];
     interjectionId: string;
     sessionId: string;
     text: string;
   }, signal?: AbortSignal): Promise<void>;
-  loadSession(request: AcpLoadSessionRequest): Promise<AcpLoadSessionResponse>;
+  loadSession(request: ACPLoadSessionRequest): Promise<ACPLoadSessionResponse>;
   listCommands(cwd: string, signal?: AbortSignal): Promise<SlashCommand[]>;
-  newSession(request: AcpNewSessionRequest): Promise<AcpNewSessionResponse>;
+  newSession(request: ACPNewSessionRequest): Promise<ACPNewSessionResponse>;
   onNotification(
     listener: (
-      notification: AcpSessionNotification,
+      notification: ACPSessionNotification,
       source: 'extension' | 'standard',
     ) => void,
   ): () => void;
+  onInterjection?(listener: (notification: {
+    sessionId: string;
+    interjectionId?: string;
+  }) => void): () => void;
   onModeChanged?(listener: (mode: 'normal' | 'yolo') => void): () => void;
-  onModelsChanged?(listener: (models: AcpSessionModelState) => void): () => void;
-  prompt(request: AcpPromptRequest): Promise<AcpPromptResponse>;
+  onClose?(listener: (error?: Error) => void): () => void;
+  onModelsChanged?(listener: (models: ACPSessionModelState) => void): () => void;
+  prompt(request: ACPPromptRequest): Promise<ACPPromptResponse>;
   rewind?(request: {
     force: boolean;
     mode: 'all' | 'conversation_only' | 'files_only';
@@ -72,19 +77,21 @@ export interface GrokExecutionNativeConnection {
     revertedFiles: string[];
     success: boolean;
   }>;
-  setMode(request: AcpSetSessionModeRequest): Promise<unknown>;
-  setModel(request: AcpSetSessionModelRequest): Promise<AcpSetSessionModelResponse>;
+  setMode(request: ACPSetSessionModeRequest): Promise<unknown>;
+  setModel(request: ACPSetSessionModelRequest): Promise<ACPSetSessionModelResponse>;
   shutdown(): Promise<void>;
 }
 
 export interface GrokExecutionNativeCreateOptions {
+  readonly args?: string[];
+  readonly windowsVerbatimArguments?: boolean;
   readonly command: string;
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
   readonly requestPermission: (
-    request: AcpRequestPermissionRequest,
+    request: ACPRequestPermissionRequest,
     signal?: AbortSignal,
-  ) => Promise<AcpRequestPermissionResponse>;
+  ) => Promise<ACPRequestPermissionResponse>;
   readonly requestExtension: (
     method: string,
     params: unknown,
@@ -98,7 +105,6 @@ export interface GrokExecutionNativeFactory {
 }
 
 export interface GrokExecutionBackendOptions {
-  readonly commandCatalog?: Pick<GrokCommandCatalog, 'setCommandSnapshot'>;
   readonly modelCatalogCoordinator?: Pick<GrokModelCatalogCoordinator, 'mergeLiveModels'>;
   readonly nativeFactory?: GrokExecutionNativeFactory;
   readonly resolvePromptIndex?: (
@@ -113,7 +119,7 @@ export class GrokExecutionBackend implements ProviderExecutionBackend {
   private readonly nativeFactory: GrokExecutionNativeFactory;
 
   constructor(
-    private readonly plugin: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     private readonly options: GrokExecutionBackendOptions = {},
   ) {
     this.nativeFactory = options.nativeFactory ?? {
@@ -122,8 +128,7 @@ export class GrokExecutionBackend implements ProviderExecutionBackend {
   }
 
   createSession(config: ProviderSessionConfig): ProviderExecutionSession {
-    return new GrokExecutionSession(this.plugin, config, {
-      commandCatalog: this.options.commandCatalog,
+    return new GrokExecutionSession(this.host, config, {
       modelCatalogCoordinator: this.options.modelCatalogCoordinator,
       nativeFactory: this.nativeFactory,
       resolvePromptIndex: this.options.resolvePromptIndex

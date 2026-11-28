@@ -1,3 +1,10 @@
+import { isSessionTool } from '@/core/tools/toolNames';
+import { extractToolResultContent } from '@/core/tools/toolResultContent';
+import type { ToolProviderPayload } from '@/core/types';
+import { stringifyUnknown } from '@/utils/stringify';
+
+import { isCodexEncryptedMessage } from './codexSubagentNormalization';
+
 /**
  * Shared Codex tool normalization layer.
  *
@@ -16,6 +23,8 @@ const TOOL_NAME_MAP: Record<string, string> = {
   exec_command: 'Bash',
   update_plan: 'TodoWrite',
   request_user_input: 'AskUserQuestion',
+  request_user_input_async: 'AskUserQuestion',
+  web__run: 'WebSearch',
   view_image: 'Read',
   web_search: 'WebSearch',
   web_search_call: 'WebSearch',
@@ -34,13 +43,30 @@ const NATIVE_TOOLS = new Set([
   'close_agent',
 ]);
 
+/** Codex context-management tools: model bookkeeping with opaque payloads, not user-visible work. */
+const INTERNAL_TOOL_NAMESPACES = new Set(['history', 'notes']);
+const INTERNAL_TOOL_NAMES = new Set(['new_context', 'get_context_remaining']);
+
+export function isCodexInternalToolCall(rawName: string | undefined, namespace?: unknown): boolean {
+  if (typeof namespace === 'string' && namespace) return INTERNAL_TOOL_NAMESPACES.has(namespace);
+  return INTERNAL_TOOL_NAMES.has(rawName ?? '');
+}
+
 export function normalizeCodexToolName(rawName: string | undefined): string {
   if (!rawName) return 'tool';
+  const sessionName = rawName.startsWith('claudian_sessions__') ? rawName.slice('claudian_sessions__'.length) : rawName;
+  if (isSessionTool(sessionName)) return sessionName;
   if (NATIVE_TOOLS.has(rawName)) return rawName;
-  return TOOL_NAME_MAP[rawName] ?? rawName;
+  // Own entries only: prototype keys (e.g. constructor) stay unknown names verbatim.
+  return Object.hasOwn(TOOL_NAME_MAP, rawName) ? TOOL_NAME_MAP[rawName] : rawName;
+}
+
+function sessionToolPayload(rawName: string | undefined): Pick<NormalizedCodexToolCall, 'providerPayload'> {
+  return isSessionTool(normalizeCodexToolName(rawName)) ? { providerPayload: { rawName } } : {};
 }
 
 export interface NormalizedCodexToolCall {
+  providerPayload?: ToolProviderPayload;
   name: string;
   input: Record<string, unknown>;
 }
@@ -62,15 +88,17 @@ export function normalizeCodexToolCall(
   return {
     name: normalizeCodexToolName(rawName),
     input: normalizeCodexToolInput(rawName, rawInput),
+    ...sessionToolPayload(rawName),
   };
 }
 
 export function decodeCodexExecEnvelope(
   input: Record<string, unknown>,
 ): NormalizedCodexToolCall[] | null {
-  return decodeCodexExecEnvelopeCalls(input)?.map(({ name, input: normalizedInput }) => ({
+  return decodeCodexExecEnvelopeCalls(input)?.map(({ name, input: normalizedInput, providerPayload }) => ({
     name,
     input: normalizedInput,
+    ...(providerPayload ? { providerPayload } : {}),
   })) ?? null;
 }
 
@@ -95,6 +123,7 @@ export function decodeCodexExecEnvelopeCalls(
       rawInput,
       name: normalizeCodexToolName(call.name),
       input: normalizeCodexToolInput(call.name, rawInput),
+      ...sessionToolPayload(call.name),
     });
   }
 
@@ -393,6 +422,7 @@ function extractApplyPatch(
   if (argumentToken?.kind !== 'identifier') return null;
 
   let patch: string | null = null;
+  let declarationIndex = -1;
   for (let index = 0; index <= call.toolTokenIndex - 4; index += 1) {
     const declarationToken = tokens[index];
     if (
@@ -405,6 +435,19 @@ function extractApplyPatch(
       && tokens[index + 3]?.kind === 'string'
     ) {
       patch = tokens[index + 3]?.value ?? null;
+      declarationIndex = index;
+    }
+  }
+
+  // Real apply_patch scripts append after the declaration (`patch += "…"`). Earlier += runs before that initializer.
+  if (patch !== null) {
+    const name = argumentToken.value;
+    for (let index = declarationIndex + 4; index + 3 < call.openParenTokenIndex; index += 1) {
+      if (tokens[index]?.kind === 'identifier' && tokens[index]?.value === name
+        && tokens[index + 1]?.value === '+' && tokens[index + 2]?.value === '='
+        && tokens[index + 3]?.kind === 'string') {
+        patch += tokens[index + 3]?.value ?? '';
+      }
     }
   }
 
@@ -458,6 +501,12 @@ export function normalizeCodexToolInput(
   rawName: string | undefined,
   input: Record<string, unknown>,
 ): Record<string, unknown> {
+  if (rawName && ['spawn_agent', 'followup_task', 'send_message', 'send_input'].includes(rawName)
+    && isCodexEncryptedMessage(input.message)) {
+    const displayInput = { ...input };
+    delete displayInput.message;
+    return displayInput;
+  }
   switch (rawName) {
     case 'command_execution':
     case 'shell_command':
@@ -470,6 +519,15 @@ export function normalizeCodexToolInput(
 
     case 'request_user_input':
       return { questions: normalizeQuestions(input) };
+
+    case 'request_user_input_async':
+      return {
+        questions: normalizeQuestions(input).map((question, index) => ({ ...question, id: String(index), isOther: true })),
+        replyMode: 'user-message',
+      };
+
+    case 'web__run':
+      return normalizeWebRunInput(input);
 
     case 'view_image':
       return {
@@ -539,13 +597,14 @@ function normalizeQuestions(input: Record<string, unknown>): Array<Record<string
       : [];
 
     return {
-      question: stringifyCodexValue(item.question) || `Question ${index + 1}`,
+      question: firstNonEmptyString(item.question, item.title) || `Question ${index + 1}`,
       ...(item.id ? { id: stringifyCodexValue(item.id) } : {}),
       header: typeof item.header === 'string' && item.header.trim()
         ? String(item.header)
         : `Q${index + 1}`,
       options,
       multiSelect: Boolean(item.multiSelect ?? item.multi_select),
+      ...(item.isSecret === true ? { isSecret: true } : {}),
     };
   });
 }
@@ -574,6 +633,64 @@ function stringifyCodexValue(value: unknown): string {
   }
 }
 
+function normalizeWebRunInput(input: Record<string, unknown>): Record<string, unknown> {
+  const actions: Record<string, unknown>[] = [];
+  const records = (key: string): Record<string, unknown>[] => Array.isArray(input[key])
+    ? input[key].filter((value): value is Record<string, unknown> => (
+      value !== null && typeof value === 'object' && !Array.isArray(value)
+    ))
+    : [];
+  const queries = [...records('search_query'), ...records('image_query')]
+    .map(query => firstNonEmptyString(query.q)).filter(Boolean);
+  if (queries.length > 0) {
+    actions.push({ actionType: 'search', query: queries[0], ...(queries.length > 1 ? { queries } : {}) });
+  }
+  for (const request of records('open')) {
+    const url = firstNonEmptyString(request.ref_id, request.url);
+    if (url) actions.push({ actionType: 'open_page', url });
+  }
+  for (const request of records('find')) {
+    const url = firstNonEmptyString(request.ref_id, request.url);
+    const pattern = firstNonEmptyString(request.pattern);
+    if (url && pattern) actions.push({ actionType: 'find_in_page', url, pattern });
+  }
+  for (const request of records('click')) {
+    const url = firstNonEmptyString(request.ref_id, request.url);
+    if (url) actions.push({ actionType: 'click', url, linkId: stringifyCodexValue(request.id) });
+  }
+  for (const [operation, requests] of Object.entries(input)) {
+    if (!['search_query', 'image_query', 'open', 'find', 'click'].includes(operation)
+      && Array.isArray(requests) && requests.length > 0) {
+      actions.push({ actionType: operation, requests });
+    }
+  }
+  return actions.length > 0
+    ? { ...actions[0], ...(actions.length > 1 ? { actions } : {}) }
+    : input;
+}
+
+/** Native web search fields shared by live app-server items and persisted rollout records. */
+export interface CodexWebSearchRequest {
+  query?: unknown;
+  queries?: unknown;
+  url?: unknown;
+  pattern?: unknown;
+  action?: unknown;
+}
+
+export function normalizeCodexWebSearchInput(request: CodexWebSearchRequest): Record<string, unknown> {
+  return normalizeWebSearchInput({
+    query: request.query,
+    queries: request.queries,
+    url: request.url,
+    pattern: request.pattern,
+    action: request.action,
+  });
+}
+
+/** Native search items carry sources separately; their visible result is only an acknowledgement. */
+export const CODEX_WEB_SEARCH_RESULT = 'Search complete';
+
 function normalizeWebSearchInput(input: Record<string, unknown>): Record<string, unknown> {
   const action = input.action && typeof input.action === 'object'
     ? input.action as Record<string, unknown>
@@ -583,7 +700,9 @@ function normalizeWebSearchInput(input: Record<string, unknown>): Record<string,
   const query = firstNonEmptyString(action.query, input.query, queries[0]);
   const url = firstNonEmptyString(action.url, input.url);
   const pattern = firstNonEmptyString(action.pattern, input.pattern);
-  const explicitType = firstNonEmptyString(action.type, input.actionType, input.action_type);
+  const nativeType = firstNonEmptyString(action.type, input.actionType, input.action_type);
+  // App-server actions use camelCase names for the shared operation types.
+  const explicitType = nativeType === 'openPage' ? 'open_page' : nativeType === 'findInPage' ? 'find_in_page' : nativeType;
 
   const actionType = explicitType
     || (url && pattern ? 'find_in_page' : url ? 'open_page' : (query || queries.length > 0) ? 'search' : '');
@@ -630,34 +749,54 @@ function normalizeStringArray(value: unknown): string[] {
   return [...uniqueValues];
 }
 
+/** Polling `write_stdin` calls send no characters; their output belongs to the polled command. */
+export function isCodexSilentWriteStdinCall(name: string | undefined, input: Record<string, unknown>): boolean {
+  return name === 'write_stdin' && (typeof input.chars !== 'string' || input.chars.length === 0);
+}
+
+/** Visible acknowledgement of an async question; the answer arrives as a later user message. */
+export const CODEX_ASYNC_QUESTION_RESULT = 'Question sent. Awaiting your reply.';
+
+/** Terminal native item statuses that did not complete the requested work. */
+export function isCodexFailedToolStatus(status: unknown): boolean {
+  return status === 'failed' || status === 'error' || status === 'cancelled';
+}
+
 // ---------------------------------------------------------------------------
 // MCP tool normalization
 // ---------------------------------------------------------------------------
 
-interface CodexMcpResultPart {
+interface CodexMCPResultPart {
   type?: string;
   text?: string;
 }
 
-interface CodexMcpResultPayload {
-  content?: CodexMcpResultPart[] | null;
+interface CodexMCPResultPayload {
+  content?: CodexMCPResultPart[] | null;
+  structuredContent?: unknown;
 }
 
-export interface NormalizedCodexMcpToolState {
+export interface NormalizedCodexMCPToolState {
   isTerminal: boolean;
   isError: boolean;
   status: 'running' | 'completed' | 'error';
   result?: string;
 }
 
-export function normalizeCodexMcpToolName(server: unknown, tool: unknown): string {
+export function normalizeCodexMCPToolName(server: unknown, tool: unknown): string {
   const serverName = typeof server === 'string' ? server : '';
   const toolName = typeof tool === 'string' ? tool : '';
   if (!serverName && !toolName) return 'tool';
   return `mcp__${serverName}__${toolName}`;
 }
 
-export function normalizeCodexMcpToolInput(rawArguments: unknown): Record<string, unknown> {
+/** Code Mode calls MCP tools by identifier-safe names, e.g. `github.fetch` as `github_fetch`. */
+export function codexScriptToolNamesMatch(requested: string, native: string): boolean {
+  const scriptName = (name: string) => (name.startsWith('mcp__') ? name.replace(/[^A-Za-z0-9_]/g, '_') : name);
+  return scriptName(requested) === scriptName(native);
+}
+
+export function normalizeCodexMCPToolInput(rawArguments: unknown): Record<string, unknown> {
   if (typeof rawArguments === 'string') {
     return parseCodexArguments(rawArguments);
   }
@@ -669,20 +808,21 @@ export function normalizeCodexMcpToolInput(rawArguments: unknown): Record<string
   return {};
 }
 
-export function normalizeCodexMcpToolState(
+export function normalizeCodexMCPToolState(
   rawStatus: unknown,
   resultPayload?: unknown,
   rawError?: unknown,
-): NormalizedCodexMcpToolState {
+): NormalizedCodexMCPToolState {
   const status = typeof rawStatus === 'string' ? rawStatus : '';
-  const error = typeof rawError === 'string' ? rawError : '';
-  const resultText = extractCodexMcpResultText(resultPayload);
-  const isTerminalStatus = status === 'completed'
-    || status === 'failed'
-    || status === 'error'
-    || status === 'cancelled';
+  const error = typeof rawError === 'string' ? rawError
+    : rawError !== null && typeof rawError === 'object' && !Array.isArray(rawError)
+      && typeof (rawError as Record<string, unknown>).message === 'string'
+      ? (rawError as { message: string }).message
+      : '';
+  const resultText = extractCodexMCPResultText(resultPayload);
+  const isTerminalStatus = status === 'completed' || isCodexFailedToolStatus(status);
   const isTerminal = isTerminalStatus || Boolean(error) || Boolean(resultText);
-  const isError = Boolean(error) || status === 'failed' || status === 'error' || status === 'cancelled';
+  const isError = Boolean(error) || isCodexFailedToolStatus(status);
 
   let result = error || resultText;
   if (!result && isTerminalStatus) {
@@ -697,21 +837,37 @@ export function normalizeCodexMcpToolState(
   };
 }
 
-function extractCodexMcpResultText(resultPayload?: unknown): string {
+/** The visible result of a completed MCP item, live or persisted. */
+export function normalizeCodexMCPToolCompletion(
+  rawStatus: unknown,
+  resultPayload?: unknown,
+  rawError?: unknown,
+): { result: string; isError: boolean } {
+  const state = normalizeCodexMCPToolState(rawStatus, resultPayload, rawError);
+  // A completion without a terminal status or output did not report success.
+  return { result: state.result ?? 'Failed', isError: state.isError };
+}
+
+function extractCodexMCPResultText(resultPayload?: unknown): string {
   if (!resultPayload || typeof resultPayload !== 'object') return '';
 
-  const content = (resultPayload as CodexMcpResultPayload).content;
-  if (!Array.isArray(content)) return '';
-
-  return content
+  const { content, structuredContent } = resultPayload as CodexMCPResultPayload;
+  const text = Array.isArray(content) ? content
     .map(item => (typeof item?.text === 'string' ? item.text : ''))
     .filter(Boolean)
-    .join('\n');
+    .join('\n') : '';
+  const structured = extractToolResultContent(structuredContent, { fallbackIndent: 2 });
+  // A server that sends `structuredContent: {}` serializes to '{}'; do not append that to the text.
+  if (text && structured && structured !== '{}') return `${text}\n\n${structured}`;
+  return text || structured;
 }
 
 // ---------------------------------------------------------------------------
 // Tool result normalization
 // ---------------------------------------------------------------------------
+
+/** Code-mode exec transport header preceding values emitted by its script. */
+const CODE_MODE_SCRIPT_HEADER = /^Script (?:completed|failed|running with cell ID [^\r\n]+)\r?\nWall time [^\r\n]+\r?\nOutput:\r?\n/;
 
 /**
  * Tools whose results should get terminal-style unwrapping.
@@ -727,8 +883,26 @@ export function normalizeCodexToolResult(
   rawResult: string,
 ): string {
   if (!rawResult) return rawResult;
+  if (normalizedName === 'AskUserQuestion') {
+    try {
+      const result = JSON.parse(rawResult) as Record<string, unknown> | null;
+      if (result?.accepted === true && Object.keys(result).length === 1) {
+        return CODEX_ASYNC_QUESTION_RESULT;
+      }
+    } catch { /* Keep non-JSON question results intact. */ }
+  }
+  if (normalizedName === 'exec') {
+    // Only remove the transport envelope; arbitrary script output may itself
+    // contain JSON objects or "Output:" labels that must remain intact.
+    return rawResult.replace(CODE_MODE_SCRIPT_HEADER, '');
+  }
   if (!TERMINAL_RESULT_TOOLS.has(normalizedName)) return rawResult;
   return unwrapTerminalResult(rawResult);
+}
+
+function isImageContentPart(part: unknown): boolean {
+  return !!part && typeof part === 'object' && !Array.isArray(part)
+    && (part as Record<string, unknown>).type === 'input_image';
 }
 
 export function stringifyCodexToolOutput(value: unknown): string {
@@ -744,14 +918,14 @@ export function stringifyCodexToolOutput(value: unknown): string {
       })
       .filter(Boolean);
     if (textParts.length > 0) return textParts.join('');
+    // Image payloads have no text projection; stringifying them would copy base64 into result text.
+    const nonImageParts = value.filter(part => !isImageContentPart(part));
+    if (nonImageParts.length < value.length) {
+      return nonImageParts.length > 0 ? stringifyUnknown(nonImageParts) : '';
+    }
   }
 
-  try {
-    const result = JSON.stringify(value);
-    return typeof result === 'string' ? result : String(value);
-  } catch {
-    return String(value);
-  }
+  return stringifyUnknown(value);
 }
 
 export function extractCodexExecCellId(output: string): string | undefined {
@@ -775,7 +949,29 @@ export function appendCodexCommandOutput(previous: string | undefined, next: str
   return `${previous}\n${next}`;
 }
 
+/** Literal stdout from a unified exec JSON result, optionally behind a code-mode truncation notice. */
+function readUnifiedExecOutput(text: string): string | undefined {
+  const transport = text
+    .replace(/^Warning: truncated output \(original token count: \d+\)\r?\nTotal output lines: \d+\r?\n\r?\n/, '')
+    .trim();
+  if (!transport.startsWith('{')) return undefined;
+  try {
+    const parsed = JSON.parse(transport) as Record<string, unknown>;
+    return typeof parsed.output === 'string' && ('chunk_id' in parsed || 'wall_time_seconds' in parsed)
+      ? parsed.output
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function unwrapTerminalResult(raw: string): string {
+  const body = raw.replace(CODE_MODE_SCRIPT_HEADER, '');
+  const unifiedExecOutput = readUnifiedExecOutput(body);
+  if (unifiedExecOutput !== undefined) return unifiedExecOutput;
+  // Other values a script emits are literal output.
+  if (body !== raw) return body;
+
   let result = raw;
 
   // Unwrap JSON { output: "..." } wrapper
@@ -800,10 +996,74 @@ function unwrapTerminalResult(raw: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// Request matching
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether a native item performs the request of a decoded raw call. Native items
+ * carry no raw call ID, so callers attribute them only on a unique match.
+ */
+export function codexToolRequestsMatch(
+  name: string,
+  requested: Record<string, unknown>,
+  native: Record<string, unknown>,
+): boolean {
+  if (name !== 'WebSearch') return stableValueKey(requested) === stableValueKey(native);
+  if (Array.isArray(requested.actions) && requested.actions.length > 1) {
+    return requested.actions.some(action => (
+      action !== null && typeof action === 'object' && !Array.isArray(action)
+      && codexToolRequestsMatch(name, action as Record<string, unknown>, native)
+    ));
+  }
+  const requestedWeb = normalizeComparedWebInput(requested);
+  const nativeWeb = normalizeComparedWebInput(native);
+  // Native reference-based opens and clicks can expose only an `other` action.
+  if (nativeWeb.actionType === 'other' && (requestedWeb.actionType === 'open_page' || requestedWeb.actionType === 'click')) {
+    return true;
+  }
+  // Native find events can retain the pattern but omit the opaque page reference.
+  if (nativeWeb.actionType === 'find_in_page' && !nativeWeb.url) {
+    delete requestedWeb.url;
+  }
+  return stableValueKey(requestedWeb) === stableValueKey(nativeWeb);
+}
+
+function normalizeComparedWebInput(input: Record<string, unknown>): Record<string, unknown> {
+  const normalized: Record<string, unknown> = { ...input };
+  if (normalized.actionType === 'open_page' || normalized.actionType === 'find_in_page') {
+    delete normalized.query;
+    delete normalized.queries;
+  } else if (Array.isArray(normalized.queries) && normalized.queries.length > 0) {
+    // The query field can be a display summary (first query + " ...").
+    // Compare the actual query list when the native event supplies it.
+    normalized.query = normalized.queries[0];
+    if (normalized.queries.length === 1) {
+      delete normalized.queries;
+    }
+  }
+  return normalized;
+}
+
+export function stableValueKey(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableValueKey).join(',')}]`;
+  }
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map(key => `${JSON.stringify(key)}:${stableValueKey(record[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? String(value);
+}
+
+// ---------------------------------------------------------------------------
 // Error detection
 // ---------------------------------------------------------------------------
 
 export function isCodexToolOutputError(output: string): boolean {
+  if (/^Script failed(?:\r?\n|$)/.test(output.trimStart())) return true;
   const exitCodeMatch = output.match(/(?:Exit code:|Process exited with code)\s*(\d+)/i);
   if (exitCodeMatch) {
     return Number(exitCodeMatch[1]) !== 0;

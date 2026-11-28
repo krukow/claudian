@@ -1,39 +1,34 @@
-import { extractResolvedAnswers, extractResolvedAnswersFromResultText } from '../../../core/tools/toolInput';
+import {
+  buildImageAttachmentFromBase64,
+  parseImageDataUri,
+} from '@/core/execution/imageAttachment';
+import { extractUserDisplayContent } from '@/core/prompt/promptContext';
+import { decodeSessionMessage } from '@/core/session-tools/sessionMessageEnvelope';
+import { resolveToolDiffData } from '@/core/tools/toolDiff';
+import { isCompactionCanceledStderr, isInterruptSignalText } from '@/providers/claude/history/interrupt';
+
+import { extractResolvedAnswersFromResultText } from '../../../core/tools/toolInput';
 import { TOOL_ASK_USER_QUESTION } from '../../../core/tools/toolNames';
+import { extractToolResultContent } from '../../../core/tools/toolResultContent';
 import type {
   ChatMessage,
   ContentBlock,
   ImageAttachment,
   ToolCallInfo,
 } from '../../../core/types';
-import { extractUserDisplayContent } from '../../../utils/context';
-import { extractDiffData } from '../../../utils/diff';
+import { normalizeClaudeSessionToolName } from '../normalization/claudeSessionToolNames';
+import { extractXMLTag, parseClaudeTaskNotification } from '../normalization/claudeTaskNotification';
 import {
-  buildImageAttachmentFromBase64,
-  parseImageDataUri,
-} from '../../../utils/imageAttachment';
-import { isCompactionCanceledStderr, isInterruptSignalText } from '../../../utils/interrupt';
-import { extractToolResultContent } from '../sdk/toolResultContent';
+  extractClaudeTextContent,
+  isClaudeNoContentPlaceholder,
+  parseClaudeStopHookFeedback,
+} from '../normalization/claudeTextContent';
+import { normalizeClaudeToolResultDetails } from '../normalization/claudeToolResultDetails';
 import type {
   AsyncSubagentResult,
   SDKNativeContentBlock,
   SDKNativeMessage,
 } from './sdkHistoryTypes';
-
-function extractTextContent(content: string | SDKNativeContentBlock[] | undefined): string {
-  if (!content) {
-    return '';
-  }
-  if (typeof content === 'string') {
-    return content;
-  }
-
-  return content
-    .filter((block): block is SDKNativeContentBlock & { type: 'text'; text: string } =>
-      block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '(no content)')
-    .map(block => block.text)
-    .join('\n');
-}
 
 function isRebuiltContextContent(textContent: string): boolean {
   if (!/^(User|Assistant):\s/.test(textContent)) {
@@ -111,7 +106,9 @@ function extractToolCalls(
     const result = results.get(block.id);
     return {
       id: block.id,
-      name: block.name,
+      name: normalizeClaudeSessionToolName(block.name),
+      ...(normalizeClaudeSessionToolName(block.name) !== block.name
+        ? { providerPayload: { rawName: block.name } } : {}),
       input: block.input ?? {},
       status: result ? (result.isError ? 'error' : 'completed') : 'running',
       result: result?.content,
@@ -131,8 +128,7 @@ function mapContentBlocks(content: string | SDKNativeContentBlock[] | undefined)
     switch (block.type) {
       case 'text': {
         const text = block.text;
-        const trimmed = text?.trim();
-        if (text && trimmed && trimmed !== '(no content)') {
+        if (text?.trim() && !isClaudeNoContentPlaceholder(text)) {
           blocks.push({ type: 'text', content: text });
         }
         break;
@@ -159,6 +155,17 @@ export function parseSDKMessageToChat(
   sdkMsg: SDKNativeMessage,
   toolResults?: Map<string, { content: string; isError: boolean }>,
 ): ChatMessage | null {
+  if (sdkMsg.type === 'attachment') {
+    const attachment = sdkMsg.attachment;
+    if (attachment?.type !== 'queued_command' || attachment.commandMode !== 'prompt'
+      || (typeof attachment.prompt !== 'string' && !Array.isArray(attachment.prompt))) return null;
+    return parseSDKMessageToChat({
+      type: 'user',
+      uuid: attachment.source_uuid ?? sdkMsg.uuid,
+      timestamp: sdkMsg.timestamp,
+      message: { content: attachment.prompt },
+    }, toolResults);
+  }
   if (sdkMsg.type === 'file-history-snapshot') {
     return null;
   }
@@ -186,7 +193,7 @@ export function parseSDKMessageToChat(
   }
 
   const content = sdkMsg.message?.content;
-  const textContent = extractTextContent(content);
+  const textContent = extractClaudeTextContent(content);
   const timestamp = sdkMsg.timestamp ? new Date(sdkMsg.timestamp).getTime() : Date.now();
   const messageId = sdkMsg.uuid || `sdk-${timestamp}`;
   const images = sdkMsg.type === 'user' ? extractImages(content, messageId) : undefined;
@@ -203,9 +210,13 @@ export function parseSDKMessageToChat(
 
   let displayContent: string | undefined;
   if (sdkMsg.type === 'user') {
-    displayContent = commandNameMatch ? commandNameMatch[1] : extractUserDisplayContent(textContent);
+    const commandArgs = commandNameMatch ? extractXMLTag(textContent, 'command-args') : null;
+    displayContent = commandNameMatch
+      ? [commandNameMatch[1], commandArgs].filter(Boolean).join(' ')
+      : extractUserDisplayContent(textContent);
   }
 
+  const sessionMessage = sdkMsg.type === 'user' ? decodeSessionMessage(textContent) : null;
   const isInterrupt = sdkMsg.type === 'user' && isInterruptSignalText(textContent);
   const isRebuiltContext = sdkMsg.type === 'user' && isRebuiltContextContent(textContent);
 
@@ -214,6 +225,7 @@ export function parseSDKMessageToChat(
     role: sdkMsg.type,
     content: textContent,
     displayContent,
+    ...(sessionMessage ? { sessionMessage: { from: sessionMessage.from, sessionId: sessionMessage.sessionId } } : {}),
     timestamp,
     toolCalls: sdkMsg.type === 'assistant' ? extractToolCalls(content, toolResults) : undefined,
     contentBlocks: sdkMsg.type === 'assistant' ? mapContentBlocks(content) : undefined,
@@ -272,50 +284,66 @@ export function collectStructuredPatchResults(sdkMessages: SDKNativeMessage[]): 
   return results;
 }
 
+/** Background results from queued notifications, read with the live `<task-notification>` rules. */
 export function collectAsyncSubagentResults(
   sdkMessages: SDKNativeMessage[],
 ): Map<string, AsyncSubagentResult> {
   const results = new Map<string, AsyncSubagentResult>();
 
   for (const sdkMsg of sdkMessages) {
-    if (sdkMsg.type !== 'queue-operation') {
-      continue;
-    }
-    if (sdkMsg.operation !== 'enqueue') {
-      continue;
-    }
-    if (typeof sdkMsg.content !== 'string') {
-      continue;
-    }
-    if (!sdkMsg.content.includes('<task-notification>')) {
+    if (sdkMsg.type !== 'queue-operation' || sdkMsg.operation !== 'enqueue') {
       continue;
     }
 
-    const taskId = extractXmlTag(sdkMsg.content, 'task-id');
-    const status = extractXmlTag(sdkMsg.content, 'status');
-    const result = extractXmlTag(sdkMsg.content, 'result');
-    if (!taskId || !result) {
+    const notification = parseClaudeTaskNotification(sdkMsg.content);
+    // The shared parser admits only notifications that carry a status.
+    const status = notification && sdkMsg.content ? extractXMLTag(sdkMsg.content, 'status') : null;
+    if (!notification || !status) {
       continue;
     }
 
-    results.set(taskId, {
-      result,
-      status: status ?? 'completed',
+    results.set(notification.taskId, {
+      result: notification.content,
+      status,
+      summaryOnly: !notification.hasResult,
     });
   }
 
   return results;
 }
 
-export function extractXmlTag(content: string, tagName: string): string | null {
-  const regex = new RegExp(`<${tagName}>\\s*([\\s\\S]*?)\\s*</${tagName}>`, 'i');
-  const match = content.match(regex);
-  if (!match || !match[1]) {
-    return null;
-  }
+export function isQueuedPromptAttachment(record: SDKNativeMessage): boolean {
+  return record.type === 'attachment' && record.attachment?.type === 'queued_command'
+    && record.attachment.commandMode === 'prompt';
+}
 
-  const trimmed = match[1].trim();
-  return trimmed.length > 0 ? trimmed : null;
+/**
+ * A queued prompt Claude folds into a running turn keeps its enqueue timestamp,
+ * while the record it follows marks consumption, where the live transcript shows it.
+ * `followedAt` is that record's own effective timestamp, so consecutive folds stay ordered.
+ */
+export function getSDKUserMessageTimestamp(
+  record: SDKNativeMessage,
+  followedAt: string | undefined,
+): string | undefined {
+  if (!isQueuedPromptAttachment(record)) return record.timestamp;
+  const enqueuedAt = Date.parse(record.timestamp ?? '');
+  const consumedAt = Date.parse(followedAt ?? '');
+  return Number.isFinite(consumedAt) && !(enqueuedAt >= consumedAt) ? followedAt : record.timestamp;
+}
+
+export function isCanonicalSDKUserMessage(record: SDKNativeMessage): boolean {
+  const queuedPrompt = isQueuedPromptAttachment(record);
+  if ((!queuedPrompt && record.type !== 'user') || isSystemInjectedMessage(record)) return false;
+  const content = queuedPrompt ? record.attachment?.prompt : record.message?.content;
+  const text = extractClaudeTextContent(content);
+  if (!text && (!content || typeof content === 'string')) return false;
+  return !isInterruptSignalText(text) && !isRebuiltContextContent(text);
+}
+
+/** A blocking Stop hook's feedback, after which the same native turn continues; null for any other record. */
+export function getStopHookFeedback(sdkMsg: SDKNativeMessage): string | null {
+  return sdkMsg.type === 'user' && sdkMsg.isMeta === true ? parseClaudeStopHookFeedback(sdkMsg.message?.content) : null;
 }
 
 export function isSystemInjectedMessage(sdkMsg: SDKNativeMessage): boolean {
@@ -326,7 +354,11 @@ export function isSystemInjectedMessage(sdkMsg: SDKNativeMessage): boolean {
     return true;
   }
 
-  const text = extractTextContent(sdkMsg.message?.content);
+  const content = sdkMsg.message?.content;
+  if (Array.isArray(content) && content.length > 0
+    && content.every(block => block.type === 'tool_result')) return true;
+
+  const text = extractClaudeTextContent(content);
   if (!text) {
     return false;
   }
@@ -354,6 +386,17 @@ export function isSystemInjectedMessage(sdkMsg: SDKNativeMessage): boolean {
   return false;
 }
 
+export function parseTaskNotification(sdkMsg: SDKNativeMessage): string | null {
+  const attachment = sdkMsg.attachment;
+  const content = sdkMsg.type === 'user'
+    ? sdkMsg.message?.content
+    : sdkMsg.type === 'attachment' && attachment?.type === 'queued_command'
+      && attachment.commandMode === 'task-notification'
+      ? attachment.prompt
+      : undefined;
+  return parseClaudeTaskNotification(content)?.content ?? null;
+}
+
 export function mergeAssistantMessage(target: ChatMessage, source: ChatMessage): void {
   if (source.content) {
     target.content = target.content ? `${target.content}\n\n${source.content}` : source.content;
@@ -372,53 +415,30 @@ export function mergeAssistantMessage(target: ChatMessage, source: ChatMessage):
   }
 }
 
+/** Applies structured tool results; AskUserQuestion answers fall back to result text for older transcripts. */
 export function hydrateStructuredToolResults(messages: ChatMessage[], toolUseResults: Map<string, unknown>): void {
-  if (toolUseResults.size === 0) {
-    return;
-  }
-
   for (const msg of messages) {
     if (msg.role !== 'assistant' || !msg.toolCalls) {
       continue;
     }
 
     for (const toolCall of msg.toolCalls) {
-      const toolUseResult = toolUseResults.get(toolCall.id);
-      if (!toolUseResult) {
-        continue;
-      }
-
-      if (!toolCall.diffData) {
-        toolCall.diffData = extractDiffData(toolUseResult, toolCall);
-      }
-
-      if (toolCall.name === TOOL_ASK_USER_QUESTION) {
-        const answers =
-          extractResolvedAnswers(toolUseResult) ??
-          extractResolvedAnswersFromResultText(toolCall.result);
-        if (answers) {
-          toolCall.resolvedAnswers = answers;
-        }
-      }
+      hydrateStructuredToolResult(toolCall, toolUseResults.get(toolCall.id));
     }
   }
 }
 
-export function hydrateFallbackAskUserAnswers(messages: ChatMessage[]): void {
-  for (const msg of messages) {
-    if (msg.role !== 'assistant' || !msg.toolCalls) {
-      continue;
-    }
+export function hydrateStructuredToolResult(toolCall: ToolCallInfo, toolUseResult: unknown): void {
+  const details = normalizeClaudeToolResultDetails(toolUseResult);
+  if (toolUseResult && !toolCall.diffData) {
+    toolCall.diffData = resolveToolDiffData(details?.diff, toolCall);
+  }
 
-    for (const toolCall of msg.toolCalls) {
-      if (toolCall.name !== TOOL_ASK_USER_QUESTION || toolCall.resolvedAnswers) {
-        continue;
-      }
-
-      const answers = extractResolvedAnswersFromResultText(toolCall.result);
-      if (answers) {
-        toolCall.resolvedAnswers = answers;
-      }
+  if (toolCall.name === TOOL_ASK_USER_QUESTION && !toolCall.resolvedAnswers) {
+    const answers = details?.resolvedAnswers
+      ?? extractResolvedAnswersFromResultText(toolCall.result);
+    if (answers) {
+      toolCall.resolvedAnswers = answers;
     }
   }
 }

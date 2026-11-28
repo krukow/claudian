@@ -3,19 +3,23 @@ import type {
   ProviderExecutionSession,
   ProviderSessionConfig,
 } from '../../../core/execution';
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
+import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
+import type { CodexAppServerRuntime } from '../runtime/CodexAppServerRuntime';
 import { CodexExecutionSession } from './CodexExecutionSession';
 
 /**
- * Cheap Codex execution entry point. Every created session owns an independent
- * app-server process and native thread lifecycle.
+ * Cheap Codex execution entry point. Sessions own threads on the workspace runtime.
  */
 export class CodexExecutionBackend implements ProviderExecutionBackend {
   readonly providerId = 'codex' as const;
 
-  constructor(private readonly plugin: ProviderHost) {}
+  constructor(
+    private readonly host: ProviderRuntimeHost,
+    /** Resolved per session so the backend stays cheap before workspace services initialize. */
+    private readonly resolveRuntime: () => CodexAppServerRuntime,
+  ) {}
 
   createSession(config: ProviderSessionConfig): ProviderExecutionSession {
-    return new CodexExecutionSession(this.plugin, config);
+    return new CodexExecutionSession(this.host, config, this.resolveRuntime());
   }
 }

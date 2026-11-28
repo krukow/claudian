@@ -6,15 +6,18 @@
   left: 0;
   right: 0;
   margin-bottom: 4px;
-  background: var(--background-secondary);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  /* Backdrop blur can corrupt translucent Obsidian windows on macOS. */
+  background-color: #fff;
+  background-image: linear-gradient(var(--background-secondary), var(--background-secondary));
   border: 1px solid var(--background-modifier-border);
   border-radius: 6px;
-  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.2);
   z-index: 1000;
   max-height: 400px;
   overflow: hidden;
+}
+
+body.theme-dark .claudian-resume-dropdown {
+  background-color: #1e1e1e;
 }
 
 .claudian-resume-dropdown.visible {
@@ -23,7 +26,7 @@
 
 .claudian-resume-header {
   padding: 8px 12px;
-  font-size: 12px;
+  font-size: calc(12 * var(--claudian-font-px));
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -40,7 +43,7 @@
   padding: 16px;
   text-align: center;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: calc(13 * var(--claudian-font-px));
 }
 
 .claudian-resume-item {
@@ -90,7 +93,7 @@
 }
 
 .claudian-resume-item-title {
-  font-size: 13px;
+  font-size: calc(13 * var(--claudian-font-px));
   font-weight: 500;
   color: var(--text-normal);
   white-space: nowrap;
@@ -99,7 +102,7 @@
 }
 
 .claudian-resume-item-date {
-  font-size: 11px;
+  font-size: calc(11 * var(--claudian-font-px));
   color: var(--text-faint);
   margin-top: 2px;
 }

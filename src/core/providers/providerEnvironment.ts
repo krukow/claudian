@@ -1,4 +1,5 @@
-import { parseEnvironmentVariables } from '../../utils/env';
+import { parseEnvironmentVariables, stripEnvironmentExportPrefix } from '@/core/process/env';
+
 import { getProviderConfig, setProviderConfig } from './providerConfig';
 import { ProviderRegistry } from './ProviderRegistry';
 import type { ProviderId } from './types';
@@ -66,7 +67,7 @@ function extractEnvironmentKey(line: string): string | null {
     return null;
   }
 
-  const normalized = trimmed.startsWith('export ') ? trimmed.slice(7) : trimmed;
+  const normalized = stripEnvironmentExportPrefix(trimmed);
   const eqIndex = normalized.indexOf('=');
   if (eqIndex <= 0) {
     return null;
@@ -101,21 +102,6 @@ function hasMeaningfulEnvironmentContent(envText: string): boolean {
     });
 }
 
-function getLegacyEnvironmentClassification(
-  settings: Record<string, unknown>,
-): ReturnType<typeof classifyEnvironmentVariablesByOwnership> {
-  const legacyEnvironmentVariables = settings.environmentVariables;
-  if (typeof legacyEnvironmentVariables !== 'string' || legacyEnvironmentVariables.length === 0) {
-    return {
-      shared: '',
-      providers: {},
-      reviewKeys: [],
-    };
-  }
-
-  return classifyEnvironmentVariablesByOwnership(legacyEnvironmentVariables);
-}
-
 export function classifyEnvironmentVariablesByOwnership(input: string): {
   shared: string;
   providers: Partial<Record<ProviderId, string>>;
@@ -123,6 +109,7 @@ export function classifyEnvironmentVariablesByOwnership(input: string): {
 } {
   const result = createClassifiedEnvironmentLines();
   let pendingDecorators: string[] = [];
+  let lastTarget: string[] | undefined;
 
   for (const line of input.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -134,6 +121,7 @@ export function classifyEnvironmentVariablesByOwnership(input: string): {
     const key = extractEnvironmentKey(line);
     if (!key) {
       appendLines(result.shared, pendingDecorators, line);
+      lastTarget = result.shared;
       pendingDecorators = [];
       continue;
     }
@@ -143,8 +131,10 @@ export function classifyEnvironmentVariablesByOwnership(input: string): {
       const target = result.providers[ownership.providerId] ?? [];
       appendLines(target, pendingDecorators, line);
       result.providers[ownership.providerId] = target;
+      lastTarget = target;
     } else {
       appendLines(result.shared, pendingDecorators, line);
+      lastTarget = result.shared;
       if (ownership.type === 'shared-unknown') {
         result.reviewKeys.add(key);
       }
@@ -152,8 +142,8 @@ export function classifyEnvironmentVariablesByOwnership(input: string): {
     pendingDecorators = [];
   }
 
-  if (pendingDecorators.length > 0) {
-    result.shared.push(...pendingDecorators);
+  if (lastTarget) {
+    lastTarget.push(...pendingDecorators);
   }
 
   return {
@@ -174,7 +164,7 @@ export function getSharedEnvironmentVariables(settings: Record<string, unknown>)
     return sharedEnvironmentVariables;
   }
 
-  return getLegacyEnvironmentClassification(settings).shared;
+  return '';
 }
 
 export function setSharedEnvironmentVariables(
@@ -182,7 +172,6 @@ export function setSharedEnvironmentVariables(
   envText: string,
 ): void {
   settings.sharedEnvironmentVariables = envText;
-  delete settings.environmentVariables;
 }
 
 export function getProviderEnvironmentVariables(
@@ -194,7 +183,7 @@ export function getProviderEnvironmentVariables(
     return providerConfig.environmentVariables;
   }
 
-  return getLegacyEnvironmentClassification(settings).providers[providerId] ?? '';
+  return '';
 }
 
 export function setProviderEnvironmentVariables(
@@ -206,7 +195,6 @@ export function setProviderEnvironmentVariables(
     ...getProviderConfig(settings, providerId),
     environmentVariables: envText,
   });
-  delete settings.environmentVariables;
 }
 
 export function joinEnvironmentTexts(...parts: Array<string | undefined>): string {

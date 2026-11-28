@@ -1,8 +1,6 @@
 import type {
   ApprovalDecision,
   AskUserAnswers,
-  ExitPlanModeDecision,
-  ExitPlanModePresentationOptions,
 } from '../types';
 
 export interface ProviderInteractionIdentity {
@@ -13,11 +11,29 @@ export interface ProviderInteractionIdentity {
   readonly nativeContext?: unknown;
 }
 
+export type ProviderActionKind = 'command' | 'file-change' | 'network' | 'tool' | 'terminal-input' | 'permissions';
+
+/** Display parts of the action an option stands for; the option's label stays its complete text. */
+export interface ProviderActionSummary {
+  readonly kind: ProviderActionKind;
+  readonly subject: string;
+  readonly location?: string;
+}
+
 export interface ProviderApprovalDecisionOption {
   readonly label: string;
   readonly description?: string;
+  /** Identifies the option in the answer; unique within a request. */
   readonly value: string;
+  /** Scripting metadata (docs/plugin-api.md); routers decode the answer by `value`, never by this tag. */
   readonly decision?: ApprovalDecision;
+  readonly action?: ProviderActionSummary;
+}
+
+/** An offered option paired with the native reply it sends. */
+export interface ProviderApprovalChoice<Reply> {
+  readonly option: ProviderApprovalDecisionOption;
+  readonly reply: Reply;
 }
 
 export interface ProviderApprovalInteractionRequest
@@ -28,13 +44,16 @@ export interface ProviderApprovalInteractionRequest
   readonly description: string;
   readonly decisionReason?: string;
   readonly blockedPath?: string;
-  readonly decisionOptions?: readonly ProviderApprovalDecisionOption[];
-  readonly additionalPermissions?: unknown;
+  /** The native choices, in native order; Claudian invents none for a provider. */
+  readonly decisionOptions: readonly ProviderApprovalDecisionOption[];
+  /** Set only by feature-originated pickers whose every option carries an `action`. */
+  readonly presentation?: 'action-picker';
 }
 
 export interface ProviderApprovalInteractionResponse {
   readonly interactionId: string;
-  readonly decision: ApprovalDecision;
+  /** The selected option's `value`; null when the request was dismissed or cancelled. */
+  readonly value: string | null;
 }
 
 export interface ProviderQuestionInteractionRequest
@@ -46,18 +65,6 @@ export interface ProviderQuestionInteractionRequest
 export interface ProviderQuestionInteractionResponse {
   readonly interactionId: string;
   readonly answers: AskUserAnswers | null;
-}
-
-export interface ProviderPlanInteractionRequest
-  extends ProviderInteractionIdentity {
-  readonly kind: 'plan-decision';
-  readonly input: Readonly<Record<string, unknown>>;
-  readonly presentation?: ExitPlanModePresentationOptions;
-}
-
-export interface ProviderPlanInteractionResponse {
-  readonly interactionId: string;
-  readonly decision: ExitPlanModeDecision | null;
 }
 
 export type ProviderInteractionDismissReason =
@@ -84,12 +91,16 @@ export interface ProviderInteractionPort {
     request: ProviderQuestionInteractionRequest,
     signal: AbortSignal,
   ): Promise<ProviderQuestionInteractionResponse>;
-  requestPlanDecision(
-    request: ProviderPlanInteractionRequest,
-    signal: AbortSignal,
-  ): Promise<ProviderPlanInteractionResponse>;
   dismissInteraction(
     interactionId: string,
     reason: ProviderInteractionDismissReason,
   ): void;
+}
+
+/** The reply of the offered option an answer selects; undefined for a dismissal or a value nothing offered. */
+export function resolveApprovalChoice<Reply>(
+  choices: readonly ProviderApprovalChoice<Reply>[],
+  value: string | null,
+): Reply | undefined {
+  return value === null ? undefined : choices.find(choice => choice.option.value === value)?.reply;
 }

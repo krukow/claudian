@@ -1,24 +1,36 @@
 import {
+  isScriptTool,
   TOOL_AGENT_OUTPUT,
   TOOL_APPLY_PATCH,
   TOOL_ASK_USER_QUESTION,
   TOOL_BASH,
   TOOL_BASH_OUTPUT,
+  TOOL_CLAUDIAN_LIST_DESTINATIONS,
+  TOOL_CLAUDIAN_READ_SESSION,
+  TOOL_CLAUDIAN_SEND_MESSAGE,
   TOOL_CLOSE_AGENT,
   TOOL_EDIT,
+  TOOL_EDIT_IMAGE,
   TOOL_ENTER_PLAN_MODE,
   TOOL_EXIT_PLAN_MODE,
+  TOOL_FOLLOWUP_TASK,
+  TOOL_GENERATE_IMAGE,
+  TOOL_GENERATE_VIDEO,
   TOOL_GLOB,
   TOOL_GREP,
+  TOOL_INTERRUPT_AGENT,
   TOOL_KILL_SHELL,
+  TOOL_LIST_AGENTS,
   TOOL_LIST_MCP_RESOURCES,
   TOOL_LS,
+  TOOL_MANAGE_TASKS,
   TOOL_MCP,
   TOOL_NOTEBOOK_EDIT,
   TOOL_READ,
   TOOL_READ_MCP_RESOURCE,
   TOOL_RESUME_AGENT,
   TOOL_SEND_INPUT,
+  TOOL_SEND_MESSAGE,
   TOOL_SKILL,
   TOOL_SPAWN_AGENT,
   TOOL_SUBAGENT,
@@ -28,6 +40,7 @@ import {
   TOOL_WAIT_AGENT,
   TOOL_WEB_FETCH,
   TOOL_WEB_SEARCH,
+  TOOL_WORKFLOW,
   TOOL_WRITE,
   TOOL_WRITE_STDIN,
 } from './toolNames';
@@ -39,6 +52,7 @@ const TOOL_ICONS: Record<string, string> = {
   [TOOL_NOTEBOOK_EDIT]: 'file-pen',
   [TOOL_BASH]: 'terminal',
   [TOOL_BASH_OUTPUT]: 'terminal',
+  [TOOL_MANAGE_TASKS]: 'terminal',
   [TOOL_KILL_SHELL]: 'terminal',
   [TOOL_GLOB]: 'folder-search',
   [TOOL_GREP]: 'search',
@@ -61,18 +75,32 @@ const TOOL_ICONS: Record<string, string> = {
   [TOOL_WRITE_STDIN]: 'terminal',
   [TOOL_SPAWN_AGENT]: 'bot',
   [TOOL_SEND_INPUT]: 'bot',
+  [TOOL_SEND_MESSAGE]: 'bot',
+  [TOOL_FOLLOWUP_TASK]: 'bot',
+  [TOOL_LIST_AGENTS]: 'bot',
+  [TOOL_INTERRUPT_AGENT]: 'bot',
   [TOOL_WAIT]: 'clock',
   [TOOL_WAIT_AGENT]: 'clock',
   [TOOL_RESUME_AGENT]: 'bot',
   [TOOL_CLOSE_AGENT]: 'bot',
+  [TOOL_WORKFLOW]: 'workflow',
+  [TOOL_GENERATE_IMAGE]: 'image',
+  [TOOL_EDIT_IMAGE]: 'image-plus',
+  [TOOL_GENERATE_VIDEO]: 'clapperboard',
+  [TOOL_CLAUDIAN_LIST_DESTINATIONS]: 'messages-square',
+  [TOOL_CLAUDIAN_SEND_MESSAGE]: 'send',
+  [TOOL_CLAUDIAN_READ_SESSION]: 'book-open',
 };
 
 /** Special marker for MCP tools - signals to use custom SVG. */
 export const MCP_ICON_MARKER = '__mcp_icon__';
 
 export function getToolIcon(toolName: string): string {
+  // Own entries only: prototype keys (e.g. constructor) are unknown tool names.
+  const icon = Object.hasOwn(TOOL_ICONS, toolName) ? TOOL_ICONS[toolName] : undefined;
+  if (isScriptTool(toolName)) return icon ?? 'code';
   if (toolName.startsWith('mcp__')) {
     return MCP_ICON_MARKER;
   }
-  return TOOL_ICONS[toolName] || 'wrench';
+  return icon || 'wrench';
 }

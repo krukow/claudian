@@ -2,10 +2,12 @@
  * Claudian - Resume session dropdown
  *
  * Dropup UI for selecting a previous conversation to resume.
- * Shown when the /resume built-in command is executed.
+ * Shown when the /sessions built-in command is executed.
  */
-
 import { setIcon } from 'obsidian';
+
+import { t } from '@/i18n/i18n';
+import type { ComposerInputElement } from '@/shared/composer-dropdown/types';
 
 import type { ConversationMeta } from '../../core/types';
 
@@ -25,7 +27,7 @@ let nextListboxId = 0;
 
 export class ResumeSessionDropdown {
   private containerEl: HTMLElement;
-  private inputEl: HTMLTextAreaElement;
+  private inputEl: ComposerInputElement;
   private dropdownEl: HTMLElement;
   private callbacks: ResumeSessionDropdownCallbacks;
   private conversations: ConversationMeta[];
@@ -37,57 +39,58 @@ export class ResumeSessionDropdown {
 
   constructor(
     containerEl: HTMLElement,
-    inputEl: HTMLTextAreaElement,
+    inputEl: ComposerInputElement,
     conversations: ConversationMeta[],
     currentConversationId: string | null,
     callbacks: ResumeSessionDropdownCallbacks
   ) {
     this.containerEl = containerEl;
     this.inputEl = inputEl;
-    this.conversations = this.sortConversations(conversations);
+    this.conversations = this.#sortConversations(conversations);
     this.currentConversationId = currentConversationId;
     this.callbacks = callbacks;
     this.listboxId = `claudian-resume-listbox-${++nextListboxId}`;
     this.previousInputAttributes = new Map(
       INPUT_ACCESSIBILITY_ATTRIBUTES.map(attribute => [
         attribute,
-        this.inputEl.getAttribute(attribute),
+        this.#textbox.getAttribute(attribute),
       ])
     );
 
     this.dropdownEl = this.containerEl.createDiv({ cls: 'claudian-resume-dropdown' });
-    this.configureInputAccessibility();
+    this.#configureInputAccessibility();
     this.render();
     this.dropdownEl.addClass('visible');
 
     // Auto-dismiss when user starts typing
-    this.onInput = () => this.dismiss();
+    this.onInput = () => this.#dismiss();
     this.inputEl.addEventListener('input', this.onInput);
   }
 
   handleKeydown(e: KeyboardEvent): boolean {
     if (!this.isVisible()) return false;
+    if (e.key === 'Tab' && (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey)) return false;
 
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();
-        this.navigate(1);
+        this.#navigate(1);
         return true;
       case 'ArrowUp':
         e.preventDefault();
-        this.navigate(-1);
+        this.#navigate(-1);
         return true;
       case 'Enter':
       case 'Tab':
         if (this.conversations.length > 0) {
           e.preventDefault();
-          this.selectItem();
+          this.#selectItem();
           return true;
         }
         return false;
       case 'Escape':
         e.preventDefault();
-        this.dismiss();
+        this.#dismiss();
         return true;
     }
     return false;
@@ -99,37 +102,37 @@ export class ResumeSessionDropdown {
 
   destroy(): void {
     this.inputEl.removeEventListener('input', this.onInput);
-    this.restoreInputAccessibility();
+    this.#restoreInputAccessibility();
     this.dropdownEl?.remove();
   }
 
-  private dismiss(): void {
+  #dismiss(): void {
     this.dropdownEl.removeClass('visible');
-    this.inputEl.removeAttribute('aria-activedescendant');
+    this.#textbox.removeAttribute('aria-activedescendant');
     this.callbacks.onDismiss();
   }
 
-  private selectItem(): void {
+  #selectItem(): void {
     if (this.conversations.length === 0) return;
     const selected = this.conversations[this.selectedIndex];
     if (!selected) return;
 
     // Dismiss without switching if selecting the current conversation
     if (selected.id === this.currentConversationId) {
-      this.dismiss();
+      this.#dismiss();
       return;
     }
 
     this.callbacks.onSelect(selected.id);
   }
 
-  private navigate(direction: number): void {
+  #navigate(direction: number): void {
     const maxIndex = this.conversations.length - 1;
     this.selectedIndex = Math.max(0, Math.min(maxIndex, this.selectedIndex + direction));
-    this.updateSelection();
+    this.#updateSelection();
   }
 
-  private updateSelection(scrollSelectedIntoView = true): void {
+  #updateSelection(scrollSelectedIntoView = true): void {
     const items = this.dropdownEl.querySelectorAll('.claudian-resume-item');
     let activeOptionId: string | null = null;
     items?.forEach((item, index) => {
@@ -137,9 +140,7 @@ export class ResumeSessionDropdown {
         item.addClass('selected');
         item.setAttribute('aria-selected', 'true');
         activeOptionId = item.getAttribute('id');
-        if (scrollSelectedIntoView) {
-          (item as HTMLElement).scrollIntoView({ block: 'nearest' });
-        }
+        if (scrollSelectedIntoView) this.#revealInList(item as HTMLElement);
       } else {
         item.removeClass('selected');
         item.setAttribute('aria-selected', 'false');
@@ -147,13 +148,26 @@ export class ResumeSessionDropdown {
     });
 
     if (activeOptionId) {
-      this.inputEl.setAttribute('aria-activedescendant', activeOptionId);
+      this.#textbox.setAttribute('aria-activedescendant', activeOptionId);
     } else {
-      this.inputEl.removeAttribute('aria-activedescendant');
+      this.#textbox.removeAttribute('aria-activedescendant');
     }
   }
 
-  private sortConversations(conversations: ConversationMeta[]): ConversationMeta[] {
+  /** Scrolls only the list; scrollIntoView would also scroll the workspace behind a floating composer. */
+  #revealInList(item: HTMLElement): void {
+    const list = item.parentElement;
+    if (!list) return;
+    const listRect = list.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top < listRect.top) {
+      list.scrollTop -= listRect.top - itemRect.top;
+    } else if (itemRect.bottom > listRect.bottom) {
+      list.scrollTop += itemRect.bottom - listRect.bottom;
+    }
+  }
+
+  #sortConversations(conversations: ConversationMeta[]): ConversationMeta[] {
     return [...conversations].sort((a, b) => {
       return b.lastActivityAt - a.lastActivityAt;
     });
@@ -163,16 +177,16 @@ export class ResumeSessionDropdown {
     this.dropdownEl.empty();
 
     const header = this.dropdownEl.createDiv({ cls: 'claudian-resume-header' });
-    header.createSpan({ text: 'Resume conversation' });
+    header.createSpan({ text: t('chat.sessions.resume') });
 
     const list = this.dropdownEl.createDiv({ cls: 'claudian-resume-list' });
     list.setAttribute('id', this.listboxId);
     list.setAttribute('role', 'listbox');
-    list.setAttribute('aria-label', 'Resume conversation');
+    list.setAttribute('aria-label', t('chat.sessions.resume'));
 
     if (this.conversations.length === 0) {
-      list.createDiv({ cls: 'claudian-resume-empty', text: 'No conversations' });
-      this.inputEl.removeAttribute('aria-activedescendant');
+      list.createDiv({ cls: 'claudian-resume-empty', text: t('chat.sessions.empty') });
+      this.#textbox.removeAttribute('aria-activedescendant');
       return;
     }
 
@@ -194,40 +208,45 @@ export class ResumeSessionDropdown {
       titleEl.setAttribute('title', conv.title);
       content.createDiv({
         cls: 'claudian-resume-item-date',
-        text: isCurrent ? 'Current session' : this.formatDate(conv.lastActivityAt),
+        text: isCurrent ? t('chat.sessions.current') : this.formatDate(conv.lastActivityAt),
       });
 
       item.addEventListener('click', () => {
         if (isCurrent) {
-          this.dismiss();
+          this.#dismiss();
           return;
         }
         this.callbacks.onSelect(conv.id);
       });
 
+      // The pointer already shows the item, so hover never scrolls.
       item.addEventListener('mouseenter', () => {
         this.selectedIndex = i;
-        this.updateSelection();
+        this.#updateSelection(false);
       });
     }
 
-    this.updateSelection(false);
+    this.#updateSelection(false);
   }
 
-  private configureInputAccessibility(): void {
+  get #textbox(): HTMLElement {
+    return this.inputEl.getAccessibleTextbox?.() ?? this.inputEl;
+  }
+
+  #configureInputAccessibility(): void {
     // Preserve the textarea's native multiline textbox semantics.
-    this.inputEl.setAttribute('aria-haspopup', 'listbox');
-    this.inputEl.setAttribute('aria-controls', this.listboxId);
-    this.inputEl.removeAttribute('aria-expanded');
+    this.#textbox.setAttribute('aria-haspopup', 'listbox');
+    this.#textbox.setAttribute('aria-controls', this.listboxId);
+    this.#textbox.removeAttribute('aria-expanded');
   }
 
-  private restoreInputAccessibility(): void {
+  #restoreInputAccessibility(): void {
     for (const attribute of INPUT_ACCESSIBILITY_ATTRIBUTES) {
       const previousValue = this.previousInputAttributes.get(attribute) ?? null;
       if (previousValue === null) {
-        this.inputEl.removeAttribute(attribute);
+        this.#textbox.removeAttribute(attribute);
       } else {
-        this.inputEl.setAttribute(attribute, previousValue);
+        this.#textbox.setAttribute(attribute, previousValue);
       }
     }
   }

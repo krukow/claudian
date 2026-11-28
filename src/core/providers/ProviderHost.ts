@@ -1,14 +1,15 @@
 import type { App } from 'obsidian';
 
-import type { SharedAppStorage } from '../bootstrap/storage';
+import type { ProviderHostStorage } from '../bootstrap/storage';
 import type {
   ProviderExecutionLifecycleRegistry,
   ProviderExecutionTransitionScope,
 } from '../execution';
+import type { SessionToolEndpoint } from '../session-tools/SessionToolEndpoint';
 import type { ClaudianSettings } from '../types';
 import type { EnvironmentScope } from '../types/settings';
-import type { ChatModelSelectionPort } from './ChatModelSelectionPort';
-import type { ProviderCliResolutionContext, ProviderId } from './types';
+import type { ProviderRuntimeHost } from './ProviderRuntimeHost';
+import type { ProviderCLIResolutionContext, ProviderId } from './types';
 
 /**
  * Application capabilities available to provider adapters.
@@ -19,22 +20,22 @@ import type { ProviderCliResolutionContext, ProviderId } from './types';
  */
 export interface ProviderHost {
   readonly app: App;
-  readonly chatModelSelection: ChatModelSelectionPort;
   readonly executionLifecycleRegistry: ProviderExecutionLifecycleRegistry;
-  readonly settings: ClaudianSettings;
-  readonly storage: SharedAppStorage;
+  readonly settings: Readonly<ClaudianSettings>;
+  readonly storage: ProviderHostStorage;
   readonly manifest?: { version?: string };
+  /** Absolute local directory provider processes run in; null when the host has no local directory. */
+  readonly workingDirectory: string | null;
+  /** Loopback endpoint through which shared provider processes reach main-chat session tools. */
+  readonly sessionToolEndpoint: SessionToolEndpoint;
 
-  saveSettings(): Promise<void>;
   mutateSettings(
     mutation: (settings: ClaudianSettings) => void | Promise<void>,
   ): Promise<void>;
+  /** Returning false discards the draft: nothing is committed, persisted, or published. */
   mutateSettingsConditionally(
     mutation: (settings: ClaudianSettings) => boolean | Promise<boolean>,
   ): Promise<void>;
-  loadData(): Promise<unknown>;
-  saveData(data: unknown): Promise<void>;
-  normalizeModelVariantSettings(): boolean;
 
   getActiveEnvironmentVariables(providerId: ProviderId): string;
   getEnvironmentVariablesForScope(scope: EnvironmentScope): string;
@@ -42,10 +43,7 @@ export interface ProviderHost {
   applyEnvironmentVariablesBatch(
     updates: Array<{ scope: EnvironmentScope; envText: string }>,
   ): Promise<void>;
-  /**
-   * Persists runtime inputs, their reconciled fingerprints, and any durable
-   * session-invalidation marker in one settings transaction.
-   */
+  /** Persists runtime inputs and their reconciled fingerprints in one settings transaction. */
   applyProviderRuntimeSettings(
     providerIds: ProviderId[],
     mutation: (settings: ClaudianSettings) => void | Promise<void>,
@@ -53,7 +51,7 @@ export interface ProviderHost {
   ): Promise<void>;
   getResolvedProviderCliPath(
     providerId: ProviderId,
-    context?: ProviderCliResolutionContext,
+    context?: ProviderCLIResolutionContext,
   ): Promise<string | null>;
   runProviderExecutionTransition<T>(
     providerIds: ProviderId[],
@@ -62,4 +60,7 @@ export interface ProviderHost {
   ): Promise<T>;
 
   notifyProviderChatOptionsChanged(providerId: ProviderId): void;
+
+  /** The provider-scoped view handed to that provider's runtime code. */
+  getRuntimeHost(providerId: ProviderId): ProviderRuntimeHost;
 }

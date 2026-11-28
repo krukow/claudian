@@ -1,8 +1,4 @@
-import {
-  GROK_SESSION_UPDATE_NOTIFICATION_METHODS,
-  GROK_WRAPPED_SESSION_NOTIFICATION_METHOD,
-  parseGrokSessionNotification,
-} from '@/providers/grok/runtime/GrokSessionNotifications';
+import { parseGrokSessionNotification } from '@/providers/grok/runtime/GrokSessionNotifications';
 
 describe('GrokSessionNotifications', () => {
   const notification = {
@@ -13,24 +9,24 @@ describe('GrokSessionNotifications', () => {
     },
   };
 
-  it.each(GROK_SESSION_UPDATE_NOTIFICATION_METHODS)(
+  it.each(['x.ai/session/update', '_x.ai/session/update'])(
     'accepts the direct %s session update alias',
     (method) => {
       expect(parseGrokSessionNotification(method, notification)).toEqual(notification);
     },
   );
 
-  it('unwraps only the exact xAI session notification envelope', () => {
-    expect(parseGrokSessionNotification(GROK_WRAPPED_SESSION_NOTIFICATION_METHOD, {
+  // Grok 1.0.77 sends the session notification as the bare params; earlier builds wrapped it in an envelope.
+  it('accepts the xAI session notification bare or in its exact envelope', () => {
+    expect(parseGrokSessionNotification('_x.ai/session_notification', notification)).toEqual(notification);
+    expect(parseGrokSessionNotification('_x.ai/session_notification', {
       method: 'x.ai/session_notification',
       params: notification,
     })).toEqual(notification);
-    expect(parseGrokSessionNotification(GROK_WRAPPED_SESSION_NOTIFICATION_METHOD, {
+    expect(parseGrokSessionNotification('_x.ai/session_notification', {
       method: '_x.ai/session_notification',
       params: notification,
     })).toBeNull();
-    expect(parseGrokSessionNotification(GROK_WRAPPED_SESSION_NOTIFICATION_METHOD, notification))
-      .toBeNull();
   });
 
   it('rejects malformed and unrelated notifications', () => {

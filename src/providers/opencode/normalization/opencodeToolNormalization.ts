@@ -1,7 +1,13 @@
+import type { ExecutionTarget } from '@/core/process/execution-target/types';
+import { createExecutionPathMapper } from '@/core/process/execution-target/WSLPathMapper';
+import { diffFromUnifiedText } from '@/core/tools/toolDiff';
+
 import {
+  TOOL_APPLY_PATCH,
   TOOL_ASK_USER_QUESTION,
   TOOL_BASH,
   TOOL_EDIT,
+  TOOL_EXEC,
   TOOL_GLOB,
   TOOL_GREP,
   TOOL_READ,
@@ -12,22 +18,29 @@ import {
   TOOL_WEB_SEARCH,
   TOOL_WRITE,
 } from '../../../core/tools/toolNames';
-import type { AskUserAnswers, AskUserQuestionItem } from '../../../core/types';
-import type { SDKToolUseResult } from '../../../core/types/diff';
-import {
-  type AcpResolvedToolRawName,
-  AcpToolStreamAdapter,
-} from '../../acp';
+import { normalizeToolResultDetails } from '../../../core/tools/toolResultDetails';
+import type {
+  AskUserAnswers,
+  AskUserQuestionItem,
+  ToolResultDetails,
+  WebSearchResultItem,
+} from '../../../core/types';
 
 const TOOL_NAME_MAP: Record<string, string> = {
+  apply_patch: TOOL_APPLY_PATCH,
   bash: TOOL_BASH,
+  shell: TOOL_BASH,
   edit: TOOL_EDIT,
+  // V2 code mode runs JavaScript against namespaced tools.
+  execute: TOOL_EXEC,
   glob: TOOL_GLOB,
   grep: TOOL_GREP,
+  patch: TOOL_APPLY_PATCH,
   question: TOOL_ASK_USER_QUESTION,
   read: TOOL_READ,
   skill: TOOL_SKILL,
   task: TOOL_SUBAGENT,
+  subagent: TOOL_SUBAGENT,
   todowrite: TOOL_TODO_WRITE,
   webfetch: TOOL_WEB_FETCH,
   websearch: TOOL_WEB_SEARCH,
@@ -45,7 +58,8 @@ function isKnownToolName(value: unknown): value is OpencodeKnownToolName {
     return false;
   }
 
-  return value.trim().toLowerCase() in TOOL_NAME_MAP;
+  // Own entries only: prototype keys (e.g. constructor) are not known tool names.
+  return Object.hasOwn(TOOL_NAME_MAP, value.trim().toLowerCase());
 }
 
 function toKnownToolName(value: string | undefined): OpencodeKnownToolName | null {
@@ -224,9 +238,19 @@ function normalizeQuestionAnswers(
     }
 
     const normalizedValue = values.length === 1 ? values[0] : values;
-    answers[question.question] = normalizedValue;
+    Object.defineProperty(answers, question.question, {
+      value: normalizedValue,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
     if (question.id) {
-      answers[question.id] = normalizedValue;
+      Object.defineProperty(answers, question.id, {
+        value: normalizedValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
   }
 
@@ -239,50 +263,6 @@ function extractToolMetadata(rawOutput: unknown): Record<string, unknown> | null
   }
 
   return isPlainObject(rawOutput.metadata) ? rawOutput.metadata : null;
-}
-
-export function resolveOpencodeRawToolName(
-  currentRawName: AcpResolvedToolRawName | undefined,
-  update: {
-    kind?: string | null;
-    title?: string | null;
-  },
-): AcpResolvedToolRawName {
-  const titleName = firstTrimmedString(update.title);
-  const knownTitleName = titleName && isKnownToolName(titleName)
-    ? titleName.trim().toLowerCase()
-    : undefined;
-
-  if (knownTitleName) {
-    return { provenance: 'title', rawName: knownTitleName };
-  }
-
-  if (
-    titleName
-    && (
-      currentRawName?.provenance !== 'mapped-kind'
-      && (
-        currentRawName?.provenance !== 'title'
-        || !isKnownToolName(currentRawName.rawName)
-      )
-    )
-  ) {
-    return { provenance: 'title', rawName: titleName };
-  }
-  if (currentRawName) {
-    return currentRawName;
-  }
-
-  switch (update.kind) {
-    case 'execute':
-      return { provenance: 'mapped-kind', rawName: 'bash' };
-    case 'fetch':
-      return { provenance: 'mapped-kind', rawName: 'webfetch' };
-    case 'read':
-      return { provenance: 'mapped-kind', rawName: 'read' };
-    default:
-      return { provenance: 'fallback', rawName: 'tool' };
-  }
 }
 
 function normalizeWebSearchInput(input: Record<string, unknown>): Record<string, unknown> {
@@ -328,7 +308,28 @@ export function normalizeOpencodeToolName(rawName: string | undefined): string {
   return TOOL_NAME_MAP[knownName];
 }
 
-export function normalizeOpencodeToolInput(
+/** Native paths become host paths only at the normalized UI/I/O boundary. */
+export function normalizeOpencodeToolInput(rawName: string | undefined, input: Record<string, unknown>, target?: ExecutionTarget): Record<string, unknown> {
+  const normalized = normalizeNativeToolInput(rawName, input);
+  if (target?.method !== 'wsl') return normalized;
+  const result = { ...normalized };
+  const name = toKnownToolName(rawName);
+  const pathKeys = name && ['read', 'write', 'edit', 'glob', 'grep', 'bash', 'shell'].includes(name)
+    ? ['file_path', 'path', 'workdir', 'cwd'] : [];
+  for (const key of pathKeys) if (typeof result[key] === 'string') result[key] = hostToolPath(result[key], target);
+  if ((name === 'apply_patch' || name === 'patch') && typeof result.patch === 'string') {
+    result.patch = result.patch.replace(/^(\*\*\* (?:Add File|Update File|Delete File|Move to): )(.+)$/gm,
+      (_line, prefix: string, file: string) => prefix + hostToolPath(file, target));
+  }
+  return result;
+}
+
+function hostToolPath(value: string, target?: ExecutionTarget): string {
+  return target?.method === 'wsl' && value.startsWith('/')
+    ? createExecutionPathMapper(target).toHostPath(value) ?? value : value;
+}
+
+function normalizeNativeToolInput(
   rawName: string | undefined,
   input: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -336,28 +337,35 @@ export function normalizeOpencodeToolInput(
   switch (knownName) {
     case 'question':
       return { questions: normalizeQuestionItems(input.questions) };
+    case 'apply_patch':
+    case 'patch':
+      return firstString(input.patch, input.patchText) ? { patch: firstString(input.patch, input.patchText) } : {};
     case 'read':
       return {
-        ...(firstString(input.file_path, input.filePath) ? { file_path: firstString(input.file_path, input.filePath) } : {}),
+        ...(firstString(input.file_path, input.filePath, input.path) ? { file_path: firstString(input.file_path, input.filePath, input.path) } : {}),
         ...(typeof input.limit === 'number' ? { limit: input.limit } : {}),
         ...(typeof input.offset === 'number' ? { offset: input.offset } : {}),
       };
     case 'write':
       return {
         ...(typeof input.content === 'string' ? { content: input.content } : {}),
-        ...(firstString(input.file_path, input.filePath) ? { file_path: firstString(input.file_path, input.filePath) } : {}),
+        ...(firstString(input.file_path, input.filePath, input.path) ? { file_path: firstString(input.file_path, input.filePath, input.path) } : {}),
       };
-    case 'edit':
+    case 'edit': {
+      const oldString = firstString(input.old_string, input.oldString);
+      const newString = firstString(input.new_string, input.newString);
       return {
-        ...(firstString(input.file_path, input.filePath) ? { file_path: firstString(input.file_path, input.filePath) } : {}),
-        ...(firstString(input.old_string, input.oldString) ? { old_string: firstString(input.old_string, input.oldString) } : {}),
-        ...(firstString(input.new_string, input.newString) ? { new_string: firstString(input.new_string, input.newString) } : {}),
+        ...(firstString(input.file_path, input.filePath, input.path) ? { file_path: firstString(input.file_path, input.filePath, input.path) } : {}),
+        ...(oldString !== undefined ? { old_string: oldString } : {}),
+        ...(newString !== undefined ? { new_string: newString } : {}),
         ...(typeof input.replace_all === 'boolean'
           ? { replace_all: input.replace_all }
           : typeof input.replaceAll === 'boolean'
           ? { replace_all: input.replaceAll }
           : {}),
       };
+    }
+    case 'subagent':
     case 'task':
       return {
         ...(firstTrimmedString(input.command) ? { command: firstTrimmedString(input.command) } : {}),
@@ -365,15 +373,17 @@ export function normalizeOpencodeToolInput(
         ...(firstTrimmedString(input.prompt) ? { prompt: firstTrimmedString(input.prompt) } : {}),
         ...(input.run_in_background === true || input.run_in_background === false
           ? { run_in_background: input.run_in_background }
+          : typeof input.background === 'boolean'
+          ? { run_in_background: input.background }
           : {}),
-        ...(firstTrimmedString(input.subagent_type) ? { subagent_type: firstTrimmedString(input.subagent_type) } : {}),
-        ...(firstTrimmedString(input.task_id) ? { task_id: firstTrimmedString(input.task_id) } : {}),
+        ...(firstTrimmedString(input.subagent_type, input.agent) ? { subagent_type: firstTrimmedString(input.subagent_type, input.agent) } : {}),
+        ...(firstTrimmedString(input.task_id, input.sessionID) ? { task_id: firstTrimmedString(input.task_id, input.sessionID) } : {}),
       };
     case 'todowrite':
       return { todos: normalizeTodos(input.todos) };
     case 'skill':
-      return firstTrimmedString(input.skill, input.name)
-        ? { skill: firstTrimmedString(input.skill, input.name) }
+      return firstTrimmedString(input.skill, input.name, input.id)
+        ? { skill: firstTrimmedString(input.skill, input.name, input.id) }
         : {};
     case 'websearch':
       return normalizeWebSearchInput(input);
@@ -382,20 +392,56 @@ export function normalizeOpencodeToolInput(
   }
 }
 
-export function normalizeOpencodeToolUseResult(
+/** Parses `## [title](url)` hits, each with an optional `Published:` line and snippet. */
+function parseWebSearchResults(text: string): WebSearchResultItem[] {
+  return text.split(/^(?=## \[)/m).flatMap((block) => {
+    const match = block.match(/^## \[(.+)\]\((https?:\/\/\S+)\)[ \t]*(?:\r?\n([\s\S]*))?$/);
+    if (!match) {
+      return [];
+    }
+    const [, title, url, body = ''] = match;
+    const published = body.match(/^Published: ([^\r\n]+)\r?\n?/);
+    const snippet = (published ? body.slice(published[0].length) : body).trim();
+    return [{
+      title,
+      url,
+      ...(snippet ? { snippet } : {}),
+      ...(published ? { publishedAt: published[1].trim() } : {}),
+    }];
+  });
+}
+
+/** Decodes a native OpenCode `{ output, metadata }` result into the neutral result fields. */
+export function normalizeOpencodeToolResultDetails(
   rawName: string | undefined,
   input: Record<string, unknown>,
   rawOutput: unknown,
-): SDKToolUseResult | undefined {
+  target?: ExecutionTarget,
+): ToolResultDetails | undefined {
   const knownName = toKnownToolName(rawName);
   const metadata = extractToolMetadata(rawOutput);
-  const normalized: SDKToolUseResult = {};
+  const normalized: ToolResultDetails = {};
 
-  if (
-    (knownName === 'write' || knownName === 'edit')
-    && firstString(input.file_path, input.filePath, metadata?.filepath, metadata?.filePath)
-  ) {
-    normalized.filePath = firstString(input.file_path, input.filePath, metadata?.filepath, metadata?.filePath);
+  if (knownName === 'read') {
+    normalized.resultFormat = 'plain';
+  }
+
+  if (knownName === 'edit') {
+    const files = Array.isArray(metadata?.files) ? metadata.files.filter(isPlainObject) : [];
+    const patch = firstTrimmedString(files[0]?.patch);
+    const filePath = firstString(input.file_path, input.filePath, input.path, metadata?.filepath, metadata?.filePath);
+    const diff = patch ? diffFromUnifiedText(patch, filePath) : undefined;
+    if (diff) {
+      normalized.diff = { ...diff, ...(diff.filePath ? { filePath: hostToolPath(diff.filePath, target) } : {}) };
+    }
+  }
+
+  if (knownName === 'websearch') {
+    const output = isPlainObject(rawOutput) ? firstString(rawOutput.output) : undefined;
+    const results = output ? parseWebSearchResults(output) : [];
+    if (results.length > 0) {
+      normalized.webSearchResults = results;
+    }
   }
 
   if (knownName === 'question') {
@@ -404,18 +450,49 @@ export function normalizeOpencodeToolUseResult(
       : [];
     const answers = normalizeQuestionAnswers(metadata?.answers, questions);
     if (answers) {
-      normalized.answers = answers;
+      normalized.resolvedAnswers = answers;
     }
   }
 
-  return Object.keys(normalized).length > 0 ? normalized : undefined;
+  return normalizeToolResultDetails(normalized);
 }
 
-export function createOpencodeToolStreamAdapter(): AcpToolStreamAdapter {
-  return new AcpToolStreamAdapter({
-    normalizeToolInput: normalizeOpencodeToolInput,
-    normalizeToolName: normalizeOpencodeToolName,
-    normalizeToolUseResult: normalizeOpencodeToolUseResult,
-    resolveRawToolName: resolveOpencodeRawToolName,
-  });
+/** Native outcomes that OpenCode reports as successful tool completions. */
+function isOpencodeToolOutcomeFailure(
+  knownName: OpencodeKnownToolName | null,
+  metadata: Record<string, unknown> | null,
+): boolean {
+  switch (knownName) {
+    case 'execute':
+      return metadata?.error === true;
+    case 'bash':
+    case 'shell':
+      return (typeof metadata?.exit === 'number' && metadata.exit !== 0)
+        || Boolean(firstTrimmedString(metadata?.signal))
+        || metadata?.timeout === true;
+    default:
+      return false;
+  }
+}
+
+/** Removes the `Read file X, lines a-b` header and `N: ` line gutters. */
+function unwrapReadOutput(text: string): string {
+  const header = text.match(/^Read file [^\n]*, lines \d+-\d+\r?\n/);
+  return header ? text.slice(header[0].length).replace(/^\d+: ?/gm, '') : text;
+}
+
+/** Converts native result text to the shared tool presentation and detects in-band failures. */
+export function normalizeOpencodeToolResult(
+  rawName: string | undefined,
+  content: string,
+  rawOutput: unknown,
+): { content: string; isError: boolean } {
+  const knownName = toKnownToolName(rawName);
+  const isError = isOpencodeToolOutcomeFailure(knownName, extractToolMetadata(rawOutput));
+  switch (knownName) {
+    case 'read':
+      return { content: unwrapReadOutput(content), isError };
+    default:
+      return { content, isError };
+  }
 }

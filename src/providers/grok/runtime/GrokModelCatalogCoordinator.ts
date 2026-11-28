@@ -1,30 +1,25 @@
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
+import { resolveExecutionTarget } from '@/core/process/execution-target/ExecutionTargetResolver';
+
+import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
 import type {
   ProviderModelCatalogRefreshResult,
   ProviderTransitionOwnerContext,
 } from '../../../core/providers/types';
-import { toError } from '../../../utils/error';
-import { computeGrokEnvironmentHash } from '../env/GrokSettingsReconciler';
 import {
-  clearGrokReasoningMetadata,
+  decodeGrokConfig,
+  type GrokCatalogSnapshot,
+  updateCurrentGrokCatalogConfig,
+} from '../config';
+import {
   type GrokDiscoveredModel,
   mergeGrokDiscoveredModels,
   normalizeGrokDiscoveredModels,
 } from '../models';
-import {
-  getCurrentGrokCatalog,
-  getGrokProviderSettings,
-  type GrokCatalogSnapshot,
-  updateCurrentGrokCatalog,
-} from '../settings';
 import type {
   GrokModelCatalogDiscoveryResult,
-  GrokModelCatalogServiceLike,
-} from './GrokModelCatalogService';
-
-const CATALOG_TTL_MS = 5 * 60 * 1000;
-
-export type GrokCatalogState = 'failed' | 'idle' | 'ready' | 'refreshing';
+  GrokModelDiscoveryServiceLike,
+} from './GrokModelDiscoveryService';
+import { computeGrokRuntimeInputHash } from './GrokRuntimeEnvironment';
 
 export interface GrokCatalogResult {
   catalog: GrokCatalogSnapshot | null;
@@ -34,14 +29,11 @@ export interface GrokCatalogResult {
   persistedSettingsChanged: boolean;
 }
 
-export interface GrokCatalogEnsureResult extends GrokCatalogResult {
-  backgroundRefresh?: Promise<GrokCatalogResult>;
-}
-
 export class GrokModelCatalogCoordinator {
   private readonly activeMetadataOperations = new Set<Promise<unknown>>();
   private abortController: AbortController | null = null;
   private disposed = false;
+  private disposePromise: Promise<void> | null = null;
   private inFlightRefresh: {
     contextKey: string;
     generation: number;
@@ -58,143 +50,60 @@ export class GrokModelCatalogCoordinator {
   private liveRevision = 0;
   private readonly pendingLiveRevisions = new Set<number>();
   private refreshGeneration = 0;
-  private state: GrokCatalogState = 'idle';
   private transitionActive = false;
   private readonly transitionWaiters = new Set<() => void>();
 
   constructor(
-    private readonly plugin: ProviderHost,
-    private readonly service: GrokModelCatalogServiceLike,
+    private readonly host: ProviderRuntimeHost,
+    private readonly service: GrokModelDiscoveryServiceLike,
   ) {}
 
   getCachedCatalog(): GrokCatalogSnapshot | null {
-    return getCurrentGrokCatalog(this.plugin.settings);
+    return decodeGrokConfig(this.host.config, this.host.selection).currentCatalog;
   }
 
-  getState(): GrokCatalogState {
-    return this.state;
-  }
-
-  getStatus(
-    context?: ProviderTransitionOwnerContext,
-  ): Promise<'fresh' | 'missing' | 'stale'> {
-    if (this.disposed) {
-      return Promise.resolve(this.getCachedCatalog() ? 'stale' : 'missing');
+  refresh(context?: ProviderTransitionOwnerContext, signal?: AbortSignal): Promise<GrokCatalogResult> {
+    if (this.disposed || signal?.aborted || !decodeGrokConfig(this.host.config, this.host.selection).enabled) {
+      return Promise.resolve(this.#skippedResult());
     }
     return this.runMetadataOperation(
-      () => this.getStatusUnfenced(context),
+      () => this.#refreshUnfenced(context, signal),
       context?.providerTransitionOwner === true,
-      () => this.getCachedCatalog() ? 'stale' : 'missing',
+      () => this.#skippedResult(),
     );
   }
 
-  private async getStatusUnfenced(
+  async #refreshUnfenced(
     context?: ProviderTransitionOwnerContext,
-  ): Promise<'fresh' | 'missing' | 'stale'> {
-    const catalog = this.getCachedCatalog();
-    if (!catalog || catalog.models.length === 0 || !catalog.fingerprint) {
-      return 'missing';
-    }
-    const fingerprint = await this.service.getCatalogFingerprint(undefined, context);
-    if (fingerprint !== catalog.fingerprint) {
-      return 'stale';
-    }
-    return Date.now() - catalog.refreshedAt > CATALOG_TTL_MS ? 'stale' : 'fresh';
-  }
-
-  ensureFresh(
-    _reason: string,
-    options: { force?: boolean } = {},
-  ): Promise<GrokCatalogEnsureResult> {
-    if (this.disposed || !getGrokProviderSettings(this.plugin.settings).enabled) {
-      return Promise.resolve(this.skippedResult());
-    }
-    return this.runMetadataOperation(
-      () => this.ensureFreshUnfenced(options),
-      false,
-      () => this.skippedResult(),
-    );
-  }
-
-  private async ensureFreshUnfenced(
-    options: { force?: boolean },
-  ): Promise<GrokCatalogEnsureResult> {
-    if (options.force) {
-      return this.refreshUnfenced();
-    }
-
-    let status: 'fresh' | 'missing' | 'stale';
-    try {
-      status = await this.getStatusUnfenced();
-    } catch {
-      status = this.getCachedCatalog() ? 'stale' : 'missing';
-    }
-    if (status === 'fresh') {
-      return this.completedResult();
-    }
-    if (status === 'missing') {
-      return this.refreshUnfenced();
-    }
-
-    return {
-      ...this.completedResult(),
-      backgroundRefresh: this.refreshUnfenced(),
-    };
-  }
-
-  refresh(context?: ProviderTransitionOwnerContext): Promise<GrokCatalogResult> {
-    if (this.disposed || !getGrokProviderSettings(this.plugin.settings).enabled) {
-      return Promise.resolve(this.skippedResult());
-    }
-    return this.runMetadataOperation(
-      () => this.refreshUnfenced(context),
-      context?.providerTransitionOwner === true,
-      () => this.skippedResult(),
-    );
-  }
-
-  private async refreshUnfenced(
-    context?: ProviderTransitionOwnerContext,
+    signal?: AbortSignal,
   ): Promise<GrokCatalogResult> {
+    if (signal?.aborted) return this.#skippedResult();
     if (
       this.transitionActive
       && context?.providerTransitionOwner !== true
     ) {
-      return this.skippedResult();
+      return this.#skippedResult();
     }
-    const contextKey = this.getContextKey();
+    const contextKey = this.#getContextKey();
     const transitionOwner = context?.providerTransitionOwner === true;
-    this.prepareLiveContext(contextKey);
+    this.#prepareLiveContext(contextKey);
     if (
       this.inFlightRefresh?.contextKey === contextKey
       && (!transitionOwner || this.inFlightRefresh.transitionOwner)
     ) {
-      return this.inFlightRefresh.promise;
+      return this.#waitForRefresh(this.inFlightRefresh, signal);
     }
     if (this.inFlightRefresh) this.abortController?.abort();
 
     const generation = ++this.refreshGeneration;
-    const promise = this.runRefresh(generation, contextKey, context);
+    const promise = this.#runRefresh(generation, contextKey, context);
     const flight = { contextKey, generation, promise, transitionOwner };
     this.inFlightRefresh = flight;
     try {
-      return await promise;
+      return await this.#waitForRefresh(flight, signal);
     } finally {
       if (this.inFlightRefresh === flight) this.inFlightRefresh = null;
     }
-  }
-
-  async refreshModelCatalog(
-    context?: ProviderTransitionOwnerContext,
-  ): Promise<ProviderModelCatalogRefreshResult> {
-    const result = await this.refresh(context);
-    return {
-      changed: result.changed,
-      ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
-      ...(result.persistedSettingsChanged
-        ? { persistedSettingsChanged: true }
-        : {}),
-    };
   }
 
   mergeLiveModels(
@@ -206,7 +115,7 @@ export class GrokModelCatalogCoordinator {
       return Promise.resolve({ changed: false });
     }
     return this.runMetadataOperation(
-      () => this.mergeLiveModelsUnfenced(
+      () => this.#mergeLiveModelsUnfenced(
         liveModels,
         defaultModelId,
         sourceContextKey,
@@ -216,24 +125,17 @@ export class GrokModelCatalogCoordinator {
     );
   }
 
-  private async mergeLiveModelsUnfenced(
+  async #mergeLiveModelsUnfenced(
     liveModels: GrokDiscoveredModel[],
     defaultModelId?: string,
     sourceContextKey?: string,
   ): Promise<ProviderModelCatalogRefreshResult> {
-    const contextKey = this.getContextKey();
+    const contextKey = this.#getContextKey();
     if (sourceContextKey && sourceContextKey !== contextKey) {
       return { changed: false };
     }
-    this.prepareLiveContext(contextKey);
-    const settings = getGrokProviderSettings(this.plugin.settings);
-    const enabledModelIds = new Set(settings.visibleModels ?? []);
-    const normalizedLiveModels = normalizeGrokDiscoveredModels(liveModels)
-      .map(model => (
-        settings.visibleModels === null || enabledModelIds.has(model.rawId)
-          ? model
-          : clearGrokReasoningMetadata(model)
-      ));
+    this.#prepareLiveContext(contextKey);
+    const normalizedLiveModels = normalizeGrokDiscoveredModels(liveModels);
     if (normalizedLiveModels.length === 0) {
       return { changed: false };
     }
@@ -259,7 +161,7 @@ export class GrokModelCatalogCoordinator {
     this.pendingLiveRevisions.add(revision);
     let persisted: ProviderModelCatalogRefreshResult;
     try {
-      persisted = await this.persistLiveModels(
+      persisted = await this.#persistLiveModels(
         normalizedLiveModels,
         revision,
         contextKey,
@@ -268,13 +170,32 @@ export class GrokModelCatalogCoordinator {
       this.pendingLiveRevisions.delete(revision);
     }
     if (persisted.changed) {
-      this.plugin.notifyProviderChatOptionsChanged('grok');
+      this.host.notifyChatOptionsChanged();
     }
     return persisted;
   }
 
+  async #waitForRefresh(
+    flight: { generation: number; promise: Promise<GrokCatalogResult> },
+    signal?: AbortSignal,
+  ): Promise<GrokCatalogResult> {
+    const cancel = () => {
+      if (flight.generation === this.refreshGeneration) this.cancel();
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted) cancel();
+    try {
+      return await flight.promise;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
+  }
+
   cancel(): void {
+    this.refreshGeneration += 1;
     this.abortController?.abort();
+    this.abortController = null;
+    this.inFlightRefresh = null;
   }
 
   beginEnvironmentTransition(): void {
@@ -284,32 +205,27 @@ export class GrokModelCatalogCoordinator {
   endEnvironmentTransition(): void {
     if (this.disposed) return;
     this.transitionActive = false;
-    this.releaseTransitionWaiters();
+    this.#releaseTransitionWaiters();
   }
 
   async quiesceForEnvironmentChange(): Promise<void> {
-    const flight = this.inFlightRefresh;
-    const activeOperations = [...this.activeMetadataOperations];
-    this.refreshGeneration += 1;
-    this.abortController?.abort();
-    if (flight) {
-      await flight.promise.catch(() => undefined);
-      if (this.inFlightRefresh === flight) this.inFlightRefresh = null;
-    }
-    await Promise.all(activeOperations.map(operation => operation.catch(() => undefined)));
+    this.cancel();
+    await Promise.allSettled(this.activeMetadataOperations);
     this.liveContextKey = null;
     this.liveDefaultModelId = null;
     this.liveDefaultRevision = 0;
     this.liveModelsById.clear();
     this.pendingLiveRevisions.clear();
-    this.state = 'idle';
   }
 
-  dispose(): void {
+  dispose(): Promise<void> {
+    if (this.disposePromise) return this.disposePromise;
     this.disposed = true;
     this.transitionActive = false;
-    this.releaseTransitionWaiters();
+    this.#releaseTransitionWaiters();
     this.cancel();
+    this.disposePromise = Promise.allSettled(this.activeMetadataOperations).then(() => undefined);
+    return this.disposePromise;
   }
 
   private runMetadataOperation<T>(
@@ -319,16 +235,11 @@ export class GrokModelCatalogCoordinator {
   ): Promise<T> {
     if (this.disposed) return Promise.resolve(disposedResult());
     if (this.transitionActive && !transitionOwner) {
-      return this.waitForTransition().then(() =>
+      return this.#waitForTransition().then(() =>
         this.runMetadataOperation(operation, transitionOwner, disposedResult));
     }
 
-    let promise: Promise<T>;
-    try {
-      promise = operation();
-    } catch (error) {
-      promise = Promise.reject(toError(error, 'Grok metadata operation failed'));
-    }
+    const promise = operation();
     this.activeMetadataOperations.add(promise);
     void promise.then(
       () => this.activeMetadataOperations.delete(promise),
@@ -337,20 +248,20 @@ export class GrokModelCatalogCoordinator {
     return promise;
   }
 
-  private waitForTransition(): Promise<void> {
+  #waitForTransition(): Promise<void> {
     if (this.disposed || !this.transitionActive) return Promise.resolve();
     return new Promise<void>((resolve) => {
       this.transitionWaiters.add(resolve);
     });
   }
 
-  private releaseTransitionWaiters(): void {
+  #releaseTransitionWaiters(): void {
     const waiters = [...this.transitionWaiters];
     this.transitionWaiters.clear();
     for (const resolve of waiters) resolve();
   }
 
-  private async runRefresh(
+  async #runRefresh(
     generation: number,
     contextKey: string,
     context?: ProviderTransitionOwnerContext,
@@ -358,7 +269,6 @@ export class GrokModelCatalogCoordinator {
     this.abortController?.abort();
     const abortController = new AbortController();
     this.abortController = abortController;
-    this.state = 'refreshing';
     const refreshStartRevision = this.liveRevision;
     const pendingLiveRevisionsAtStart = new Set(this.pendingLiveRevisions);
 
@@ -367,40 +277,34 @@ export class GrokModelCatalogCoordinator {
         abortController.signal,
         context,
       );
-      if (!this.isCurrentRefresh(generation)) {
-        if (this.disposed) this.state = 'idle';
-        return this.skippedResult();
+      if (!this.#isCurrentRefresh(generation)) {
+        return this.#skippedResult();
       }
-      if (contextKey !== this.getContextKey()) {
-        if (this.abortController === abortController) this.state = 'idle';
-        return this.skippedResult();
+      if (contextKey !== this.#getContextKey()) {
+        return this.#skippedResult();
       }
       if (discovery.kind === 'skipped') {
-        this.state = this.getCachedCatalog() ? 'ready' : 'idle';
-        return this.skippedResult();
+        return this.#skippedResult();
       }
-      if (discovery.diagnostics || discovery.models.length === 0) {
-        this.state = 'failed';
+      if (discovery.diagnostics) {
         return {
-          ...this.completedResult(),
-          diagnostics: discovery.diagnostics ?? 'Grok models returned no available models',
+          ...this.#completedResult(),
+          diagnostics: discovery.diagnostics ?? 'Grok Build models command returned no available models',
         };
       }
 
-      const persisted = await this.persistDiscovery(
+      const persisted = await this.#persistDiscovery(
         discovery,
         refreshStartRevision,
         pendingLiveRevisionsAtStart,
         contextKey,
         generation,
       );
-      if (!this.isCurrentRefresh(generation)) {
-        if (this.disposed) this.state = 'idle';
-        return this.skippedResult();
+      if (!this.#isCurrentRefresh(generation)) {
+        return this.#skippedResult();
       }
-      this.state = 'ready';
       if (persisted.changed) {
-        this.plugin.notifyProviderChatOptionsChanged('grok');
+        this.host.notifyChatOptionsChanged();
       }
       return {
         catalog: this.getCachedCatalog(),
@@ -408,14 +312,12 @@ export class GrokModelCatalogCoordinator {
         ...persisted,
       };
     } catch {
-      if (!this.isCurrentRefresh(generation)) {
-        if (this.disposed) this.state = 'idle';
-        return this.skippedResult();
+      if (!this.#isCurrentRefresh(generation)) {
+        return this.#skippedResult();
       }
-      this.state = 'failed';
       return {
-        ...this.completedResult(),
-        diagnostics: 'Grok model catalog refresh failed',
+        ...this.#completedResult(),
+        diagnostics: 'Grok Build model catalog refresh failed',
       };
     } finally {
       if (this.abortController === abortController) {
@@ -424,14 +326,14 @@ export class GrokModelCatalogCoordinator {
     }
   }
 
-  private async persistDiscovery(
+  async #persistDiscovery(
     discovery: Extract<GrokModelCatalogDiscoveryResult, { kind: 'completed' }>,
     refreshStartRevision: number,
     pendingLiveRevisionsAtStart: ReadonlySet<number>,
     expectedContextKey: string,
     expectedGeneration: number,
   ): Promise<{ changed: boolean; persistedSettingsChanged: boolean }> {
-    return this.persistCatalog(expectedContextKey, (current) => {
+    return this.#persistCatalog(expectedContextKey, (current) => {
       const isApplicableLiveRevision = (revision: number): boolean => (
         revision > refreshStartRevision
         || pendingLiveRevisionsAtStart.has(revision)
@@ -454,12 +356,12 @@ export class GrokModelCatalogCoordinator {
     }, expectedGeneration);
   }
 
-  private async persistLiveModels(
+  async #persistLiveModels(
     liveModels: GrokDiscoveredModel[],
     revision: number,
     expectedContextKey: string,
   ): Promise<{ changed: boolean; persistedSettingsChanged: boolean }> {
-    return this.persistCatalog(expectedContextKey, (current) => {
+    return this.#persistCatalog(expectedContextKey, (current) => {
       const latestModels = liveModels.map((model) => {
         const latest = this.liveContextKey === expectedContextKey
           ? this.liveModelsById.get(model.rawId)
@@ -479,41 +381,31 @@ export class GrokModelCatalogCoordinator {
     });
   }
 
-  private async persistCatalog(
+  async #persistCatalog(
     expectedContextKey: string,
     buildSnapshot: (current: GrokCatalogSnapshot | null) => GrokCatalogSnapshot,
     expectedGeneration?: number,
   ): Promise<{ changed: boolean; persistedSettingsChanged: boolean }> {
     let result = { changed: false, persistedSettingsChanged: false };
-    await this.plugin.mutateSettingsConditionally((settings) => {
+    await this.host.updateConfig((config, selection) => {
+      const settings = decodeGrokConfig(config, selection);
       if (
         this.disposed
         || (
           expectedGeneration !== undefined
-          && !this.isCurrentRefresh(expectedGeneration)
+          && !this.#isCurrentRefresh(expectedGeneration)
         )
-        || computeGrokEnvironmentHash(settings) !== expectedContextKey
+        // Settings transactions are serialized, so the committed environment is the draft's.
+        || computeGrokRuntimeInputHash(settings, this.host.environmentText, resolveExecutionTarget({ settings, hostVaultPath: this.host.workingDirectory })) !== expectedContextKey
       ) {
         return false;
       }
-      const current = getCurrentGrokCatalog(settings);
-      const builtSnapshot = buildSnapshot(current);
-      const visibleModels = getGrokProviderSettings(settings).visibleModels;
-      const enabledModelIds = new Set(visibleModels ?? []);
-      const snapshot = visibleModels === null
-        ? builtSnapshot
-        : {
-          ...builtSnapshot,
-          models: builtSnapshot.models.map(model => (
-            enabledModelIds.has(model.rawId)
-              ? model
-              : clearGrokReasoningMetadata(model)
-          )),
-        };
+      const current = settings.currentCatalog;
+      const snapshot = buildSnapshot(current);
       const changed = !sameCatalogContent(current, snapshot);
       const persistedSettingsChanged = !sameValue(current, snapshot);
       if (persistedSettingsChanged) {
-        updateCurrentGrokCatalog(settings, snapshot);
+        updateCurrentGrokCatalogConfig(config, selection, snapshot);
       }
       result = { changed, persistedSettingsChanged };
       return persistedSettingsChanged;
@@ -521,15 +413,19 @@ export class GrokModelCatalogCoordinator {
     return result;
   }
 
-  private getContextKey(): string {
-    return computeGrokEnvironmentHash(this.plugin.settings);
+  #getContextKey(): string {
+    const settings = decodeGrokConfig(this.host.config, this.host.selection);
+    return computeGrokRuntimeInputHash(
+      settings, this.host.environmentText,
+      resolveExecutionTarget({ settings, hostVaultPath: this.host.workingDirectory }),
+    );
   }
 
-  private isCurrentRefresh(generation: number): boolean {
+  #isCurrentRefresh(generation: number): boolean {
     return !this.disposed && generation === this.refreshGeneration;
   }
 
-  private prepareLiveContext(contextKey: string): void {
+  #prepareLiveContext(contextKey: string): void {
     if (this.liveContextKey === contextKey) return;
     this.liveContextKey = contextKey;
     this.liveDefaultModelId = null;
@@ -538,7 +434,7 @@ export class GrokModelCatalogCoordinator {
     this.pendingLiveRevisions.clear();
   }
 
-  private completedResult(): GrokCatalogResult {
+  #completedResult(): GrokCatalogResult {
     return {
       catalog: this.getCachedCatalog(),
       changed: false,
@@ -547,7 +443,7 @@ export class GrokModelCatalogCoordinator {
     };
   }
 
-  private skippedResult(): GrokCatalogResult {
+  #skippedResult(): GrokCatalogResult {
     return {
       catalog: this.getCachedCatalog(),
       changed: false,

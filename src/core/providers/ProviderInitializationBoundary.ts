@@ -23,10 +23,7 @@ export class ProviderInitializationBoundary {
   private services: Partial<Record<ProviderId, ProviderWorkspaceServices>> = {};
   private initAttempts: Partial<Record<ProviderId, ProviderInitializationAttempt>> = {};
   private generation = 0;
-
-  getRegisteredProviderIds(): ProviderId[] {
-    return Object.keys(this.registrations);
-  }
+  private owner: ProviderHost | null = null;
 
   setServices(
     providerId: ProviderId,
@@ -47,11 +44,25 @@ export class ProviderInitializationBoundary {
     this.registrations[providerId] = registration;
   }
 
+  providesSessionArchive(providerId: ProviderId): boolean {
+    return this.registrations[providerId]?.providesSessionArchive === true;
+  }
+
+  getAgentSkillProviderIds(): ProviderId[] {
+    return Object.entries(this.registrations)
+      .filter(([, registration]) => registration?.consumesAgentSkills)
+      .map(([providerId]) => providerId);
+  }
+
   async ensureInitialized(
     plugin: ProviderHost,
     providerId: ProviderId,
     _reason: string,
   ): Promise<void> {
+    if (this.owner && this.owner !== plugin) {
+      throw new Error('Provider workspace host differs from the active owner. Dispose it before replacing the host.');
+    }
+    this.owner = plugin;
     if (this.services[providerId]) {
       return;
     }
@@ -65,7 +76,7 @@ export class ProviderInitializationBoundary {
     const generation = this.generation;
     const promise = plugin.runProviderExecutionTransition(
       [providerId],
-      (transitionScope) => this.runInitialize(
+      (transitionScope) => this.#runInitialize(
         plugin,
         providerId,
         generation,
@@ -91,20 +102,14 @@ export class ProviderInitializationBoundary {
 
   async disposeInitialized(): Promise<void> {
     this.generation += 1;
-    const promises: Promise<void>[] = [];
-    for (const [providerId, services] of Object.entries(this.services)) {
-      if (!services) continue;
-      const dispose = services.dispose?.bind(services);
-      if (dispose) {
-        promises.push(Promise.resolve(dispose()));
-      }
-      delete this.services[providerId];
-    }
+    const services = Object.values(this.services);
+    this.services = {};
     this.initAttempts = {};
-    await Promise.allSettled(promises);
+    this.owner = null;
+    await Promise.allSettled(services.map(async service => { await service?.dispose?.(); }));
   }
 
-  private async runInitialize(
+  async #runInitialize(
     plugin: ProviderHost,
     providerId: ProviderId,
     generation: number,
@@ -115,13 +120,8 @@ export class ProviderInitializationBoundary {
       throw new Error(`Provider workspace "${providerId}" is not registered.`);
     }
 
-    const storage = plugin.storage;
-    const vaultAdapter = storage.getAdapter();
-
     const context: ProviderWorkspaceInitContext = {
       plugin,
-      storage,
-      vaultAdapter,
       transitionScope,
     };
 
