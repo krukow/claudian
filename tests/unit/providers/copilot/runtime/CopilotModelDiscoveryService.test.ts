@@ -6,6 +6,7 @@ import type { CopilotSdkModel } from '@/providers/copilot/sdk/CopilotSDKPort';
 import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 
 import {
+  createDeferred,
   FakeCopilotSdkClient,
   FakeCopilotSDKRuntime,
 } from '../sdk/FakeCopilotSDKRuntime';
@@ -77,6 +78,33 @@ function createRuntime(models: readonly CopilotSdkModel[]): FakeCopilotSDKRuntim
 }
 
 describe('CopilotModelDiscoveryService', () => {
+  it('does not start a client when CLI resolution finishes after cancellation', async () => {
+    const lookup = createDeferred<string>();
+    const { host } = await createProviderHostFixture({ overrides: { getResolvedProviderCliPath: () => lookup.promise } });
+    const runtime = createRuntime([sdkModel()]);
+    const controller = new AbortController();
+    const discovery = new CopilotModelDiscoveryService(host.getRuntimeHost('copilot'), { runtime }).discoverModels(controller.signal);
+    controller.abort(new Error('Provider changed'));
+    try {
+      expect(await discovery).toEqual({ kind: 'failed', message: 'Provider changed' });
+    } finally {
+      lookup.resolve('/test/copilot');
+    }
+    expect(runtime.clientOptions).toEqual([]);
+  });
+
+  it('retains the acquisition failure when cancellation interrupts startup without a client to release', async () => {
+    const entered = createDeferred();
+    const startup = createDeferred<FakeCopilotSdkClient>();
+    const runtime = new FakeCopilotSDKRuntime(() => { entered.resolve(); return startup.promise; });
+    const controller = new AbortController();
+    const discovery = new CopilotModelDiscoveryService(await createHost(), { runtime }).discoverModels(controller.signal);
+    await entered.promise;
+    controller.abort();
+    startup.reject(new Error('CLI startup cleanup failed'));
+    await expect(discovery).rejects.toThrow('CLI startup cleanup failed');
+  });
+
   it('normalizes the SDK catalog into persisted models', async () => {
     const runtime = createRuntime([sdkModel()]);
 

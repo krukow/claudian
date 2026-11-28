@@ -424,7 +424,7 @@ describe('CopilotCommandLoader', () => {
       expect(await observed.promise).toBe(true);
     } finally {
       release.resolve();
-      await workspace.dispose();
+      await workspace.dispose?.();
     }
   });
 });

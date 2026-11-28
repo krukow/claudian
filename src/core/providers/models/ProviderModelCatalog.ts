@@ -209,7 +209,13 @@ export class ProviderModelCatalogController implements ProviderModelCatalog {
     await Promise.allSettled(this.pending);
   }
 
-  endTransition(): void { this.transitionFence.endTransition(); }
+  endTransition(options?: { publishedCatalog: boolean }): void {
+    this.transitionFence.endTransition();
+    if (options?.publishedCatalog && !this.transitionFence.isUnavailable() && this.options.store.read().enabled) {
+      this.attempted = true;
+      this.publishReady();
+    }
+  }
 
   markStale(): void {
     this.generation += 1;

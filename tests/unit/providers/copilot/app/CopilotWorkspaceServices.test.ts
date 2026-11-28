@@ -8,7 +8,7 @@ import type { CopilotDiscoveredModel } from '@/providers/copilot/models';
 import type { CopilotModelDiscoveryResult } from '@/providers/copilot/runtime/CopilotModelDiscoveryService';
 import { getCopilotProviderSettings, updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-import { createDeferred } from '../sdk/FakeCopilotSDKRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 const MODEL: CopilotDiscoveredModel = {
   rawId: 'gpt-5', displayName: 'GPT-5', contextWindow: 200_000,
@@ -24,11 +24,117 @@ async function setup(discoverModels: () => Promise<CopilotModelDiscoveryResult>,
 }
 
 describe('Copilot workspace model catalog', () => {
+  it('drains native authentication and shutdown before disabling, without admitting another listing', async () => {
+    const authenticating = createDeferred();
+    const authenticated = createDeferred();
+    const fenced = createDeferred();
+    const events: string[] = [];
+    const client = new FakeCopilotSdkClient({
+      authStatusBehavior: async () => { authenticating.resolve(); await authenticated.promise; },
+      stopBehavior: async () => { events.push('released'); },
+    });
+    client.listModels = async () => { events.push('listed'); return []; };
+    const { host } = await createProviderHostFixture({
+      settings: { providerConfigs: { copilot: { enabled: true } } },
+      overrides: { getResolvedProviderCliPath: async () => '/test/copilot' },
+    });
+    const workspace = createCopilotWorkspaceServices(host, { runtime: new FakeCopilotSDKRuntime(() => client) });
+    onTestFinished(() => workspace.dispose?.());
+    const catalog = workspace.modelCatalog;
+    catalog.observe(() => { if (catalog.getSnapshot().stale) fenced.resolve(); });
+    const discovering = catalog.refresh();
+    await authenticating.promise;
+    const disable = host.runProviderExecutionTransition(['copilot'], () => host.mutateSettings(settings => {
+      events.push('disabled');
+      updateCopilotProviderSettings(settings, { enabled: false });
+    }));
+    await fenced.promise;
+    const queued = catalog.refresh({ force: true });
+    authenticated.resolve();
+    await disable;
+    expect(await Promise.all([discovering, queued])).toEqual([{ changed: false }, { changed: false }]);
+    expect(events).toEqual(['released', 'disabled']);
+  });
+
   it('does not discover on behalf of a disabled provider', async () => {
     const discover = vi.fn(async () => ({ kind: 'loaded' as const, models: [MODEL] }));
     const { catalog } = await setup(discover, false);
     expect(await catalog.refresh({ force: true })).toEqual({ changed: false });
     expect(discover).not.toHaveBeenCalled();
+  });
+
+  it.each(['first connection', 'older refresh', 'new runtime'] as const)('reports confirmed catalog freshness for %s', async scenario => {
+    const priorRefresh = scenario === 'older refresh';
+    const { host } = await createProviderHostFixture({
+      settings: { providerConfigs: { copilot: { enabled: priorRefresh } } },
+      overrides: { getResolvedProviderCliPath: async () => '/test/copilot' },
+    });
+    const savingSeed = createDeferred();
+    const releaseSeed = createDeferred();
+    const begin = host.beginFutureChatModelSelection;
+    vi.spyOn(host, 'beginFutureChatModelSelection').mockImplementation(selection => {
+      const commit = begin(selection);
+      return async stillValid => {
+        savingSeed.resolve();
+        await releaseSeed.promise;
+        const selected = await commit(stillValid);
+        if (scenario === 'new runtime') await host.runProviderExecutionTransition(['copilot'], async () => {});
+        return selected;
+      };
+    });
+    const earlier = createDeferred<CopilotModelDiscoveryResult>();
+    const discoverModels = vi.fn(() => earlier.promise);
+    const workspace = createCopilotWorkspaceServices(host, {
+      modelDiscoveryService: { discoverModels },
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [{
+        id: 'confirmed', name: 'Confirmed', capabilities: { supports: { vision: false, reasoningEffort: false } },
+      }] })),
+    });
+    onTestFinished(() => workspace.dispose?.());
+    const catalog = workspace.modelCatalog;
+    const pending = priorRefresh ? catalog.refresh() : undefined;
+    await workspace.connection.connect();
+    const confirmation = workspace.connection.confirmModel('confirmed');
+    await savingSeed.promise;
+    try {
+      // The confirmed catalog is committed, but the separate future-tab write has not finished.
+      earlier.resolve({ kind: 'loaded', models: [MODEL] });
+      await pending;
+    } finally {
+      releaseSeed.resolve();
+    }
+    await confirmation;
+    expect(workspace.connection.state.phase).toBe('connected');
+    const expectedState = scenario === 'new runtime' ? { status: 'idle', stale: true } : { status: 'ready', stale: false };
+    expect(catalog.getSnapshot()).toMatchObject({ ...expectedState, defaultModelId: 'confirmed', models: [{ id: 'confirmed' }] });
+    if (scenario !== 'new runtime') await catalog.refresh();
+    expect(discoverModels).toHaveBeenCalledTimes(priorRefresh ? 1 : 0);
+  });
+
+  it('refuses the transition if a cancelled native listing cannot release its client', async () => {
+    const listing = createDeferred();
+    const answer = createDeferred<[]>();
+    const client = new FakeCopilotSdkClient({ stopBehavior: async () => { throw new Error('stop failed'); } });
+    client.listModels = () => { listing.resolve(); return answer.promise; };
+    const { host } = await createProviderHostFixture({
+      settings: { providerConfigs: { copilot: { enabled: true } } },
+      overrides: { getResolvedProviderCliPath: async () => '/test/copilot' },
+    });
+    const workspace = createCopilotWorkspaceServices(host, { runtime: new FakeCopilotSDKRuntime(() => client) });
+    onTestFinished(() => workspace.dispose?.());
+    const refresh = workspace.modelCatalog.refresh();
+    await listing.promise;
+    const mutation = vi.fn(async () => {});
+    try {
+      await expect(host.runProviderExecutionTransition(['copilot'], mutation)).rejects.toMatchObject({
+        errors: [expect.objectContaining({ message: 'stop failed' })],
+      });
+    } finally {
+      answer.resolve([]);
+    }
+    expect(await refresh).toEqual({ changed: false });
+    expect(mutation).not.toHaveBeenCalled();
+    expect(client.stopped).toBe(1);
   });
 
   it('keeps discovery separate from selection and persists only selected metadata', async () => {
@@ -72,7 +178,16 @@ describe('Copilot workspace model catalog', () => {
       });
       const pending = catalog.refresh();
       await read.promise;
+      const queuedWrite = createDeferred();
+      const write = host.mutateSettingsConditionally.bind(host);
+      vi.spyOn(host, 'mutateSettingsConditionally').mockImplementation(mutate => {
+        const commit = write(mutate);
+        queuedWrite.resolve();
+        return commit;
+      });
       const edit = host.mutateSettings(async settings => {
+        // This transaction holds the settings queue while the catalog's conditional write waits behind it.
+        await queuedWrite.promise;
         if (change === 'runtime edit') updateCopilotProviderSettings(settings, { cliPath: '/another/copilot' });
         if (change === 'runtime generation') await lifecycle.runTransition(['copilot'], async () => {});
         if (change === 'unrelated edit') settings.userName = 'Ada';

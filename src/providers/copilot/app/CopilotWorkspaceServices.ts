@@ -65,6 +65,7 @@ export function createCopilotWorkspaceServices(
       if (phase === 'connected' && previous !== phase) void mcpReadiness.check(reference).catch(reportReadinessFailure);
     }
   });
+  const nativeDiscoveries = new Set<Promise<unknown>>();
   const modelCatalog = new ProviderModelCatalogController({
     providerName: 'Copilot',
     store: createConfigCatalogStore(host, {
@@ -90,7 +91,9 @@ export function createCopilotWorkspaceServices(
     async discover(signal) {
       const generation = plugin.executionLifecycleRegistry.getProviderGeneration('copilot');
       const environmentHash = computeCopilotEnvironmentHash(plugin.settings);
-      const result = await discovery.discoverModels();
+      const native = discovery.discoverModels(signal);
+      nativeDiscoveries.add(native);
+      const result = await native.finally(() => nativeDiscoveries.delete(native));
       if (signal.aborted) return { changed: false };
       if (result.kind === 'failed') return { changed: false, diagnostics: result.message };
       let changed = false;
@@ -111,15 +114,30 @@ export function createCopilotWorkspaceServices(
       return { changed: true, persistedSettingsChanged: true };
     },
   });
+  let confirmingAtGeneration: number | undefined;
   const unsubscribeConnection = connection.subscribe(state => {
-    if (state.phase === 'connected') {
-      modelCatalog.markStale();
-      void mcpReadiness.check().catch(reportReadinessFailure);
+    if (state.phase === 'saving') {
+      // The confirmed catalog and future-tab choice commit separately. Protect both from older reads.
+      confirmingAtGeneration = plugin.executionLifecycleRegistry.getProviderGeneration('copilot');
+      modelCatalog.beginTransition();
+    } else if (confirmingAtGeneration !== undefined) {
+      const publishedCatalog = state.phase === 'connected'
+        && confirmingAtGeneration === plugin.executionLifecycleRegistry.getProviderGeneration('copilot');
+      confirmingAtGeneration = undefined;
+      modelCatalog.endTransition({ publishedCatalog });
+      if (publishedCatalog) void mcpReadiness.check().catch(reportReadinessFailure);
     }
   });
   const unregisterTransition = plugin.executionLifecycleRegistry.registerTransitionHook('copilot', {
-    beforeTransition: () => modelCatalog.beginTransition(),
-    afterTransition: () => modelCatalog.endTransition(),
+    beforeTransition: () => {
+      modelCatalog.beginTransition();
+      // The settings transaction can itself own this transition. Drain only the native side.
+      return drain([probe.beginTransition(), ...nativeDiscoveries], 'Could not release Copilot metadata discovery.');
+    },
+    afterTransition: () => {
+      probe.endTransition();
+      modelCatalog.endTransition();
+    },
   });
 
   const services = {
@@ -127,22 +145,19 @@ export function createCopilotWorkspaceServices(
     commandLoader: new CopilotCommandLoader(probe),
     connection, mcpSignIn, mcpReadiness, modelCatalog,
   };
+  const settingsTabRenderer = createCopilotSettingsTabRenderer(services, plugin);
   return {
     ...services,
     commandCatalog: new CopilotCommandCatalog(),
-    settingsTabRenderer: createCopilotSettingsTabRenderer(services),
+    settingsTabRenderer,
     async dispose() {
       unregisterTransition();
       unsubscribeConnection();
       unsubscribeSignIn();
-      const results = await Promise.allSettled([
-        modelCatalog.dispose(), probe.dispose(), connection.dispose(), mcpSignIn.dispose(), mcpReadiness.dispose(),
-      ]);
-      const failures: unknown[] = [];
-      for (const result of results) {
-        if (result.status === 'rejected') failures.push(result.reason);
-      }
-      if (failures.length) throw new AggregateError(failures, 'Could not dispose Copilot workspace services.');
+      await drain([
+        settingsTabRenderer.dispose(), modelCatalog.dispose(), ...nativeDiscoveries, probe.dispose(),
+        connection.dispose(), mcpSignIn.dispose(), mcpReadiness.dispose(),
+      ], 'Could not dispose Copilot workspace services.');
     },
   };
 }
@@ -166,4 +181,12 @@ export async function initializeCopilotMcpReadiness(plugin: ProviderHost): Promi
 
 function reportReadinessFailure(error: unknown): void {
   new Notice(`MCP readiness check failed: ${describeError(error)}`);
+}
+
+async function drain(work: Iterable<Promise<unknown>>, message: string): Promise<void> {
+  const failures: unknown[] = [];
+  for (const result of await Promise.allSettled(work)) {
+    if (result.status === 'rejected') failures.push(result.reason);
+  }
+  if (failures.length) throw new AggregateError(failures, message);
 }

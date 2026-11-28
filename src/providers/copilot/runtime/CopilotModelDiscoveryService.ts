@@ -1,4 +1,5 @@
 import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
+import { toAbortError } from '@/utils/abort';
 
 import {
   type CopilotDiscoveredModel,
@@ -40,30 +41,44 @@ export class CopilotModelDiscoveryService {
     });
   }
 
-  async discoverModels(): Promise<CopilotModelDiscoveryResult> {
+  async discoverModels(signal?: AbortSignal): Promise<CopilotModelDiscoveryResult> {
     const workingDirectory = this.host.workingDirectory ?? process.cwd();
-    let client;
+    let identity;
     try {
-      client = await this.clientFactory.createClient(
-        await this.clientFactory.resolveIdentity(workingDirectory),
-      );
+      identity = await readUntilAborted(() => this.clientFactory.resolveIdentity(workingDirectory), signal);
+      signal?.throwIfAborted();
     } catch (error) {
       return { kind: 'failed', message: describeError(error) };
     }
 
+    let client;
     try {
-      const models = await this.listModels(client);
-      return {
+      // Acquisition owns a CLI, unlike the identity lookup. Never abandon its late client.
+      client = await this.clientFactory.createClient(identity);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return { kind: 'failed', message: describeError(error) };
+    }
+
+    let result: CopilotModelDiscoveryResult;
+    try {
+      const models = await this.listModels(client, signal);
+      result = {
         kind: 'loaded',
         models: normalizeCopilotDiscoveredModels(
           models.filter(isSelectableModel).map(toDiscoveredModelInput),
         ),
       };
     } catch (error) {
-      return { kind: 'failed', message: describeError(error) };
-    } finally {
-      await stopProbeClient(client);
+      result = { kind: 'failed', message: describeError(error) };
     }
+    try {
+      await client.stop();
+    } catch (error) {
+      // A transition needs proof of release. An ordinary refresh retains the native catalog.
+      if (signal?.aborted) throw error;
+    }
+    return signal?.aborted ? { kind: 'failed', message: describeError(signal.reason) } : result;
   }
 
   /**
@@ -74,8 +89,8 @@ export class CopilotModelDiscoveryService {
    * reported as the transport failure it is and the probe's client is shut down either
    * way, so a failed discovery never leaves a CLI running behind it.
    */
-  private async listModels(client: CopilotSdkClient): Promise<readonly CopilotSdkModel[]> {
-    const outcome = await acquireNativeWithin(client.listModels());
+  private async listModels(client: CopilotSdkClient, signal?: AbortSignal): Promise<readonly CopilotSdkModel[]> {
+    const outcome = await acquireNativeWithin(readUntilAborted(() => client.listModels(), signal));
     switch (outcome.kind) {
       case 'settled':
         return outcome.value;
@@ -87,16 +102,19 @@ export class CopilotModelDiscoveryService {
   }
 }
 
-/**
- * Shuts the probe's own client down. Its stop already escalates to a forced one, and this
- * client is discarded either way, so a shutdown failure must not replace the catalog the
- * account just answered with or the diagnostic explaining why it did not.
- */
-async function stopProbeClient(client: CopilotSdkClient): Promise<void> {
+/** Only for reads with no acquired resource to hand back; their late answers can be discarded. */
+async function readUntilAborted<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return read();
+  signal.throwIfAborted();
+  let onAbort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(toAbortError(signal, 'Copilot model discovery cancelled.'));
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
   try {
-    await client.stop();
-  } catch {
-    // Nothing owns this client after the probe, so there is no caller to report it to.
+    return await Promise.race([read(), cancelled]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
   }
 }
 
