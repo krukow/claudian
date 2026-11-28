@@ -98,6 +98,8 @@ export interface ChatMessage {
   content: string;
   /** Display-only content; an empty string suppresses a user bubble while retaining its native turn. */
   displayContent?: string;
+  /** Historical Linked content label only; never part of a provider prompt or execution snapshot. */
+  displayLinkedContentPath?: string;
   timestamp: number;
   /** Assistant completion time; absent until the response finishes. */
   completedAt?: number;

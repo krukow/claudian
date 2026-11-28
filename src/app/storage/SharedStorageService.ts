@@ -19,7 +19,6 @@ export class SharedStorageService implements SharedAppStorage {
   readonly projects: ProjectStore;
 
   private adapter: VaultFileAdapter;
-  private obsoleteSessionInputs: string[] = [];
 
   constructor(plugin: Plugin, defaultSettings: Readonly<ClaudianSettings>) {
     this.adapter = new VaultFileAdapter(plugin.app);
@@ -34,26 +33,12 @@ export class SharedStorageService implements SharedAppStorage {
     // Settings and session recovery touch separate files. Join both even if settings fail.
     const [settings] = await Promise.allSettled([
       this.claudianSettings.load(),
-      migrateSessionSidecars(this.adapter).then(paths => {
-        this.obsoleteSessionInputs = paths;
-      }).catch(() => {
+      migrateSessionSidecars(this.adapter).catch(() => {
         new Notice('Failed to clean up obsolete session files; will retry next launch');
       }),
     ]);
     if (settings.status === 'rejected') throw settings.reason;
     return { claudian: settings.value };
-  }
-
-  async cleanupObsoleteSessionInputs(signal: AbortSignal): Promise<void> {
-    try {
-      for (const file of this.obsoleteSessionInputs) {
-        if (signal.aborted) return;
-        await this.adapter.delete(file);
-      }
-      this.obsoleteSessionInputs = [];
-    } catch {
-      new Notice('Failed to clean up obsolete session files; will retry next launch');
-    }
   }
 
   async saveClaudianSettings(settings: Record<string, unknown>): Promise<void> {

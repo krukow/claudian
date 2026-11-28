@@ -1045,15 +1045,22 @@ export class ConversationRepository {
     conversation: Conversation,
   ): Promise<boolean> {
     const vaultPath = this.deps.getVaultPath();
-    const outcome = await this.#readProviderHistory(conversation, async input => ({
-      outcome: undefined,
-      changes: await this.deps.providers.getConversationHistoryService(conversation.providerId)
+    const target = this.#requireMetadataTarget(conversation.id);
+    const outcome = await this.#readProviderHistory(conversation, async input => {
+      const changes = await this.deps.providers.getConversationHistoryService(conversation.providerId)
         .hydrateConversationHistory(
           input,
           vaultPath,
           this.#getHistoryPathContext(conversation.providerId, vaultPath),
-        ),
-    }));
+        );
+      if (changes.messages?.length && this.persistence.projectLegacyInputContext) {
+        const messages = await this.persistence.projectLegacyInputContext(
+          conversation.id, target, changes.messages,
+        );
+        return { outcome: undefined, changes: { ...changes, messages } };
+      }
+      return { outcome: undefined, changes };
+    });
     return outcome.current;
   }
 

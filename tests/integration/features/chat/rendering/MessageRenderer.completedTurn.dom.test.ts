@@ -72,6 +72,16 @@ beforeEach(async () => {
   });
 });
 
+it('shows a retained linked path as text without adding it to the copied prompt', () => {
+  const { renderer, messagesEl } = setup();
+  const path = 'garden & herbs.md';
+  renderer.renderMessages([{ ...messages[0], displayLinkedContentPath: path }], () => 'Hello');
+  expect(within(messagesEl).getByText('Linked content: garden & herbs.md')).toBeDefined();
+  fireEvent.click(within(messagesEl).getByRole('button', { name: 'Copy message' }));
+  expect(navigator.clipboard.writeText).toHaveBeenCalledWith('Fix this');
+  renderer.dispose();
+});
+
 it.each([false, true])('collapses completed history above the answer and puts copy, fork, time below it (compaction: %s)', async compaction => {
   const { renderer, messagesEl, fork } = setup();
   const historyMessages: ChatMessage[] = [...messages];

@@ -612,13 +612,12 @@ test('migration completes old assignments and deletions before removing their si
   }));
   await adapter.write(`${SESSIONS_PATH}/${metadata.id}.inputs.json`, '{}');
 
-  const obsoleteInputs = await migrateSessionSidecars(adapter);
-  expect(obsoleteInputs).toEqual([`${SESSIONS_PATH}/${metadata.id}.inputs.json`]);
-  expect(await adapter.exists(obsoleteInputs[0])).toBe(true);
-  for (const file of obsoleteInputs) await adapter.delete(file);
-  expect(await migrateSessionSidecars(adapter)).toEqual([]);
+  await migrateSessionSidecars(adapter);
+  await migrateSessionSidecars(adapter);
 
-  expect(await adapter.listFilesRecursive(SESSIONS_PATH)).toEqual([`${DEVICE_PATH}/${metadata.id}.meta.json`]);
+  expect((await adapter.listFilesRecursive(SESSIONS_PATH)).sort()).toEqual([
+    `${SESSIONS_PATH}/${metadata.id}.inputs.json`, `${DEVICE_PATH}/${metadata.id}.meta.json`,
+  ].sort());
   expect(await store.metadataReader.loadMetadata(metadata.id)).toEqual(metadata);
   expect(await store.metadataReader.loadMetadata(removed.id)).toBeNull();
 });
@@ -724,7 +723,7 @@ test('migration continues when a listed assignment disappears before it is read'
     return read(file);
   });
 
-  await expect(migrateSessionSidecars(adapter)).resolves.toEqual([`${SESSIONS_PATH}/${metadata.id}.inputs.json`]);
+  await migrateSessionSidecars(adapter);
 
   expect(await fs.readdir(path.join(root, SESSIONS_PATH))).toEqual([`${metadata.id}.inputs.json`, `${metadata.id}.meta.json`]);
   expect(await store.metadataReader.loadMetadata(metadata.id)).toEqual(metadata);

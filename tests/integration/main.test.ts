@@ -411,74 +411,18 @@ describe('ClaudianPlugin', () => {
       expect(refresh).toHaveBeenCalledTimes(enabled ? 1 : 0);
     });
 
-    it.each(['run', 'before-layout', 'before-timer'])('defers obsolete input cleanup until after layout and respects unload: %s', async mode => {
+    it('retains unrecognized legacy input files through startup, layout, and unload', async () => {
       const inputPath = '.claudian/sessions/old.inputs.json';
-      const files = installVaultFiles({ [inputPath]: '{}' });
+      const original = '{"schemaVersion":99}';
+      const files = installVaultFiles({ [inputPath]: original });
       await mockApp.vault.adapter.mkdir('.claudian/sessions');
       mockApp.vault.adapter.list.mockResolvedValue({ files: [inputPath], folders: [] });
       await plugin.onload();
-      expect(files.has(inputPath)).toBe(true);
-      if (mode === 'before-layout') plugin.onunload();
-      for (const [ready] of mockApp.workspace.onLayoutReady.mock.calls) { ready(); ready(); }
-      if (mode === 'before-timer') plugin.onunload();
-      await new Promise(resolve => setTimeout(resolve, 5));
-      await plugin['sessionInputCleanup'];
-      expect(files.has(inputPath)).toBe(mode !== 'run');
-    });
-
-    it('joins an admitted input deletion on unload and leaves remaining inputs for the next launch', async () => {
-      const inputs = ['.claudian/sessions/first.inputs.json', '.claudian/sessions/second.inputs.json'];
-      const files = installVaultFiles(Object.fromEntries(inputs.map(file => [file, '{}'])));
-      await mockApp.vault.adapter.mkdir('.claudian/sessions');
-      mockApp.vault.adapter.list.mockResolvedValue({ files: inputs, folders: [] });
-      let entered!: () => void;
-      const deleting = new Promise<void>(resolve => { entered = resolve; });
-      let release!: () => void;
-      const gate = new Promise<void>(resolve => { release = resolve; });
-      mockApp.vault.adapter.remove.mockImplementation(async (file: string) => {
-        entered();
-        await gate;
-        files.delete(file);
-      });
-      await plugin.onload();
       for (const [ready] of mockApp.workspace.onLayoutReady.mock.calls) ready();
-      await deleting;
-      plugin.onunload();
-      let stopped = false;
-      const shutdown = plugin['applicationShutdownPromise']!.then(() => { stopped = true; });
-      try {
-        await new Promise(resolve => setTimeout(resolve, 0));
-        expect(stopped).toBe(false);
-      } finally {
-        release();
-        await shutdown;
-      }
-      expect(files.has(inputs[0])).toBe(false);
-      expect(files.has(inputs[1])).toBe(true);
-      expect(mockApp.vault.adapter.remove).toHaveBeenCalledTimes(1);
-    });
-
-    it('retries a failed deferred input cleanup on the next launch', async () => {
-      const inputPath = '.claudian/sessions/old.inputs.json';
-      const files = installVaultFiles({ [inputPath]: '{}' });
-      await mockApp.vault.adapter.mkdir('.claudian/sessions');
-      mockApp.vault.adapter.list.mockResolvedValue({ files: [inputPath], folders: [] });
-      mockApp.vault.adapter.remove.mockRejectedValueOnce(new Error('Storage unavailable'));
-      await plugin.onload();
-      for (const [ready] of mockApp.workspace.onLayoutReady.mock.calls) ready();
-      await new Promise(resolve => setTimeout(resolve, 5));
-      await plugin['sessionInputCleanup'];
-      expect(files.has(inputPath)).toBe(true);
-      expect(Notice).toHaveBeenCalledWith('Failed to clean up obsolete session files; will retry next launch');
+      await new Promise(resolve => setTimeout(resolve, 0));
       plugin.onunload();
       await plugin['applicationShutdownPromise'];
-      mockApp.workspace.onLayoutReady.mockClear();
-      const nextPlugin = createPlugin();
-      await nextPlugin.onload();
-      for (const [ready] of mockApp.workspace.onLayoutReady.mock.calls) ready();
-      await new Promise(resolve => setTimeout(resolve, 5));
-      await nextPlugin['sessionInputCleanup'];
-      expect(files.has(inputPath)).toBe(false);
+      expect(files.get(inputPath)).toBe(original);
     });
 
     it('should initialize settings with defaults', async () => {

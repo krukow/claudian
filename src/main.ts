@@ -112,8 +112,6 @@ export default class ClaudianPlugin extends Plugin {
   private applicationLoad: Promise<void> | null = null;
   private applicationShutdownPromise: Promise<void> | null = null;
   private modelMetadataMigration: Promise<void> | null = null;
-  private sessionInputCleanup: Promise<void> | null = null;
-  private sessionInputCleanupTimer: number | null = null;
 
   async onload() {
     StartupProfiler.startOnload();
@@ -182,14 +180,6 @@ export default class ClaudianPlugin extends Plugin {
       this.settingsTab = new ClaudianSettingTab(this.app, this, this.featureHost);
       this.addSettingTab(this.settingsTab);
       this.sessionMetadata.scheduleRemainingLoad();
-      this.app.workspace.onLayoutReady(() => {
-        if (this.isUnloading || this.sessionInputCleanup || this.sessionInputCleanupTimer !== null) return;
-        this.sessionInputCleanupTimer = window.setTimeout(() => {
-          this.sessionInputCleanupTimer = null;
-          if (this.isUnloading) return;
-          this.sessionInputCleanup = this.storage.cleanupObsoleteSessionInputs(this.lifetime.signal);
-        }, 0);
-      });
       // Started early so the first provider launch rarely waits for the shell.
       this.app.workspace.onLayoutReady(() => { void resolveLoginShellPath(); });
       this.app.workspace.onLayoutReady(() => {
@@ -219,10 +209,6 @@ export default class ClaudianPlugin extends Plugin {
     // Return any zen presentation to its view before asynchronous shutdown.
     this.zenMode.dispose();
     this.fontScale.dispose();
-    if (this.sessionInputCleanupTimer !== null) {
-      window.clearTimeout(this.sessionInputCleanupTimer);
-      this.sessionInputCleanupTimer = null;
-    }
     this.inlineEditSessions.dispose();
     StartupProfiler.freeze();
     this.applicationShutdownPromise ??= this.shutdownApplication();
@@ -367,7 +353,6 @@ export default class ClaudianPlugin extends Plugin {
     try {
       await Promise.allSettled([
         this.sessionMetadata?.dispose(),
-        this.sessionInputCleanup,
         ...this.views.getAllViews().map(view => view.prepareForPluginUnload()),
       ]);
       // Admitted native archive work needs provider services that are disposed below.

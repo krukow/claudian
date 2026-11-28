@@ -499,6 +499,9 @@ export class MessageRenderer {
     if (!text && !this.#actions.branchesEnabled) return null;
 
     const { msgEl, contentEl } = this.#createMessageEl(msg);
+    if (msg.displayLinkedContentPath) {
+      contentEl.createEl('small', { text: t('chat.linkedContent.path', { path: msg.displayLinkedContentPath }) });
+    }
     if (msg.sessionMessage) {
       const { from, sessionId } = msg.sessionMessage;
       // Only the session name is the link; the label stays plain text beside it.

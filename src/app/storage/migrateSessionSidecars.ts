@@ -9,8 +9,8 @@ import type { VaultFileAdapter } from '@/core/storage/VaultFileAdapter';
 
 import { SessionStorage } from './SessionStorage';
 
-/** Finish assignment/deletion recovery and return obsolete inputs for deferred cleanup. Safe to retry. */
-export async function migrateSessionSidecars(adapter: VaultFileAdapter): Promise<string[]> {
+/** Recover assignment and deletion markers. Shared input files have no device deletion authority. */
+export async function migrateSessionSidecars(adapter: VaultFileAdapter): Promise<void> {
   const files = await adapter.listFilesRecursive(SESSIONS_PATH);
   for (const file of files) {
     if (!file.endsWith('.assigned.json')) continue;
@@ -64,5 +64,4 @@ export async function migrateSessionSidecars(adapter: VaultFileAdapter): Promise
       await adapter.delete(file);
     }
   }
-  return files.filter(file => file.endsWith('.inputs.json'));
 }

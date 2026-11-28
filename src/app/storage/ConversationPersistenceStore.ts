@@ -1,6 +1,7 @@
 import type { VaultFileAdapter } from '@/core/storage/VaultFileAdapter';
-import type { SessionMetadata } from '@/core/types';
+import type { ChatMessage, SessionMetadata } from '@/core/types';
 
+import { projectLegacyInputContext } from './legacyInputContext';
 import {
   type SessionMetadataAuthority,
   type SessionMetadataReader,
@@ -9,6 +10,10 @@ import {
 
 export interface ConversationPersistence {
   readonly metadataReader: SessionMetadataReader;
+  /** Optional, read-only compatibility with a vault that contains v1 per-turn input files. */
+  projectLegacyInputContext?(
+    conversationId: string, target: SessionMetadataAuthority, messages: ChatMessage[],
+  ): Promise<ChatMessage[]>;
   saveMetadata(
     metadata: SessionMetadata,
     target?: SessionMetadataAuthority,
@@ -30,6 +35,12 @@ export class ConversationPersistenceStore implements ConversationPersistence {
   ) {
     this.metadataStorage = new SessionStorage(adapter, deviceKey);
     this.metadataReader = this.metadataStorage;
+  }
+
+  projectLegacyInputContext(
+    id: string, target: SessionMetadataAuthority, messages: ChatMessage[],
+  ): Promise<ChatMessage[]> {
+    return projectLegacyInputContext(this.adapter, id, this.getMetadataPath(id, target), messages);
   }
 
   async saveMetadata(
