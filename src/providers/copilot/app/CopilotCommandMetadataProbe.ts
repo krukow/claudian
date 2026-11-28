@@ -1,5 +1,6 @@
 import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 import type { SlashCommand } from '@/core/types';
+import { SerialQueue } from '@/utils/SerialQueue';
 
 import { getEnabledCopilotModels, readCopilotConfig } from '../config';
 import { getCopilotHostResources } from '../resources/CopilotHostResources';
@@ -28,8 +29,8 @@ export interface CopilotCommandMetadataProbeOptions {
 export class CopilotCommandMetadataProbe {
   private readonly clientFactory: CopilotClientFactory;
   private disposed = false;
-  /** Serializes loads, so a second refresh never starts a second CLI beside the first. */
-  private inFlight: Promise<SlashCommand[]> | null = null;
+  private readonly queue = new SerialQueue();
+  private readonly shutdownFailures: unknown[] = [];
 
   constructor(
     private readonly host: ProviderRuntimeHost,
@@ -41,23 +42,25 @@ export class CopilotCommandMetadataProbe {
   }
 
   async load(signal?: AbortSignal): Promise<SlashCommand[]> {
-    if (this.disposed) {
-      throw new Error('Copilot command discovery is disposed.');
-    }
-    signal?.throwIfAborted();
-    this.inFlight = (this.inFlight ?? Promise.resolve([])).then(
-      () => this.loadCommands(signal),
-      () => this.loadCommands(signal),
-    );
-    return this.inFlight;
+    this.checkAdmission(signal);
+    return this.queue.run(() => this.loadCommands(signal));
   }
 
   async dispose(): Promise<void> {
     this.disposed = true;
-    await this.inFlight;
+    await this.queue.settled();
+    if (this.shutdownFailures.length) {
+      throw new AggregateError(this.shutdownFailures, 'Could not release Copilot skill metadata resources.');
+    }
+  }
+
+  private checkAdmission(signal?: AbortSignal): void {
+    if (this.disposed) throw new Error('Copilot command discovery is disposed.');
+    signal?.throwIfAborted();
   }
 
   private async loadCommands(signal?: AbortSignal): Promise<SlashCommand[]> {
+    this.checkAdmission(signal);
     const vaultDirectory = this.host.workingDirectory;
     const resolution = await resolveCopilotSelectedResources(
       { ...getCopilotHostResources(this.host.config, this.host.storage.installationKey), selectedMcpServers: [] },
@@ -79,21 +82,32 @@ export class CopilotCommandMetadataProbe {
       );
     }
     const workingDirectory = vaultDirectory ?? process.cwd();
-    const client = await this.clientFactory.createClient(
-      await this.clientFactory.resolveIdentity(workingDirectory),
-    );
+    const identity = await this.clientFactory.resolveIdentity(workingDirectory);
+    this.checkAdmission(signal);
+    const client = await this.clientFactory.createClient(identity);
+    let commands: SlashCommand[] = [];
+    const failures: unknown[] = [];
     try {
-      signal?.throwIfAborted();
-      return await this.listThroughSession(
+      this.checkAdmission(signal);
+      commands = await this.listThroughSession(
         client,
         skillDirectories,
         model.rawId,
         workingDirectory,
         signal,
       );
-    } finally {
-      await client.stop();
+    } catch (error) {
+      failures.push(error);
     }
+    try {
+      await client.stop();
+    } catch (error) {
+      failures.push(error);
+      if (this.disposed) this.shutdownFailures.push(error);
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'Copilot skill discovery and shutdown failed.');
+    return commands;
   }
 
   private async listThroughSession(
@@ -143,10 +157,10 @@ export class CopilotCommandMetadataProbe {
       }],
     ] as const) {
       const outcome = await settleNativeWithin(release());
-      if (outcome.kind === 'rejected') {
-        failures.push(outcome.error);
-      } else if (outcome.kind === 'timed-out') {
-        failures.push(copilotNativeSilenceError(step));
+      if (outcome.kind !== 'settled') {
+        const error = outcome.kind === 'rejected' ? outcome.error : copilotNativeSilenceError(step);
+        failures.push(error);
+        if (this.disposed) this.shutdownFailures.push(error);
       }
     }
     if (failures.length > 0) {

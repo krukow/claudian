@@ -241,6 +241,7 @@ describe('CopilotCommandLoader', () => {
 
     expect(result.status).toBe('error');
     expect(runtime.clients).toEqual([]);
+    await expect(probe.dispose()).resolves.toBeUndefined();
   });
 
   it.each([false, true])('ignores an opted-out unreadable repository package without hiding its inventory diagnostic (explicit: %s)', async (explicit) => {
@@ -356,12 +357,12 @@ describe('CopilotCommandLoader', () => {
       },
     });
     const host = await createHost([skillPath]);
-    const probe = new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), {
-      runtime: new FakeCopilotSDKRuntime(() => client),
-    });
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const probe = new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), { runtime });
     const workspace = createCopilotWorkspaceServices(host, { commandMetadataProbe: probe });
     const listing = probe.load();
     await entered.promise;
+    const queued = Promise.allSettled([probe.load()]);
     let disposed = false;
     const disposal = Promise.resolve(workspace.dispose?.()).then(() => { disposed = true; });
     await Promise.resolve();
@@ -371,7 +372,30 @@ describe('CopilotCommandLoader', () => {
     await Promise.all([listing, disposal]);
 
     expect(disposedWhileOpening).toBe(false);
+    expect(await queued).toEqual([{ status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining('disposed') }) }]);
+    expect(runtime.clients).toHaveLength(1);
     expect(client.deletedSessions).toEqual([client.lastSession?.sessionId]);
     expect(client.stopped).toBe(1);
+  });
+
+  it('reports a native stop failure while shutdown drains a command listing', async () => {
+    const enteredStop = createDeferred();
+    const release = createDeferred();
+    const error = new Error('Native stop failed');
+    const client = new FakeCopilotSdkClient({ stopBehavior: async () => {
+      enteredStop.resolve();
+      await release.promise;
+      throw error;
+    } });
+    const host = await createHost([await writeSkill('review')]);
+    const probe = new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), { runtime: new FakeCopilotSDKRuntime(() => client) });
+    const listing = probe.load();
+    await enteredStop.promise;
+    const settled = Promise.allSettled([listing, probe.dispose()]);
+    release.resolve();
+    expect(await settled).toMatchObject([
+      { status: 'rejected', reason: error },
+      { status: 'rejected', reason: { errors: [error] } },
+    ]);
   });
 });
