@@ -270,7 +270,7 @@ describe('SessionBrowser', () => {
         expect(container.querySelector<HTMLElement>('.claudian-history-section--sessions')!).not.toBeNull();
       });
 
-      it('pulses completed reviews and hides inline actions while a session waits or errored', () => {
+      it('pulses completed reviews and hides pin and archive while a session waits or errored', () => {
         const container = document.body.createDiv();
         (deps.plugin.getConversationList as Mock).mockReturnValue([
           {
@@ -1431,9 +1431,10 @@ describe('SessionBrowser', () => {
 
       const list = sessionList(dropdown);
       const otherItem = list.children[1]; // conv-2
-      const deleteBtn = otherItem.querySelector<HTMLElement>('.claudian-delete-btn')!;
-
-      fireEvent.click(deleteBtn!);
+      fireEvent.click(within(otherItem as HTMLElement).getByRole('button', { name: 'Delete' }));
+      const dialog = within(document.body).getByRole('dialog', { name: 'Confirm' });
+      expect(dialog.textContent).toContain('Delete “Other” from Claudian?');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
       await waitFor(() => expect(deps.plugin.conversationLifecycle.delete).toHaveBeenCalled());
 
       expect(deps.plugin.conversationLifecycle.delete).toHaveBeenCalledWith(['conv-2']);

@@ -286,6 +286,10 @@ export class SideChatRuntime {
     return this.#preparation !== null || this.#draining || Boolean(this.#session?.hasBackgroundWork);
   }
 
+  get isStopping(): boolean {
+    return !!this.#preparation?.controller.signal.aborted || (this.state.isStreaming && this.state.cancelRequested);
+  }
+
   get queuedCount(): number {
     return this.#queuedSubmissions.length;
   }
@@ -494,9 +498,9 @@ export class SideChatRuntime {
     this.#activeCommand?.cancel();
     this.#preparation?.controller.abort();
     this.#discardQueuedSubmissions();
-    this.#refreshStatus();
     this.#turns.cancel('user');
     this.#session.cancel();
+    this.#refreshStatus();
   }
 
   beginShutdown(): void {

@@ -14,6 +14,11 @@
     "none": "None"
   },
   "chat": {
+    "responseControl": {
+      "label": "Stop response",
+      "stop": "Stop",
+      "stopping": "Stopping…"
+    },
     "queue": {
       "queued": "Queued",
       "steering": "Steering",
@@ -174,6 +179,8 @@
     "renderFailed": "Failed to render message content.",
     "interruptedHint": "· What should Claudian do instead?",
     "sessions": {
+      "deleteOneConfirm": "Delete “{title}” from Claudian? This cannot be undone. Your notes and provider history will not be deleted.",
+      "deleteManyConfirm": "Permanently delete {count} sessions?",
       "empty": "No conversations",
       "noMatch": "No matching sessions",
       "resume": "Resume conversation",
@@ -1086,6 +1093,10 @@
         "description": "The entire skill folder, including scripts, references, and assets, will be moved to trash.",
         "confirm": "Move to trash"
       }
+    },
+    "copilot": {
+      "connect": "Connect Copilot",
+      "rememberSignIns": "Remember MCP sign-ins"
     },
     "opencode": {
       "emptyModels": "OpenCode server returned no enabled models for this vault. Check the vault's .opencode/opencode.json and OpenCode logs (run opencode debug paths to locate them). For OpenCode v2, configured V1 plugins may be incompatible. Compare opencode models --standalone in the vault, then click Discover.",

@@ -14,6 +14,11 @@
     "none": "Ninguno"
   },
   "chat": {
+    "responseControl": {
+      "label": "Detener respuesta",
+      "stop": "Detener",
+      "stopping": "Deteniendo…"
+    },
     "queue": {
       "queued": "En cola",
       "steering": "Reorientando",
@@ -174,6 +179,8 @@
     "renderFailed": "No se pudo mostrar el contenido del mensaje.",
     "interruptedHint": "· ¿Qué debería hacer Claudian en su lugar?",
     "sessions": {
+      "deleteOneConfirm": "¿Eliminar «{title}» de Claudian? Esta acción no se puede deshacer. Tus notas y el historial del proveedor se conservarán.",
+      "deleteManyConfirm": "¿Eliminar permanentemente {count} sesiones?",
       "empty": "No hay conversaciones",
       "noMatch": "No hay sesiones coincidentes",
       "resume": "Reanudar conversación",
@@ -1086,6 +1093,10 @@
         "description": "Toda la carpeta del skill, incluidos scripts, referencias y recursos, se moverá a la papelera.",
         "confirm": "Mover a la papelera"
       }
+    },
+    "copilot": {
+      "connect": "Conectar Copilot",
+      "rememberSignIns": "Recordar los inicios de sesión de MCP"
     },
     "opencode": {
       "emptyModels": "El servidor de OpenCode no devolvió modelos habilitados para esta bóveda. Revisa .opencode/opencode.json en la bóveda y los registros de OpenCode (ejecuta opencode debug paths para localizarlos). En OpenCode v2, los plugins de la v1 configurados pueden ser incompatibles. Compáralo con opencode models --standalone en la bóveda y luego haz clic en Descubrir.",

@@ -28,7 +28,7 @@ import { confirmDelete } from '@/shared/modals/ConfirmModal';
 
 /**
  * Surface flags and callbacks that decide which session actions are offered. `active` manages
- * live sessions (pin/archive), `archived` manages archived ones (restore/delete), and no mode
+ * live sessions (pin/archive/delete), `archived` manages archived ones (restore/delete), and no mode
  * keeps the compact history's rename/delete.
  */
 export interface SessionActionOptions {
@@ -42,6 +42,8 @@ export interface SessionActionOptions {
   /** Starts a draft that joins the project when it becomes a session. */
   onStartProjectConversation?: (projectId: string) => Promise<void>;
   onRerender: () => void;
+  /** Aborted when the render that offered the action is no longer current. */
+  signal?: AbortSignal;
 }
 
 export type SessionRowActionKind =
@@ -114,7 +116,7 @@ const ROW_ACTION_TITLES: Readonly<Record<SessionRowActionKind, ActionText>> = {
   'remove-from-project': { key: 'chat.projects.menu.removeFrom' },
   archive: 'Archive',
   restore: 'Restore',
-  delete: 'Delete',
+  delete: { key: 'common.delete' },
 };
 
 /** Lucide ids shared by row buttons and menu items, so an action looks the same on both surfaces. */
@@ -204,6 +206,7 @@ export function resolveRowActions(
   const pinAction = action(conversation.isPinned === true ? 'unpin' : 'pin');
   // A running session cannot be archived; bulk actions skip it instead.
   const archiveAction = action('archive', status.isRunning);
+  const deleteAction = action('delete', status.isRunning);
   const actions: SessionRowAction[] = [];
 
   if (surface === 'inline') {
@@ -214,16 +217,17 @@ export function resolveRowActions(
       actions.push(action('assign-device'));
     }
     if (mode === 'active') {
-      // Rows waiting on the user or showing an error present only their badge.
+      // Rows waiting on the user or showing an error keep the badge in place of pin/archive.
       if (input.attention === null || isCompletedReview(input.attention)) {
         if (options.showInlinePinAction !== false) actions.push(pinAction);
         actions.push(archiveAction);
       }
     } else if (mode === 'archived') {
-      actions.push(action('restore'), action('delete'));
+      actions.push(action('restore'));
     } else {
-      actions.push(action('rename'), action('delete'));
+      actions.push(action('rename'));
     }
+    actions.push(deleteAction);
     return actions;
   }
 
@@ -236,7 +240,7 @@ export function resolveRowActions(
   }
   if (input.parentId && mode === 'active') actions.push(action('open-parent'));
   if (mode === 'archived') {
-    actions.push(action('restore'), action('delete'));
+    actions.push(action('restore'), deleteAction);
     return actions;
   }
   if (mode === 'active') {
@@ -249,8 +253,9 @@ export function resolveRowActions(
   if (mode === 'active') {
     actions.push(action('move-to-project'));
     if (input.project) actions.push(action('remove-from-project'));
+    actions.push(archiveAction);
   }
-  actions.push(mode === 'active' ? archiveAction : action('delete'));
+  actions.push(deleteAction);
   return actions;
 }
 
@@ -302,6 +307,7 @@ export class SessionActions {
           : rowActionTitle(rowAction.kind, row),
       );
       if (rowAction.disabled) {
+        if (rowAction.kind === 'delete') button.title = t('chat.lifecycleFeedback.runningDelete');
         button.setAttribute('disabled', '');
         continue;
       }
@@ -370,7 +376,7 @@ export class SessionActions {
         .onClick(() => {
           selection.clear();
           runSessionAction(
-            () => this.deleteSessions(ids, { confirm: true, rerender: options.onRerender }),
+            () => this.deleteSessions(selected, options),
             'Failed to delete sessions',
           );
         }));
@@ -648,32 +654,22 @@ export class SessionActions {
     showMenuAt(menu, anchorEl, event);
   }
 
-  /**
-   * Deletes sessions, after one confirmation when requested. The conversation lifecycle owns the
-   * running guard.
-   */
+  /** Confirm the selected sessions. The lifecycle rechecks each session's work after confirmation. */
   async deleteSessions(
-    conversationIds: readonly string[],
-    options: { confirm: boolean; rerender: () => void },
+    conversations: readonly ConversationMeta[],
+    options: SessionActionOptions,
   ): Promise<void> {
     const { plugin } = this.deps;
-    if (!options.confirm) {
-      await plugin.conversationLifecycle.delete(conversationIds);
-      options.rerender();
-      return;
-    }
-
-    const count = conversationIds.length;
-    const confirmed = await confirmDelete(
-      plugin.app,
-      `Permanently delete ${sessionCount(count)}?`,
-    );
+    const conversationIds = conversations.map(conversation => conversation.id);
+    const confirmed = await confirmDelete(plugin.app, conversations.length === 1
+      ? t('chat.sessions.deleteOneConfirm', { title: conversations[0].title })
+      : t('chat.sessions.deleteManyConfirm', { count: conversations.length }));
     if (!confirmed) return;
 
     try {
       await plugin.conversationLifecycle.delete(conversationIds);
     } finally {
-      options.rerender();
+      if (!options.signal?.aborted) options.onRerender();
     }
   }
 
@@ -697,7 +693,7 @@ export class SessionActions {
       .setDisabled(ids.length === 0)
       .onClick(() => {
         runSessionAction(
-          () => this.deleteSessions(ids, { confirm: true, rerender: options.onRerender }),
+          () => this.deleteSessions(conversations, options),
           'Failed to delete sessions',
         );
       }));
@@ -767,7 +763,7 @@ export class SessionActions {
         case 'restore':
           return this.#setArchivedWithFolded(row, kind === 'archive');
         case 'delete':
-          return this.deleteSessions([id], { confirm: false, rerender: options.onRerender });
+          return this.deleteSessions([row.conversation], options);
         case 'remove-from-project':
           return this.deps.plugin.conversationLifecycle.setPlacement([id], { projectId: null });
       }

@@ -8,7 +8,7 @@ export class SubmissionPreparations {
   private readonly preparations = new Map<AbortController, { destination: ComposerDestination; pending: Promise<void> }>();
   private mainAdmissionBarrier: Promise<void> | null = null;
 
-  constructor(private readonly onSettled?: () => void) {}
+  constructor(private readonly onWorkChanged?: () => void) {}
 
   /** Admission still reserved by an earlier main submission. */
   get pendingMainAdmission(): Promise<void> | null {
@@ -24,7 +24,7 @@ export class SubmissionPreparations {
       release();
       if (this.mainAdmissionBarrier === barrier) {
         this.mainAdmissionBarrier = null;
-        this.onSettled?.();
+        this.onWorkChanged?.();
       }
     };
   }
@@ -33,10 +33,11 @@ export class SubmissionPreparations {
   async track(controller: AbortController, destination: ComposerDestination, pending: Promise<void>): Promise<void> {
     this.preparations.set(controller, { destination, pending });
     try {
+      this.onWorkChanged?.();
       await pending;
     } finally {
       this.preparations.delete(controller);
-      this.onSettled?.();
+      this.onWorkChanged?.();
     }
   }
 
@@ -52,9 +53,11 @@ export class SubmissionPreparations {
   }
 
   abort(destination: ComposerDestination): void {
+    if (!this.isPreparing(destination)) return;
     for (const [controller, preparation] of this.preparations) {
       if (preparation.destination === destination) controller.abort();
     }
+    this.onWorkChanged?.();
   }
 
   /** Waits for every preparation tracked now, without cancelling it. */

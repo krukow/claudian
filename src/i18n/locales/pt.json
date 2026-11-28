@@ -14,6 +14,11 @@
     "none": "Nenhum"
   },
   "chat": {
+    "responseControl": {
+      "label": "Parar resposta",
+      "stop": "Parar",
+      "stopping": "Parando…"
+    },
     "queue": {
       "queued": "Na fila",
       "steering": "Redirecionando",
@@ -174,6 +179,8 @@
     "renderFailed": "Não foi possível exibir o conteúdo da mensagem.",
     "interruptedHint": "· O que o Claudian deve fazer em vez disso?",
     "sessions": {
+      "deleteOneConfirm": "Excluir “{title}” do Claudian? Esta ação não pode ser desfeita. Suas notas e o histórico do provedor serão preservados.",
+      "deleteManyConfirm": "Excluir permanentemente {count} sessões?",
       "empty": "Nenhuma conversa",
       "noMatch": "Nenhuma sessão correspondente",
       "resume": "Retomar conversa",
@@ -1086,6 +1093,10 @@
         "description": "Toda a pasta do skill, incluindo scripts, referências e recursos, será movida para a lixeira.",
         "confirm": "Mover para a lixeira"
       }
+    },
+    "copilot": {
+      "connect": "Conectar o Copilot",
+      "rememberSignIns": "Lembrar os logins do MCP"
     },
     "opencode": {
       "emptyModels": "O servidor OpenCode não retornou modelos ativados para este cofre. Verifique .opencode/opencode.json no cofre e os logs do OpenCode (execute opencode debug paths para localizá-los). No OpenCode v2, plugins V1 configurados podem ser incompatíveis. Compare com opencode models --standalone no cofre e clique em Descobrir.",

@@ -14,6 +14,11 @@
     "none": "Keine"
   },
   "chat": {
+    "responseControl": {
+      "label": "Antwort stoppen",
+      "stop": "Stoppen",
+      "stopping": "Wird gestoppt…"
+    },
     "queue": {
       "queued": "In der Warteschlange",
       "steering": "Wird eingesteuert",
@@ -174,6 +179,8 @@
     "renderFailed": "Nachrichteninhalt konnte nicht angezeigt werden.",
     "interruptedHint": "· Was soll Claudian stattdessen tun?",
     "sessions": {
+      "deleteOneConfirm": "„{title}“ aus Claudian löschen? Dies lässt sich nicht rückgängig machen. Deine Notizen und der Verlauf beim Anbieter bleiben erhalten.",
+      "deleteManyConfirm": "{count} Sitzungen endgültig löschen?",
       "empty": "Keine Unterhaltungen",
       "noMatch": "Keine passenden Sitzungen",
       "resume": "Unterhaltung fortsetzen",
@@ -1086,6 +1093,10 @@
         "description": "Der gesamte Skill-Ordner, einschließlich Skripten, Referenzen und Assets, wird in den Papierkorb verschoben.",
         "confirm": "In den Papierkorb verschieben"
       }
+    },
+    "copilot": {
+      "connect": "Copilot verbinden",
+      "rememberSignIns": "MCP-Anmeldungen merken"
     },
     "opencode": {
       "emptyModels": "Der OpenCode-Server hat keine aktivierten Modelle für diesen Vault zurückgegeben. Prüfe .opencode/opencode.json im Vault und die OpenCode-Protokolle (opencode debug paths zeigt deren Speicherort). Bei OpenCode v2 können konfigurierte V1-Plugins inkompatibel sein. Vergleiche opencode models --standalone im Vault und klicke dann auf „Erkennen“.",

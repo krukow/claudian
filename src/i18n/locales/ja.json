@@ -14,6 +14,11 @@
     "none": "なし"
   },
   "chat": {
+    "responseControl": {
+      "label": "応答を停止",
+      "stop": "停止",
+      "stopping": "停止中…"
+    },
     "queue": {
       "queued": "待機中",
       "steering": "指示を送信中",
@@ -174,6 +179,8 @@
     "renderFailed": "メッセージの表示に失敗しました。",
     "interruptedHint": "· Claudian に代わりに何をしてほしいですか？",
     "sessions": {
+      "deleteOneConfirm": "Claudian から「{title}」を削除しますか？この操作は取り消せません。ノートとプロバイダーの履歴は削除されません。",
+      "deleteManyConfirm": "{count} 件のセッションを完全に削除しますか？",
       "empty": "会話がありません",
       "noMatch": "一致するセッションがありません",
       "resume": "会話を再開",
@@ -1086,6 +1093,10 @@
         "description": "スクリプト、参照資料、アセットを含むスキルフォルダー全体がゴミ箱に移動されます。",
         "confirm": "ゴミ箱に移動"
       }
+    },
+    "copilot": {
+      "connect": "Copilot に接続",
+      "rememberSignIns": "MCP のサインインを記憶する"
     },
     "opencode": {
       "emptyModels": "OpenCode サーバーから、この保管庫で有効なモデルが返されませんでした。保管庫の .opencode/opencode.json と OpenCode ログを確認してください（opencode debug paths で場所を確認できます）。OpenCode v2 では、設定された V1 プラグインに互換性がない場合があります。保管庫で opencode models --standalone を実行して比較し、「検出」をクリックしてください。",

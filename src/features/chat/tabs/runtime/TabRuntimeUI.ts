@@ -411,6 +411,7 @@ export function buildTabRuntimeUI(
     modelSelector: toolbar.modelSelector,
     effortSelector: toolbar.effortSelector,
     permissionToggle: toolbar.permissionToggle,
+    stopButton: toolbar.stopButton,
     serviceTierToggle: toolbar.serviceTierToggle,
     composerDropdown,
     contextUsageMeter: toolbar.contextUsageMeter,

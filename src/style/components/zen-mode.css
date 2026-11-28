@@ -395,7 +395,7 @@
 }
 
 /* Permission and mode chips keep their values; the gauge keeps its tooltip but not its number. */
-.claudian-zen-composer .claudian-input-toolbar > :not(.claudian-model-selector, .claudian-context-meter),
+.claudian-zen-composer .claudian-input-toolbar > :not(.claudian-model-selector, .claudian-context-meter, .claudian-stop-response),
 .claudian-zen-composer .claudian-context-meter-percent {
   display: none;
 }

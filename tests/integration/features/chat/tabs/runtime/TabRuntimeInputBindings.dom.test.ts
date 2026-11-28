@@ -5,11 +5,12 @@ import { axe } from '@test/helpers/accessibility';
 import { holdResponse } from '@test/helpers/ConversationPorts';
 import { triggerResize } from '@test/helpers/dom/ResizeObserver';
 import { followsGrowth } from '@test/helpers/dom/transcriptGeometry';
+import { approvalDecisionOptions } from '@test/helpers/features/chat/approvalDecisionOptions';
 import { createChatFeatureHost } from '@test/helpers/features/chat/ChatFeatureHostFixture';
 import { createSessionRuntimePool } from '@test/helpers/features/chat/SessionRuntimePoolHarness';
 import { createHarness, releaseSideChatHarnesses } from '@test/helpers/features/chat/SideChatDOMHarness';
 import { testDate } from '@test/helpers/testClock';
-import { createEvent, fireEvent, getByRole, waitFor } from '@testing-library/dom';
+import { createEvent, fireEvent, getByRole, waitFor, within } from '@testing-library/dom';
 import { App, Component, TFile } from 'obsidian';
 
 import type { ChatMessage, Conversation } from '@/core/types';
@@ -95,7 +96,47 @@ async function streamText(): Promise<void> {
   );
 }
 
-it('routes Escape through the selected main session for published jobs-only work', async () => {
+it.each(['button', 'Escape'])('shows Stop until the selected foreground response settles (%s)', async action => {
+  vi.useRealTimers();
+  const composer = within(tab.dom.inputComposerEl);
+  const stop = composer.getByRole<HTMLButtonElement>('button', { name: 'Stop response' });
+  expect(stop.type).toBe('button');
+  expect(stop.textContent).toBe('Stop');
+  expect(stop.getAttribute('aria-keyshortcuts')).toBe('Escape');
+  expect(await axe(stop)).toHaveNoViolations();
+
+  if (action === 'button') stop.click();
+  else fireEvent.keyDown(composer.getByRole('textbox'), { key: 'Escape' });
+
+  expect(tab.session.turns.cancelRequested).toBe(true);
+  expect(stop.disabled).toBe(true);
+  expect(stop.textContent).toBe('Stopping…');
+  await releaseResponse();
+  expect(composer.queryByRole('button', { name: 'Stop response' })).toBeNull();
+});
+
+it('keeps Stop accessible when an approval replaces the composer', async () => {
+  const style = document.head.appendChild(document.createElement('style'));
+  style.textContent = '.claudian-hidden { display: none; }';
+  document.body.appendChild(tab.dom.inputComposerEl);
+  const prompts = tab.controllers.inlinePrompts;
+  const pending = prompts.requestApproval({
+    interactionId: 'approval', toolName: 'Read', description: 'Read note', decisionOptions: approvalDecisionOptions(),
+  });
+  try {
+    const composer = within(tab.dom.inputComposerEl);
+    expect(composer.queryByRole('textbox')).toBeNull();
+    composer.getByRole('button', { name: 'Stop response' }).click();
+    expect(tab.session.turns.cancelRequested).toBe(true);
+  } finally {
+    prompts.dismiss('approval');
+    await pending;
+    await releaseResponse();
+    style.remove();
+  }
+});
+
+it('stops main background jobs with the button but not a consumed Escape', async () => {
   await releaseResponse();
   await tab.executionCoordinator.bindConversation({ conversationId: 'conversation-1', providerId: 'claude' });
   await tab.executionCoordinator.prepare();
@@ -119,10 +160,11 @@ it('routes Escape through the selected main session for published jobs-only work
   }
   expect(native.cancelCalls).toBe(0);
   expect(tab.session.hasMainBackgroundWork).toBe(true);
-  fireEvent.keyDown(input, { key: 'Escape' });
+  fireEvent.click(getByRole(tab.dom.inputComposerEl, 'button', { name: 'Stop response' }));
   expect(native.cancelCalls).toBe(1);
   working = false;
   native.emitSessionEvent({ type: 'session_state_changed', snapshot: native.getSnapshot() });
+  expect(within(tab.dom.inputComposerEl).queryByRole('button', { name: 'Stop response' })).toBeNull();
   fireEvent.keyDown(input, { key: 'Escape' });
   expect(native.cancelCalls).toBe(1);
 });
@@ -158,7 +200,7 @@ it('stops main background work with Escape without aborting a settling foregroun
   }
 });
 
-it.each([false, true])('routes Escape to a working side chat when main background work is %s', async (mainBackground) => {
+it.each([false, true])('routes Stop to the selected destination when main background work is %s', async (mainBackground) => {
   await releaseResponse();
   vi.useRealTimers();
   // A completed main reply is the fork point the side chat starts from.
@@ -180,9 +222,12 @@ it.each([false, true])('routes Escape to a working side chat when main backgroun
   expect(sideChat.destination).toBe('side');
   expect(sideChat.runtime?.isWorking).toBe(true);
   expect(tab.state.isStreaming).toBe(false);
-  const input = getByRole(tab.dom.inputComposerEl, 'textbox');
-
-  fireEvent.keyDown(input, { key: 'Escape' });
+  const composer = within(tab.dom.inputComposerEl);
+  sideChat.collapse();
+  expect(composer.queryByRole('button', { name: 'Stop response' }) !== null).toBe(mainBackground);
+  sideChat.expand();
+  if (mainBackground) composer.getByRole('button', { name: 'Stop response' }).click();
+  else fireEvent.keyDown(composer.getByRole('textbox'), { key: 'Escape' });
 
   expect(sideNative.cancelCalls).toBe(1);
   expect(mainNative.cancelCalls).toBe(0);
@@ -301,7 +346,7 @@ it.each([
   ['owns a new turn', false],
   // A queued message whose continuation could not start leaves no turn in flight.
   ['waits behind an unstarted queued message', true],
-])('cancels reference preparation that %s with Escape while leaving existing background work running', async (_name, queueFirst) => {
+])('cancels reference preparation that %s without stopping a background job', async (_name, queueFirst) => {
   const queued = 'queued follow-up';
   if (queueFirst) {
     tab.dom.inputEl.value = queued;
@@ -314,7 +359,7 @@ it.each([
   await tab.executionCoordinator.bindConversation({ conversationId: 'conversation-1', providerId: 'claude' });
   await tab.executionCoordinator.prepare();
   const native = harness.backend.latest;
-  Object.assign(native, { hasBackgroundWork: () => true });
+  Object.assign(native, { hasBackgroundWork: () => !queueFirst });
   native.emitSessionEvent({ type: 'session_state_changed', snapshot: native.getSnapshot() });
   let resolveHistory!: (value: Conversation | null) => void;
   const history = new Promise<Conversation | null>(resolve => { resolveHistory = resolve; });
@@ -328,16 +373,16 @@ it.each([
     await waitFor(() => expect(read).toHaveBeenCalled());
     expect(tab.controllers.inputController.isPreparingMainTurn).toBe(true);
     expect(tab.session.turns.isInFlight).toBe(!queueFirst);
-    fireEvent.keyDown(input, { key: 'Escape' });
+    getByRole(tab.dom.inputComposerEl, 'button', { name: 'Stop response' }).click();
     expect(native.cancelCalls).toBe(0);
     resolveHistory(null); await sending;
     expect(tab.dom.inputEl.value).toContain(draft);
     // Withdrawing the unstarted queued message returns it to the composer too.
     expect(tab.dom.inputEl.value.includes(queued)).toBe(queueFirst);
-    expect(tab.session.hasMainBackgroundWork).toBe(true);
+    expect(tab.session.hasMainBackgroundWork).toBe(!queueFirst);
     // Once preparation has ended, the same user action reaches background Stop.
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(native.cancelCalls).toBe(1);
+    expect(native.cancelCalls).toBe(queueFirst ? 0 : 1);
   } finally { resolveHistory(null); await sending; }
 });
 

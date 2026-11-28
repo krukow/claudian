@@ -929,12 +929,6 @@ body.theme-dark .claudian-session-metadata-popover {
   color: var(--color-red);
 }
 
-.claudian-session-sidebar .claudian-archive-btn:disabled {
-  color: var(--text-faint);
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
 .claudian-history-item--noninteractive .claudian-history-item-content {
   cursor: default;
 }
@@ -1250,6 +1244,12 @@ body.theme-dark .claudian-nav-dropup-menu {
   border: none;
   box-shadow: none;
   color: var(--text-normal);
+}
+
+:is(.claudian-session-sidebar, .claudian-history-menu) .claudian-history-item-actions .claudian-action-btn:disabled {
+  color: var(--text-faint);
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .claudian-rename-input {

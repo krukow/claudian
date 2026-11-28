@@ -3,6 +3,7 @@ import '@/providers';
 
 import { axe } from '@test/helpers/accessibility';
 import { claudeCatalogFixture } from '@test/helpers/claudeModels';
+import { holdResponse } from '@test/helpers/ConversationPorts';
 import { approvalDecisionOptions } from '@test/helpers/features/chat/approvalDecisionOptions';
 import { createChatFeatureHost } from '@test/helpers/features/chat/ChatFeatureHostFixture';
 import { createProjectsFake } from '@test/helpers/features/chat/ProjectsFake';
@@ -10,7 +11,7 @@ import { createSessionRuntimePool } from '@test/helpers/features/chat/SessionRun
 import { FakeSideBackend } from '@test/helpers/features/chat/SideChatSessionHarness';
 import { testDate } from '@test/helpers/testClock';
 import { fireEvent, waitFor, within } from '@testing-library/dom';
-import { App, Component } from 'obsidian';
+import { App, Component, Menu } from 'obsidian';
 
 import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
 import { ProviderWorkspaceRegistry } from '@/core/providers/ProviderWorkspaceRegistry';
@@ -331,7 +332,22 @@ it('keeps an unread result during background work and acknowledges it only when 
 });
 
 
-it.each(['running', 'idle'] as const)('uses the target session runtime to guard %s deletion from history', async target => {
+async function beginRewindInOtherPane(plugin: Awaited<ReturnType<typeof setup>>['plugin']) {
+  const peer = new TabManager(plugin, document.body.createDiv(), new Component() as never, {}, new VaultMentionDataProvider(plugin.app));
+  onTestFinished(() => peer.destroy());
+  const tab = (await peer.createTab('third'))!;
+  await waitFor(() => expect(tab.hydrationState).toBe('ready'));
+  tab.state.messages = [
+    { id: 'u', role: 'user', content: 'Draft a note', userMessageId: 'native-user', timestamp: 1 },
+    { id: 'a', role: 'assistant', content: 'Drafted', assistantMessageId: 'native-assistant', timestamp: 2 },
+  ];
+  const rewinding = tab.controllers.conversationController.rewind('u', 'conversation');
+  const button = await within(document.body).findByRole('button', { name: 'Rewind' });
+  const dialog = within(button.closest<HTMLElement>('[role="dialog"]')!);
+  return async () => { fireEvent.click(dialog.getByRole('button', { name: 'Cancel' })); await rewinding; };
+}
+
+it.each(['running', 'idle', 'started elsewhere', 'rewinding elsewhere'] as const)('uses the target session runtime to guard %s deletion from history', async target => {
   const { backend, manager, plugin, pool, conversations, view } = await setup();
   const deleteConversation = vi.fn(async () => undefined);
   const lifecycle = new ConversationLifecycle({
@@ -377,8 +393,7 @@ it.each(['running', 'idle'] as const)('uses the target session runtime to guard 
   surface.mountHistoryControl(host);
   const ui = within(host);
   try {
-    // The active-mode archive action consumes real session status, not a supplied running flag.
-    // Archive controls belong to the persistent sidebar; history's default action is Delete.
+    // Archive and Delete both consume live session status.
     const sidebar = document.body.createDiv();
     surface.mountSidebar(sidebar);
     surface.renderSidebar();
@@ -390,16 +405,41 @@ it.each(['running', 'idle'] as const)('uses the target session runtime to guard 
     fireEvent.click(ui.getByRole('button', { name: 'Chat history' }));
 
     if (target === 'running') await manager.createTab('second');
-    conversations.get('conversation')!.isArchived = true;
-    conversations.get('third')!.isArchived = true;
-    surface.invalidate();
-    fireEvent.click(ui.getByRole('button', { name: t('chat.sessions.showArchive') }));
+    if (target !== 'rewinding elsewhere') {
+      conversations.get('conversation')!.isArchived = true;
+      conversations.get('third')!.isArchived = true;
+      surface.invalidate();
+      fireEvent.click(ui.getByRole('button', { name: t('chat.sessions.showArchive') }));
+    }
     const rowTitle = target === 'running' ? 'Conversation' : 'third';
     const row = ui.getByText(rowTitle, { exact: true }).closest<HTMLElement>('.claudian-history-item')!;
-    const deleting = vi.spyOn(lifecycle, 'delete');
-    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
-    expect(deleting).toHaveBeenCalledWith([target === 'running' ? 'conversation' : 'third']);
-    await deleting.mock.results[0].value;
+    const remove = within(row).getByRole<HTMLButtonElement>('button', { name: 'Delete' });
+    expect(remove.disabled).toBe(target === 'running');
+    remove.click();
+    const dialog = within(document.body).queryByRole('dialog', { name: 'Confirm' });
+    expect(dialog === null).toBe(target === 'running');
+    expect(await axe(dialog ?? remove)).toHaveNoViolations();
+    expect(deleteConversation).not.toHaveBeenCalled();
+    // Another presentation can acquire this session while the dialog is open.
+    const other = target === 'started elsewhere'
+      ? pool.acquire({ conversationId: 'third', providerId: 'claude', draftModel: null }, { reveal: () => {} }).attachment
+      : null;
+    const release = target === 'rewinding elsewhere' ? await beginRewindInOtherPane(plugin) : other && holdResponse(other.runtime.turns);
+    try {
+      surface.invalidate();
+      const currentRow = ui.getByText(rowTitle, { exact: true }).closest<HTMLElement>('.claudian-history-item')!;
+      expect(within(currentRow).getByRole<HTMLButtonElement>('button', { name: 'Delete' }).disabled).toBe(target !== 'idle');
+      fireEvent.contextMenu(currentRow);
+      const menu = (Menu as typeof Menu & { instances: Array<{ items: Array<{ title: string; disabled: boolean }> }> }).instances.at(-1)!;
+      expect(menu.items.find(item => item.title === 'Delete')?.disabled).toBe(target !== 'idle');
+      const deleting = vi.spyOn(lifecycle, 'delete');
+      if (dialog) fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(deleting.mock.calls).toEqual(target === 'running' ? [] : [[['third']]]));
+      await deleting.mock.results[0]?.value;
+    } finally {
+      await release?.();
+      if (other) await pool.release(other);
+    }
     expect(deleteConversation.mock.calls).toEqual(target === 'idle' ? [['third']] : []);
     expect(native.cancelCalls).toBe(0);
   } finally {

@@ -34,7 +34,7 @@ function conversation(id: string, overrides: Partial<ConversationMeta> = {}): Co
   };
 }
 
-async function createSurface(active = false) {
+async function createSurface(active = false, wide = true) {
   // Active rows carry their own Archive action; an archived-only list keeps navigation names unique.
   const conversations = [conversation('archived', { isArchived: !active })];
   const workspace = createObsidianWorkspace(document.body);
@@ -60,20 +60,63 @@ async function createSurface(active = false) {
       startProjectConversation: vi.fn().mockResolvedValue(undefined),
     },
     getActiveTab: () => null,
-    isWide: () => true,
+    isWide: () => wide,
     canCreateTab: () => true,
     requestNew,
     notifyOtherViews: vi.fn(),
   });
   const host = document.body.createDiv();
   onTestFinished(() => surface.dispose());
-  surface.mountSidebar(host);
-  surface.renderSidebar();
+  if (wide) {
+    surface.mountSidebar(host);
+    surface.renderSidebar();
+  } else {
+    surface.mountHistoryControl(host);
+    fireEvent.click(within(host).getByRole('button', { name: 'Chat history' }));
+  }
   return { host, requestNew, surface, workspace, conversations, plugin, openConversation };
 }
 
 afterEach(() => {
   document.body.replaceChildren();
+});
+
+it('finishes a confirmed deletion without rendering into a closed sidebar', async () => {
+  const { host, conversations, surface } = await createSurface();
+  const sidebar = within(host);
+  fireEvent.click(sidebar.getByRole('button', { name: 'Archive' }));
+  fireEvent.click(sidebar.getByRole('button', { name: 'Delete' }));
+  const confirm = within(document.body).getByRole('dialog', { name: 'Confirm' });
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+  surface.dispose();
+  host.remove();
+  const archived = sidebar.getByText('archived', { exact: true });
+
+  await waitFor(() => expect(conversations).toEqual([]));
+  expect(host.contains(archived)).toBe(true);
+});
+
+it.each([
+  ['sidebar', 'button'], ['sidebar', 'menu'], ['history', 'button'], ['history', 'menu'],
+])('confirms direct deletion of an active session from the %s %s', async (layout, action) => {
+  const { host, conversations, surface, openConversation } = await createSurface(true, layout === 'sidebar');
+  conversations[0].title = 'Release notes';
+  surface.invalidate();
+  const title = within(host).getByRole('button', { name: /^Release notes/ });
+  const row = within(title.closest<HTMLElement>('.claudian-history-item')!);
+  expect(row.getByRole('button', { name: 'Archive' })).toBeDefined();
+  if (action === 'button') row.getByRole('button', { name: 'Delete' }).click();
+  else {
+    fireEvent.contextMenu(title);
+    const menu = (Menu as typeof Menu & { instances: Array<{ items: Array<{ title: string; clickHandler: (() => void) | null }> }> }).instances.at(-1)!;
+    menu.items.find(item => item.title === 'Delete')!.clickHandler!();
+  }
+  const dialog = within(document.body).getByRole('dialog', { name: 'Confirm' });
+  expect(dialog.textContent).toContain('Delete “Release notes” from Claudian?');
+  expect(conversations.map(record => record.isArchived)).toEqual([false]);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(conversations).toEqual([]));
+  expect(openConversation).not.toHaveBeenCalled();
 });
 
 it('follows the left sidebar theme token through theme changes and releases its listener', async () => {

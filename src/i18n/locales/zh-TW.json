@@ -14,6 +14,11 @@
     "none": "無"
   },
   "chat": {
+    "responseControl": {
+      "label": "停止回覆",
+      "stop": "停止",
+      "stopping": "正在停止…"
+    },
     "queue": {
       "queued": "排隊中",
       "steering": "引導中",
@@ -174,6 +179,8 @@
     "renderFailed": "訊息內容呈現失敗。",
     "interruptedHint": "· 你希望 Claudian 改做什麼？",
     "sessions": {
+      "deleteOneConfirm": "要從 Claudian 刪除「{title}」嗎？此操作無法復原。你的筆記和服務提供者的歷史記錄不會被刪除。",
+      "deleteManyConfirm": "要永久刪除 {count} 個工作階段嗎？",
       "empty": "尚無對話",
       "noMatch": "沒有符合的工作階段",
       "resume": "繼續對話",
@@ -1086,6 +1093,10 @@
         "description": "整個技能資料夾（包括指令碼、參考資料與資源）將移至垃圾桶。",
         "confirm": "移至垃圾桶"
       }
+    },
+    "copilot": {
+      "connect": "連線至 Copilot",
+      "rememberSignIns": "記住 MCP 登入狀態"
     },
     "opencode": {
       "emptyModels": "OpenCode 伺服器未針對此儲存庫傳回任何已啟用的模型。請檢查儲存庫中的 .opencode/opencode.json 與 OpenCode 記錄檔（可執行 opencode debug paths 查看位置）。使用 OpenCode v2 時，既有的 V1 外掛可能不相容。請在儲存庫中執行 opencode models --standalone 進行比對，然後點選「探索」。",

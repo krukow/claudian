@@ -46,7 +46,7 @@ async function createNavigation() {
 
 afterEach(() => { document.body.replaceChildren(); });
 
-it.each(['same-view', 'other-view'] as const)('disables archive for a running session bound in %s', async location => {
+it.each(['same-view', 'other-view'] as const)('disables archive and delete for a running session bound in %s', async location => {
   const fixture = await createNavigation();
   const pane = location === 'same-view' ? fixture : fixture.createPane();
   const tab = await pane.manager.createTab('shared');
@@ -55,12 +55,16 @@ it.each(['same-view', 'other-view'] as const)('disables archive for a running se
   const release = holdResponse(runtime.turns);
   try {
     const status = fixture.navigation.getConversationStatus('shared');
-    const actions = resolveRowActions('menu', {
+    const row = {
       conversation: { ...conversationRecord('shared'), messageCount: 0, preview: '' }, status, attention: null,
-    }, { sessionActionMode: 'active', onSelectConversation: vi.fn(), onRerender: vi.fn() });
+    };
+    const options = { onSelectConversation: vi.fn(), onRerender: vi.fn() };
+    const active = resolveRowActions('menu', row, { ...options, sessionActionMode: 'active' });
+    const archived = resolveRowActions('menu', row, { ...options, sessionActionMode: 'archived' });
     expect(status.openState).toBe(location === 'same-view' ? 'current' : 'open');
     expect(status.location).toBe(location === 'same-view' ? 'current-view' : 'other-view');
-    expect(actions.find(action => action.kind === 'archive')).toEqual({ kind: 'archive', disabled: true });
+    expect(active.find(action => action.kind === 'archive')).toEqual({ kind: 'archive', disabled: true });
+    expect(archived.find(action => action.kind === 'delete')).toEqual({ kind: 'delete', disabled: true });
   } finally { await release(); }
 });
 

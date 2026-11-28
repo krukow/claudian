@@ -2,7 +2,7 @@
 import { createHarness } from '@test/helpers/ChatExecutionHarness';
 import { createProjectsFake } from '@test/helpers/features/chat/ProjectsFake';
 import { createSessionBrowserHost } from '@test/helpers/features/chat/SessionBrowserTestHarness';
-import { fireEvent } from '@testing-library/dom';
+import { fireEvent, waitFor, within } from '@testing-library/dom';
 import { Menu, setIcon } from 'obsidian';
 import type { Mock } from 'vitest';
 
@@ -216,7 +216,7 @@ describe('SessionActions', () => {
       .toEqual(['Active']);
     expect(container.querySelector<HTMLElement>('.claudian-pin-btn')!).not.toBeNull();
     expect(container.querySelector<HTMLElement>('.claudian-archive-btn')!).not.toBeNull();
-    expect(container.querySelector<HTMLElement>('.claudian-delete-btn')!).toBeNull();
+    expect(container.querySelector<HTMLElement>('.claudian-delete-btn')!).not.toBeNull();
     expect([...container.querySelectorAll<HTMLElement>('.claudian-action-btn')].some(
       (button: { getAttribute(name: string): string | null | undefined }) => (
         button.getAttribute('aria-label') === 'Rename'
@@ -267,7 +267,7 @@ describe('SessionActions', () => {
     let findItem = render();
     expect(findItem('seen').querySelector<HTMLElement>('.claudian-session-status-indicator')!).toBeNull();
     let menu = openMenu(findItem('seen'));
-    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Mark as unread', 'Rename', 'Copy session ID', 'Move to project…', 'Archive']);
+    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Mark as unread', 'Rename', 'Copy session ID', 'Move to project…', 'Archive', 'Delete']);
     menu.items[1].clickHandler?.();
 
     expect(onChanged).toHaveBeenCalled();
@@ -277,7 +277,7 @@ describe('SessionActions', () => {
     expect(badge.getAttribute('aria-label')).toBe('Unread');
     expect(findItem('seen').hasClass('claudian-history-item--attention')).toBe(true);
     menu = openMenu(findItem('seen'));
-    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Mark as read', 'Rename', 'Copy session ID', 'Move to project…', 'Archive']);
+    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Mark as read', 'Rename', 'Copy session ID', 'Move to project…', 'Archive', 'Delete']);
     expect(menu.items[1].icon).toBe('mail-open');
     menu.items[1].clickHandler?.();
 
@@ -288,7 +288,7 @@ describe('SessionActions', () => {
     // A session not loaded since startup gets its session without loading history.
     expect(pool.get('never-opened')).toBeNull();
     menu = openMenu(findItem('never-opened'));
-    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Mark as unread', 'Rename', 'Copy session ID', 'Move to project…', 'Archive']);
+    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Mark as unread', 'Rename', 'Copy session ID', 'Move to project…', 'Archive', 'Delete']);
     menu.items[1].clickHandler?.();
     expect(pool.get('never-opened')?.providerId).toBe('codex');
     expect(pool.get('never-opened')?.peekModel).toBeNull();
@@ -299,7 +299,7 @@ describe('SessionActions', () => {
     pool.get('never-opened')!.attention.markReviewRequired('error');
     findItem = render();
     expect(findItem('never-opened').querySelector<HTMLElement>('.claudian-session-status-indicator--error')!).not.toBeNull();
-    expect(openMenu(findItem('never-opened')).items.map(item => item.title)).toEqual(['Pin', 'Rename', 'Copy session ID', 'Move to project…', 'Archive']);
+    expect(openMenu(findItem('never-opened')).items.map(item => item.title)).toEqual(['Pin', 'Rename', 'Copy session ID', 'Move to project…', 'Archive', 'Delete']);
     await pool.dispose();
   });
 
@@ -329,27 +329,33 @@ describe('SessionActions', () => {
     expect(container.querySelector<HTMLElement>('.claudian-archive-btn')!).toBeNull();
   });
 
-  it('delegates rerendering after deletion when the surface owner provides a callback', async () => {
+  it('names the selected session and deletes it only after confirmation', async () => {
     const container = document.body.createDiv();
     const onRerender = vi.fn();
+    const onSelectConversation = vi.fn();
 
     (deps.plugin.getConversationList as Mock).mockReturnValue([
       { id: 'conv-1', title: 'Test', createdAt: 1000, lastActivityAt: 1000 },
     ]);
 
     controller.renderHistoryDropdown(container, {
-      onSelectConversation: vi.fn(),
+      onSelectConversation,
       onRerender,
     });
 
-    const deleteBtn = container.querySelector<HTMLElement>('.claudian-delete-btn')!;
-
-    fireEvent.click(deleteBtn!);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(deps.plugin.conversationLifecycle.delete).toHaveBeenCalledWith(['conv-1']);
-    expect(onRerender).toHaveBeenCalledTimes(1);
+    const remove = within(container).getByRole<HTMLButtonElement>('button', { name: 'Delete' });
+    expect(remove.type).toBe('button');
+    for (const choice of ['Cancel', 'Delete']) {
+      fireEvent.click(remove);
+      const dialog = within(document.body).getByRole('dialog', { name: 'Confirm' });
+      expect(dialog.textContent).toContain('Delete “Test” from Claudian?');
+      expect(dialog.textContent).toContain('Your notes and provider history');
+      expect(deps.plugin.getConversationList()).toHaveLength(1);
+      fireEvent.click(within(dialog).getByRole('button', { name: choice }));
+    }
+    await waitFor(() => expect(deps.plugin.getConversationList()).toHaveLength(0));
+    expect(onRerender).toHaveBeenCalledOnce();
+    expect(onSelectConversation).not.toHaveBeenCalled();
   });
 
   it('should render a new-tab button for closed conversations', async () => {
@@ -556,7 +562,7 @@ describe('SessionActions', () => {
     expect(
       Array.from(legacyItem.querySelector<HTMLElement>('.claudian-history-item-actions')!.children)
         .map((button: Element) => button.getAttribute('aria-label')),
-    ).toEqual(['Generate title', 'Assign to this device', 'Pin', 'Archive']);
+    ).toEqual(['Generate title', 'Assign to this device', 'Pin', 'Archive', 'Delete']);
 
     fireEvent.click(assignButton, {stopPropagation: vi.fn()});
     await Promise.resolve();
@@ -572,6 +578,7 @@ describe('SessionActions', () => {
       'Copy session ID',
       'Move to project…',
       'Archive',
+      'Delete',
     ]);
   });
 
@@ -597,7 +604,7 @@ describe('SessionActions', () => {
     let menu = (Menu as typeof Menu & {
       instances: Array<{ items: Array<{ title: string; icon: string; clickHandler: (() => void) | null }> }>;
     }).instances.at(-1)!;
-    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Rename', 'Copy session ID', 'Move to project…', 'Archive']);
+    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Rename', 'Copy session ID', 'Move to project…', 'Archive', 'Delete']);
     menu.items[0].clickHandler?.();
     await Promise.resolve();
     expect(onSetConversationPinned).toHaveBeenCalledWith(['normal'], true);
@@ -608,7 +615,7 @@ describe('SessionActions', () => {
     menu = (Menu as typeof Menu & {
       instances: Array<{ items: Array<{ title: string; icon: string; clickHandler: (() => void) | null }> }>;
     }).instances.at(-1)!;
-    expect(menu.items.map(item => item.title)).toEqual(['Unpin', 'Rename', 'Copy session ID', 'Move to project…', 'Archive']);
+    expect(menu.items.map(item => item.title)).toEqual(['Unpin', 'Rename', 'Copy session ID', 'Move to project…', 'Archive', 'Delete']);
     menu.items[0].clickHandler?.();
     await Promise.resolve();
     expect(onSetConversationPinned).toHaveBeenCalledWith(['pinned'], false);
@@ -642,6 +649,7 @@ describe('SessionActions', () => {
       'Copy session ID',
       'Move to project…',
       'Archive',
+      'Delete',
     ]);
   });
 
@@ -684,6 +692,7 @@ describe('SessionActions', () => {
       ['Copy session ID', 'copy'],
       ['Move to project…', 'folder-input'],
       ['Archive', 'archive'],
+      ['Delete', 'trash-2'],
     ]);
     expect(buttonIcon(row('closed').querySelector('.claudian-open-new-tab-btn'))).toBe('square-plus');
     expect(buttonIcon(row('closed').querySelector('.claudian-pin-btn'))).toBe('pin');
@@ -696,6 +705,7 @@ describe('SessionActions', () => {
       ['Copy session ID', 'copy'],
       ['Move to project…', 'folder-input'],
       ['Archive', 'archive'],
+      ['Delete', 'trash-2'],
     ]);
     expect(buttonIcon(row('open').querySelector('.claudian-pin-btn'))).toBe('pin-off');
 
@@ -716,7 +726,7 @@ describe('SessionActions', () => {
     expect(buttonIcon(archivedRow.querySelector('.claudian-delete-btn'))).toBe('trash-2');
   });
 
-  it('keeps rename in the active context menu and delete in Archived only', () => {
+  it('keeps rename in the active context menu and delete in both menus', () => {
     const activeContainer = document.createElement('div');
     (deps.plugin.getConversationList as Mock).mockReturnValue([
       { id: 'active', title: 'Active', createdAt: 2 },
@@ -737,7 +747,7 @@ describe('SessionActions', () => {
       }>;
     }).instances.at(-1)!;
     expect(menu.useNativeMenu).toBe(false);
-    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Rename', 'Copy session ID', 'Move to project…', 'Archive']);
+    expect(menu.items.map(item => item.title)).toEqual(['Pin', 'Rename', 'Copy session ID', 'Move to project…', 'Archive', 'Delete']);
 
     const archivedContainer = document.createElement('div');
     (deps.plugin.getConversationList as Mock).mockReturnValue([

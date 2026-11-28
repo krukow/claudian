@@ -220,9 +220,9 @@ export class ChatSessionRuntime {
     return this.coordinator.isWritingNativeHistory || this.hasActiveTurn || this.hasMainBackgroundWork || !!this.currentModel?.hasPendingWork;
   }
 
-  /** Any foreground or background work a user can see. */
+  /** Includes a rewind waiting for confirmation, before it writes native history. */
   get isWorking(): boolean {
-    return this.isMainWorking || !!this.childOwner?.isWorking;
+    return this.isConversationBusy || this.isMainWorking || !!this.childOwner?.isWorking;
   }
 
   /**

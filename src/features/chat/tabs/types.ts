@@ -106,6 +106,7 @@ export interface TabUIComponents {
   readonly modelSelector: ModelSelector;
   readonly effortSelector: EffortSelector;
   readonly permissionToggle: PermissionToggle;
+  readonly stopButton: HTMLButtonElement;
   readonly serviceTierToggle: ServiceTierToggle;
   readonly composerDropdown: MainChatComposerDropdown;
   readonly contextUsageMeter: ContextUsageMeter;

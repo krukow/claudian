@@ -243,6 +243,10 @@ describe('Zen mode styles', () => {
     expect(isShown(model.querySelector('.claudian-service-tier-indicator')!)).toBe(true);
     // The permission chip keeps its value; zen only hides it.
     expect(isShown(toolbar.getByRole('button', { name: /^Permission mode: Safe/, hidden: true }))).toBe(false);
+    const stop = toolbarEl.querySelector<HTMLButtonElement>('button.claudian-stop-response')!;
+    expect(isShown(stop)).toBe(false);
+    stop.hidden = false;
+    expect(toolbar.getByRole('button', { name: 'Stop response' })).toBe(stop);
     expect(window.getComputedStyle(toolbarEl).flexWrap).toBe('nowrap');
   });
 

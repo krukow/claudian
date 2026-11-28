@@ -1,30 +1,49 @@
-import type {
-  PublishedTabRuntimeRef,
-  TabRuntimeConstructionContext,
-  TabRuntimeCore,
-} from '@/features/chat/tabs/runtime/TabRuntimeConstruction';
+import type { TabRuntimeConstructionContext } from '@/features/chat/tabs/runtime/TabRuntimeConstruction';
 import {
   cancelSelectedDestinationTurn,
   handleComposerMenuKeydown,
+  hasCancellableSelectedWork,
   sendTabInputMessageFromEnterKey,
   sendTabInputMessageFromExplicitEnterShortcut,
 } from '@/features/chat/tabs/TabInputEvents';
-import type { TabControllers, TabUIComponents } from '@/features/chat/tabs/types';
+import type { AssembledTabRuntime } from '@/features/chat/tabs/types';
+import { t } from '@/i18n/i18n';
 
 export function buildTabRuntimeInputBindings(
-  core: TabRuntimeCore,
-  ui: TabUIComponents,
-  controllers: TabControllers,
+  tab: AssembledTabRuntime,
   options: TabRuntimeConstructionContext,
-  runtimeRef: PublishedTabRuntimeRef,
 ): void {
-  const { dom } = core;
+  const { controllers, dom, ui } = tab;
   const { plugin } = options;
+  const { stopButton } = ui;
+  const toolbar = stopButton.parentElement!;
+  const refreshStop = (): void => {
+    const side = controllers.sideChatController;
+    const visible = hasCancellableSelectedWork(tab);
+    const sideTarget = side.destination === 'side' ? side.runtime : null;
+    const stopping = visible && (sideTarget
+      ? sideTarget.isStopping
+      : tab.state.isStreaming && tab.state.cancelRequested);
+    // An inline question or approval replaces the input box, including its toolbar.
+    const parent = (sideTarget?.state ?? tab.state).requiresAction ? dom.inputComposerEl : toolbar;
+    if (stopButton.parentElement !== parent) parent.appendChild(stopButton);
+    if (stopButton.hidden === !visible && stopButton.disabled === stopping) return;
+    stopButton.hidden = !visible;
+    stopButton.disabled = stopping;
+    stopButton.textContent = t(stopping ? 'chat.responseControl.stopping' : 'chat.responseControl.stop');
+  };
+  refreshStop();
+  const unsubscribe = tab.session.runtime.subscribe(refreshStop);
+  const stop = () => { if (options.isRuntimeLive(tab)) cancelSelectedDestinationTurn(tab); };
+  stopButton.addEventListener('click', stop);
+  options.registerCleanup('tab stop control', () => {
+    stopButton.removeEventListener('click', stop);
+    unsubscribe();
+  });
 
   const keydownHandler = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && event.defaultPrevented) return;
     if ((event.target as HTMLElement | null)?.closest?.('button, a')) return;
-    const tab = runtimeRef.requirePublished();
     if (!options.isRuntimeLive(tab)) return;
     if (sendTabInputMessageFromExplicitEnterShortcut(tab, plugin.settings, event)) {
       return;
@@ -50,7 +69,6 @@ export function buildTabRuntimeInputBindings(
   );
 
   const inputHandler = () => {
-    const tab = runtimeRef.requirePublished();
     tab.session.claimUserOwnership();
     controllers.sideChatController.handleComposerInput();
     ui.composerDropdown.handleInputChange();
@@ -72,7 +90,7 @@ export function buildTabRuntimeInputBindings(
   });
 
   // The transcript's follow owner interprets navigation; geometry-only scroll events cannot override it.
-  ui.navigationSidebar.setOnScrollIntent(intent => runtimeRef.current()?.renderer.follow.setNavigationIntent(intent));
+  ui.navigationSidebar.setOnScrollIntent(intent => tab.renderer.follow.setNavigationIntent(intent));
   options.registerCleanup('tab scroll navigation binding', () => {
     ui.navigationSidebar.setOnScrollIntent(null);
   });

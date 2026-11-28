@@ -14,6 +14,11 @@
     "none": "Aucun"
   },
   "chat": {
+    "responseControl": {
+      "label": "Arrêter la réponse",
+      "stop": "Arrêter",
+      "stopping": "Arrêt en cours…"
+    },
     "queue": {
       "queued": "En file d’attente",
       "steering": "Réorientation en cours",
@@ -174,6 +179,8 @@
     "renderFailed": "Impossible d’afficher le contenu du message.",
     "interruptedHint": "· Que doit faire Claudian à la place ?",
     "sessions": {
+      "deleteOneConfirm": "Supprimer « {title} » de Claudian ? Cette action est irréversible. Vos notes et l’historique du fournisseur seront conservés.",
+      "deleteManyConfirm": "Supprimer définitivement {count} sessions ?",
       "empty": "Aucune conversation",
       "noMatch": "Aucune session correspondante",
       "resume": "Reprendre la conversation",
@@ -1086,6 +1093,10 @@
         "description": "L’intégralité du dossier du skill, y compris les scripts, références et ressources, sera placée dans la corbeille.",
         "confirm": "Placer dans la corbeille"
       }
+    },
+    "copilot": {
+      "connect": "Connecter Copilot",
+      "rememberSignIns": "Mémoriser les connexions MCP"
     },
     "opencode": {
       "emptyModels": "Le serveur OpenCode n’a renvoyé aucun modèle activé pour ce coffre. Vérifiez .opencode/opencode.json dans le coffre et les journaux OpenCode (opencode debug paths indique leur emplacement). Avec OpenCode v2, les plugins V1 configurés peuvent être incompatibles. Comparez avec opencode models --standalone dans le coffre, puis cliquez sur Découvrir.",

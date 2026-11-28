@@ -14,6 +14,11 @@
     "none": "无"
   },
   "chat": {
+    "responseControl": {
+      "label": "停止回复",
+      "stop": "停止",
+      "stopping": "正在停止…"
+    },
     "queue": {
       "queued": "排队中",
       "steering": "引导中",
@@ -174,6 +179,8 @@
     "renderFailed": "消息内容渲染失败。",
     "interruptedHint": "· 接下来想让 Claudian 做什么？",
     "sessions": {
+      "deleteOneConfirm": "要从 Claudian 中删除“{title}”吗？此操作无法撤销。你的笔记和服务提供商的历史记录不会被删除。",
+      "deleteManyConfirm": "要永久删除 {count} 个会话吗？",
       "empty": "暂无对话",
       "noMatch": "没有匹配的会话",
       "resume": "继续对话",
@@ -1086,6 +1093,10 @@
         "description": "整个技能文件夹（包括脚本、参考资料和资源文件）将被移至回收站。",
         "confirm": "移至回收站"
       }
+    },
+    "copilot": {
+      "connect": "连接 Copilot",
+      "rememberSignIns": "记住 MCP 登录状态"
     },
     "opencode": {
       "emptyModels": "OpenCode 服务端未返回此仓库的已启用模型。请检查仓库中的 .opencode/opencode.json 和 OpenCode 日志（运行 opencode debug paths 查看日志路径）。在 OpenCode v2 中，已配置的 V1 插件可能不兼容。请在仓库中运行 opencode models --standalone 进行核对，然后点击“发现”。",

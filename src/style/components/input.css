@@ -213,3 +213,19 @@ button.claudian-input-nav-btn[aria-disabled='true'] {
   --claudian-input-wrapper-border-color: var(--claudian-side-chat);
   --claudian-input-wrapper-box-shadow: 0 0 0 1px var(--claudian-side-chat);
 }
+
+.claudian-input-composer button.claudian-stop-response {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  font-size: calc(12 * var(--claudian-font-px));
+}
+
+.claudian-input-composer > button.claudian-stop-response:not([hidden]) {
+  display: block;
+  margin-inline-start: auto;
+}
+
+.claudian-input-composer button.claudian-stop-response[hidden] {
+  display: none;
+}
