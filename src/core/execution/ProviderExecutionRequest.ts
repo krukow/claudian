@@ -78,6 +78,22 @@ export type ProviderToolPolicy =
       readonly kind: 'provider-default';
     };
 
+export type ProviderHistoryMessage = ChatMessage & { readonly displayLinkedContentPath?: never };
+
+function isProviderHistoryMessage(message: ChatMessage): message is ProviderHistoryMessage {
+  return !('displayLinkedContentPath' in message);
+}
+
+/** Strip the legacy display annotation before handing history to any provider session. */
+export function toProviderHistory(messages: readonly ChatMessage[]): readonly ProviderHistoryMessage[] {
+  if (messages.every(isProviderHistoryMessage)) return messages;
+  return messages.map(message => {
+    if (isProviderHistoryMessage(message)) return message;
+    const { displayLinkedContentPath: _, ...history } = message;
+    return history;
+  });
+}
+
 /**
  * Canonical provider-neutral input for one requested execution.
  *
@@ -91,7 +107,7 @@ export interface ProviderExecutionRequest {
   readonly inputId?: string;
   readonly input: readonly ProviderExecutionInputBlock[];
   readonly context?: ProviderExecutionContext;
-  readonly conversationHistory?: readonly ChatMessage[];
+  readonly conversationHistory?: readonly ProviderHistoryMessage[];
   readonly configuration: ProviderExecutionConfiguration;
   readonly toolPolicy: ProviderToolPolicy;
   readonly signal: AbortSignal;

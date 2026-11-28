@@ -30,7 +30,7 @@ import type {
   ProviderSessionConfig,
   ProviderSessionEvent,
 } from '@/core/execution';
-import { isSteerableExecutionSession } from '@/core/execution';
+import { isSteerableExecutionSession, toProviderHistory } from '@/core/execution';
 import { ProviderExecutionLifecycleRegistry } from '@/core/execution/ProviderExecutionLifecycleRegistry';
 import type { ProviderHost } from '@/core/providers/ProviderHost';
 import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
@@ -1908,7 +1908,7 @@ describe('CodexExecutionBackend', () => {
         resumeSeed: { providerState: { ...orphanState } },
       }));
       await collectEvents(session.execute(createRequest(new AbortController().signal, {
-        conversationHistory: before.messages,
+        conversationHistory: toProviderHistory(before.messages!),
         input: [{ type: 'text', text: 'New question' }],
       })).events);
       const prompt = nativeRequest.mock.calls

@@ -77,9 +77,11 @@ export {
   type ProviderExecutionInputBlock,
   type ProviderExecutionRequest,
   type ProviderExplicitInstructionPurpose,
+  type ProviderHistoryMessage,
   type ProviderLinkedContentContext,
   type ProviderSystemInstructions,
   type ProviderToolPolicy,
+  toProviderHistory,
 } from './ProviderExecutionRequest';
 export {
   type ProviderExecutionRun,

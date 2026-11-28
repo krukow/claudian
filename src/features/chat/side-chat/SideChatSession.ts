@@ -13,7 +13,7 @@ import type {
   ProviderSessionSnapshot,
   ProviderToolPolicy,
 } from '@/core/execution';
-import { isSteerableExecutionSession } from '@/core/execution';
+import { isSteerableExecutionSession, toProviderHistory } from '@/core/execution';
 import { presentExecutionError } from '@/core/execution/presentExecutionError';
 import type { ChatMessage, ImageAttachment, ProviderId } from '@/core/types';
 import type { SessionToolBinding } from '@/features/chat/execution/ChatExecutionCoordinator';
@@ -170,7 +170,7 @@ export class SideChatSession {
       configuration: request.configuration,
       ...(request.context ? { context: request.context } : {}),
       ...(request.conversationHistory
-        ? { conversationHistory: request.conversationHistory }
+        ? { conversationHistory: toProviderHistory(request.conversationHistory) }
         : {}),
       input: [
         ...(request.text ? [{ text: request.text, type: 'text' as const }] : []),

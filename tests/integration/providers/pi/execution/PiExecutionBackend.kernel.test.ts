@@ -17,6 +17,7 @@ import type {
   ProviderExecutionEvent,
   ProviderExecutionRequest,
   ProviderExecutionRun,
+  ProviderHistoryMessage,
   ProviderInteractionPort,
   ProviderSessionConfig,
   ProviderSessionEvent,
@@ -25,7 +26,7 @@ import {
   isBranchableExecutionSession,
   isSteerableExecutionSession,
 } from '@/core/execution';
-import type { ChatMessage, Conversation } from '@/core/types';
+import type { Conversation } from '@/core/types';
 import { createPiWorkspaceServices } from '@/providers/pi/app/PiWorkspaceServices';
 import {
   PiCommandMetadataProbe,
@@ -1829,7 +1830,7 @@ describe('PiExecutionBackend', () => {
       },
     })));
 
-    const conversationHistory: ChatMessage[] = createConversationHistory('ephemeral prior');
+    const conversationHistory: ProviderHistoryMessage[] = createConversationHistory('ephemeral prior');
     conversationHistory[0].images = [{
       id: 'captured', name: 'captured.png', data: 'aW1hZ2U=',
       mediaType: 'image/png', source: 'paste', size: 5,

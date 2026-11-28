@@ -1,5 +1,5 @@
 import type { ChatMessage, UsageInfo } from '../types';
-import type { ProviderExecutionConfiguration } from './ProviderExecutionRequest';
+import type { ProviderExecutionConfiguration, ProviderHistoryMessage } from './ProviderExecutionRequest';
 import type { ProviderExecutionSession } from './ProviderExecutionSession';
 
 export interface ConversationBranchRequest {
@@ -25,7 +25,7 @@ export interface ConversationBranchState {
 }
 
 export interface BranchableExecutionSession {
-  getConversationBranches(messages?: readonly ChatMessage[]): Promise<ConversationBranchState>;
+  getConversationBranches(messages?: readonly ProviderHistoryMessage[]): Promise<ConversationBranchState>;
   navigateConversationBranch(request: ConversationBranchRequest): Promise<ConversationBranchResult>;
   reconcileConversationBranch(request: ConversationBranchRecoveryRequest): Promise<ConversationBranchResult>;
 }

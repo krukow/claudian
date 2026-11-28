@@ -3,7 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { createHarness, createSubmission } from '@test/helpers/ChatExecutionHarness';
 import { DesktopVault } from '@test/helpers/core/DesktopVault';
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { Notice } from 'obsidian';
 
 import { ConversationRepository } from '@/app/conversations/ConversationRepository';
@@ -17,8 +19,13 @@ import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
 import { ProviderSettingsCoordinator } from '@/core/providers/ProviderSettingsCoordinator';
 import { registerProviderModules } from '@/core/providers/registerProviderModules';
 import { claudeProviderRegistration } from '@/providers/claude/registration';
+import { CopilotExecutionBackend } from '@/providers/copilot/execution/CopilotExecutionBackend';
+import { CopilotExecutionSession } from '@/providers/copilot/execution/CopilotExecutionSession';
 import { copilotProviderRegistration } from '@/providers/copilot/registration';
 import { resolveCopilotHomeDirectory } from '@/providers/copilot/runtime/CopilotRuntimeEnvironment';
+import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
+
+import { FakeCopilotSDKRuntime } from '../../../unit/providers/copilot/sdk/FakeCopilotSDKRuntime';
 
 registerProviderModules([claudeProviderRegistration, copilotProviderRegistration]);
 
@@ -106,6 +113,41 @@ describe('Copilot history after reloading Claudian metadata', () => {
     }
     expect(await readFile(transcriptPath, 'utf8')).toBe(transcript);
     expect(await vault.read(inputsPath)).toBe(inputs);
+  });
+
+  it('keeps restored linked content out of a follow-up provider request without losing native history', async () => {
+    const restored = (await repository.switchTo(id))!;
+    const snapshot = structuredClone(restored.messages);
+    const { host, settings } = await createProviderHostFixture({
+      vault, overrides: { getResolvedProviderCliPath: async () => '/fixture/copilot' },
+    });
+    updateCopilotProviderSettings(settings, {
+      enabled: true, visibleModels: ['gpt-5.3-codex'],
+      discoveredModels: [{ rawId: 'gpt-5.3-codex', displayName: 'Codex', reasoningEfforts: [], supportsReasoning: false, supportsVision: false }],
+    });
+    const runtime = new FakeCopilotSDKRuntime();
+    const backend = new CopilotExecutionBackend(host.getRuntimeHost('copilot'), { runtime });
+    const { coordinator, registry } = createHarness({ workingDirectory: vault.root, resolveBackend: () => backend });
+    const execute = vi.spyOn(CopilotExecutionSession.prototype, 'execute');
+    try {
+      await coordinator.bindConversation({ providerId: restored.providerId, conversationId: id, resumeSeed: { providerSessionId: sessionId } });
+      await coordinator.execute(createSubmission({
+        rawDisplayText: 'Continue.', canonicalText: 'Continue.', context: undefined,
+        configuration: { model: 'copilot/gpt-5.3-codex', systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' } },
+        conversationHistory: restored.messages,
+      }));
+      expect(runtime.lastClient?.lastSession?.prompts).toEqual(['Continue.']);
+      const { displayLinkedContentPath, ...nativePrompt } = snapshot[0];
+      expect(displayLinkedContentPath).toBe('garden.md');
+      const history = execute.mock.calls[0][0].conversationHistory!;
+      expect(history[0]).not.toHaveProperty('displayLinkedContentPath');
+      expect(history).toEqual([nativePrompt, ...snapshot.slice(1)]);
+      expect(restored.messages).toEqual(snapshot);
+    } finally {
+      execute.mockRestore();
+      await coordinator.dispose();
+      await registry.dispose();
+    }
   });
 
   it.each([

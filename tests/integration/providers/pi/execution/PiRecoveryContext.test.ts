@@ -52,8 +52,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
   }, callbacks, ui) });
   const session = backend.createSession({ lifecycle: 'ephemeral', nativePersistence: 'disabled-if-supported', workingDirectory: root,
     interactionPort: { askUserQuestion: vi.fn(), dismissInteraction: vi.fn(), requestApproval: vi.fn() } });
-  const history: ChatMessage[] = [{ id: 'previous', role: 'user', content: 'Refactor this', timestamp: testDate().getTime(),
-    executionInput: { schemaVersion: 1, canonicalText: 'Refactor this', context: previous } }];
+  const history = [{ id: 'previous', role: 'user', content: 'Refactor this', timestamp: testDate().getTime(),
+    executionInput: { schemaVersion: 1, canonicalText: 'Refactor this', context: previous } }] satisfies ChatMessage[];
   try {
     const run = session.execute({ configuration: { model: MODEL, reasoning: null, systemInstructions: { kind: 'explicit', purpose: 'title', instructions: '' } },
       input: [{ type: 'text', text: 'Refactor this' }], context, conversationHistory: history,

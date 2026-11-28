@@ -168,6 +168,19 @@ it('routes ordinary composer input to the selected destination', async () => {
   expect(harness.backend.latest.requests).toHaveLength(2);
 });
 
+it('keeps a historical linked path in the parent display but not in the side chat provider request', async () => {
+  const harness = await createHarness();
+  const [parent] = harness.tab.state.messages;
+  parent.displayLinkedContentPath = 'private/retained.md';
+  const { started } = await startSideChat(harness);
+  const history = harness.backend.latest.requests[0].conversationHistory!;
+  harness.backend.latest.complete();
+  await started;
+  expect(history[0]).not.toHaveProperty('displayLinkedContentPath');
+  expect(history[0].content).toBe(parent.content);
+  expect(parent.displayLinkedContentPath).toBe('private/retained.md');
+});
+
 it('does not launch a side turn stopped while resolving the execution directory', async () => {
   const projection = deferred<string>();
   const resolving = deferred<void>();

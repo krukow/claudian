@@ -27,6 +27,7 @@ import {
   isBranchableExecutionSession,
   isRewindableExecutionSession,
   isSteerableExecutionSession,
+  toProviderHistory,
 } from '@/core/execution';
 import { presentExecutionError } from '@/core/execution/presentExecutionError';
 import type {
@@ -674,7 +675,7 @@ export class ChatExecutionCoordinator {
   async getConversationBranches(messages: readonly ChatMessage[] = []): Promise<ConversationBranchState> {
     const binding = this.#sessionBinding;
     if (!binding || !this.#isBindingCurrent(binding) || !isBranchableExecutionSession(binding.session)) return { branches: {}, userMessageIds: {} };
-    const result = await binding.session.getConversationBranches(messages);
+    const result = await binding.session.getConversationBranches(toProviderHistory(messages));
     return this.#isBindingCurrent(binding) ? result : { branches: {}, userMessageIds: {} };
   }
 
@@ -1263,7 +1264,7 @@ function createExecutionRequest(
       })),
     ],
     context: submission.context,
-    conversationHistory: submission.conversationHistory,
+    conversationHistory: submission.conversationHistory && toProviderHistory(submission.conversationHistory),
     configuration: submission.configuration,
     toolPolicy: submission.toolPolicy,
     signal,
