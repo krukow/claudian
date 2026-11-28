@@ -1,4 +1,4 @@
-// Standalone regression: node --max-old-space-size=64 --require tsx/cjs tests/unit/providers/copilot/history/CopilotHistoryStore.heap.ts
+// Standalone regression: node_modules/.bin/esbuild tests/unit/providers/copilot/history/CopilotHistoryStore.heap.ts --bundle --platform=node --format=cjs | node --max-old-space-size=64
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
@@ -28,7 +28,9 @@ async function main(): Promise<void> {
         + discarded + record('user.message', { content: message }));
       expected.push(message);
     }
-    const messages = await new CopilotHistoryStore().load(sessionId, vault);
+    const history = new CopilotHistoryStore();
+    assert.ok(await history.revision(sessionId, vault));
+    const messages = await history.load(sessionId, vault);
     assert.deepEqual(messages.map(message => message.content), expected);
   } finally {
     await rm(home, { recursive: true, force: true });

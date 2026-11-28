@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
-import type { ProviderInteractionPort } from '../../../core/execution';
-import type { ProviderToolPolicy } from '../../../core/execution';
+import type { ProviderApprovalChoice, ProviderInteractionPort, ProviderToolPolicy } from '../../../core/execution';
+import { resolveApprovalChoice } from '../../../core/execution/ProviderInteractionPort';
+import { t } from '../../../i18n/i18n';
+import type { CopilotPermissionMode } from '../config';
 import type {
   CopilotSdkPermissionPrompt,
   CopilotSdkPermissionRequest,
@@ -9,7 +11,6 @@ import type {
   CopilotSdkUserInputRequest,
   CopilotSdkUserInputResponse,
 } from '../sdk/CopilotSdkPort';
-import type { CopilotPermissionMode } from '../settings';
 import { COPILOT_READ_ONLY_PERMISSION_KINDS } from './CopilotBuiltinTools';
 
 export interface CopilotInteractionHandlerOptions {
@@ -74,18 +75,19 @@ export class CopilotInteractionHandler {
     }
 
     const policy = this.options.getToolPolicy();
-    if (policy && isBlockedByToolPolicy(policy, request.kind)) {
+    if (!policy || isBlockedByToolPolicy(policy, request.kind)) {
       return {
         kind: 'reject',
-        feedback: `Blocked by the current Claudian tool policy (${policy.kind}).`,
+        feedback: `Blocked by the current Claudian tool policy (${policy?.kind ?? 'unknown'}).`,
       };
     }
 
+    const humanOnce = request.managedApprovalRequired === true || prompt?.managedApprovalRequired === true
+      || ('requestSandboxBypass' in request && request.requestSandboxBypass === true);
     if (
       this.options.getPermissionMode?.() === 'judge'
-      && (policy?.kind === 'provider-default' || policy?.kind === 'unrestricted')
-      && request.managedApprovalRequired !== true
-      && prompt?.managedApprovalRequired !== true
+      && policy.kind === 'provider-default'
+      && !humanOnce
       && prompt?.autoApproval?.recommendation === 'approve'
     ) {
       return { kind: 'approve-once' };
@@ -94,10 +96,27 @@ export class CopilotInteractionHandler {
     const signal = prompt?.signal
       ? AbortSignal.any([active.signal, prompt.signal])
       : active.signal;
+    const choices: ProviderApprovalChoice<CopilotSdkPermissionResult>[] = [
+      {
+        option: { value: 'reject', decision: 'deny', label: t('chat.approval.deny') },
+        reply: { kind: 'reject', feedback: 'Denied by the user.' },
+      },
+      {
+        option: { value: 'approve-once', decision: 'allow', label: t('chat.approval.allowOnce') },
+        reply: { kind: 'approve-once', approvedInteractively: true },
+      },
+    ];
+    const standing = !humanOnce && prompt?.canOfferSessionApproval !== false && sessionApproval(request);
+    if (standing) choices.push({
+      option: { value: standing.kind, decision: 'allow-always', label: t('chat.approval.allowForSession') },
+      reply: standing,
+    });
+    const interactionId = randomUUID();
     const response = await this.options.interactionPort.requestApproval({
+      decisionOptions: choices.map(choice => choice.option),
       description: describePermission(request),
       input: toRecord(request),
-      interactionId: randomUUID(),
+      interactionId,
       kind: 'approval',
       nativeContext: request,
       sessionInstanceId: this.options.sessionInstanceId,
@@ -106,20 +125,13 @@ export class CopilotInteractionHandler {
     }, signal);
 
     const current = this.options.getActiveTurn(sessionToken);
-    if (signal.aborted || current?.turnId !== active.turnId || current.signal !== active.signal) {
+    if (response.interactionId !== interactionId || signal.aborted || current?.turnId !== active.turnId || current.signal !== active.signal) {
       return { kind: 'reject', feedback: 'The Copilot turn is no longer accepting approvals.' };
     }
 
-    switch (response.decision) {
-      case 'allow':
-        return { kind: 'approve-once', approvedInteractively: true };
-      case 'allow-always':
-        return { kind: 'approve-for-session' };
-      case 'cancel':
-        return { kind: 'reject', feedback: 'Cancelled by the user.' };
-      default:
-        return { kind: 'reject', feedback: 'Denied by the user.' };
-    }
+    return resolveApprovalChoice(choices, response.value) ?? {
+      kind: 'reject', feedback: response.value === null ? 'Cancelled by the user.' : 'Denied by the user.',
+    };
   }
 
   private async handleUserInputRequest(
@@ -127,11 +139,12 @@ export class CopilotInteractionHandler {
     request: CopilotSdkUserInputRequest,
   ): Promise<CopilotSdkUserInputResponse> {
     const active = this.options.getActiveTurn(sessionToken);
-    if (!active) {
+    if (!active || active.signal.aborted) {
       return { answer: '', wasFreeform: true };
     }
 
     const choices = request.choices ?? [];
+    const interactionId = randomUUID();
     const response = await this.options.interactionPort.askUserQuestion({
       input: {
         questions: [{
@@ -142,13 +155,17 @@ export class CopilotInteractionHandler {
           question: request.question,
         }],
       },
-      interactionId: randomUUID(),
+      interactionId,
       kind: 'question',
       nativeContext: request,
       sessionInstanceId: this.options.sessionInstanceId,
       turnId: active.turnId,
     }, active.signal);
 
+    const current = this.options.getActiveTurn(sessionToken);
+    if (response.interactionId !== interactionId || active.signal.aborted || current?.turnId !== active.turnId || current.signal !== active.signal) {
+      return { answer: '', wasFreeform: true };
+    }
     const answered = response.answers?.[request.question];
     const answer = Array.isArray(answered) ? answered[0] ?? '' : answered ?? '';
     return { answer, wasFreeform: !choices.includes(answer) };
@@ -160,10 +177,31 @@ export class CopilotInteractionHandler {
  * defines, and every kind a later release adds, is rejected without reaching the user.
  */
 function isBlockedByToolPolicy(policy: ProviderToolPolicy, kind: string): boolean {
-  if (policy.kind === 'passive') {
-    return true;
+  return policy.kind !== 'provider-default'
+    && (policy.kind !== 'read-only' || !COPILOT_READ_ONLY_PERMISSION_KINDS.has(kind));
+}
+
+function sessionApproval(request: CopilotSdkPermissionRequest): Extract<CopilotSdkPermissionResult, { kind: 'approve-for-session' }> | null {
+  const kind = 'approve-for-session' as const;
+  switch (request.kind) {
+    case 'shell': {
+      if (request.canOfferSessionApproval !== true || !request.commands?.length) return null;
+      const commandIdentifiers = request.commands.map(command => command.identifier);
+      return { kind, approval: { kind: 'commands', commandIdentifiers } };
+    }
+    case 'write':
+      return request.canOfferSessionApproval === true ? { kind, approval: { kind: 'write' } } : null;
+    case 'read':
+      return { kind, approval: { kind: 'read' } };
+    case 'url':
+      return { kind };
+    case 'mcp':
+      return request.serverName && request.toolName
+        ? { kind, approval: { kind: 'mcp', serverName: request.serverName, toolName: request.toolName } }
+        : null;
+    default:
+      return null;
   }
-  return policy.kind === 'read-only' && !COPILOT_READ_ONLY_PERMISSION_KINDS.has(kind);
 }
 
 function describePermission(request: CopilotSdkPermissionRequest): string {

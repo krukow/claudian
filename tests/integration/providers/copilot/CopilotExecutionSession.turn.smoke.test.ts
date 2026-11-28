@@ -1,11 +1,14 @@
+// @test-ci {"native":true,"inputs":["tests/fixtures/copilot/protocol4-cli.js"]}
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 
 import type {
   ProviderExecutionEvent,
   ProviderInteractionPort,
 } from '@/core/execution';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
 import { CopilotExecutionBackend } from '@/providers/copilot/execution/CopilotExecutionBackend';
 import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
 import type {
@@ -44,9 +47,48 @@ const signedInHome = process.env.CLAUDIAN_COPILOT_KEYCHAIN_SMOKE_HOME?.trim();
  */
 const describeWhenSignedIn = signedInHome ? describe : describe.skip;
 
-describeWhenSignedIn('Copilot turn against the installed CLI', () => {
-  jest.setTimeout(300_000);
+it('completes a protocol turn and reports a peer that does not support graceful shutdown', async () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'copilot-turn-fixture-'));
+  try {
+    for (const key of ['HOME', 'LOCALAPPDATA', 'XDG_STATE_HOME']) vi.stubEnv(key, home);
+    const { host, settings, vault } = await createProviderHostFixture({
+      overrides: { getResolvedProviderCliPath: async () => path.resolve(__dirname, '../../../fixtures/copilot/protocol4-cli.js') },
+    });
+    updateCopilotProviderSettings(settings, {
+      discoveredModels: [{ displayName: 'Fixture', rawId: 'fixture', reasoningEfforts: [], supportsReasoning: false, supportsVision: false }],
+      enabled: true, visibleModels: ['fixture'],
+    });
+    const questions: unknown[] = [];
+    const session = new CopilotExecutionBackend(host.getRuntimeHost('copilot')).createSession({
+      lifecycle: 'ephemeral', nativePersistence: 'disabled-if-supported', workingDirectory: vault.root,
+      interactionPort: {
+        ...refusingInteractionPort(),
+        askUserQuestion: async request => {
+          questions.push(request.input);
+          return { interactionId: request.interactionId, answers: { 'Continue the fixture turn?': 'yes' } };
+        },
+      },
+    });
+    try {
+      const events: ProviderExecutionEvent[] = [];
+      const run = session.execute({
+        input: [{ type: 'text', text: 'Complete the fixture turn.' }],
+        configuration: { model: 'copilot/fixture', systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' } },
+        signal: new AbortController().signal, toolPolicy: { kind: 'passive' },
+      });
+      for await (const event of run.events) events.push(event);
+      expect(questions).toMatchObject([{ questions: [{ question: 'Continue the fixture turn?' }] }]);
+      expect(events.at(-1)).toMatchObject({ type: 'turn_completed', reason: 'completed' });
+    } finally {
+      await expect(session.dispose()).rejects.toThrow('Unhandled method runtime.shutdown');
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(home, { force: true, recursive: true });
+  }
+});
 
+describeWhenSignedIn('Copilot turn against the installed CLI', () => {
   let vaultPath = '';
 
   beforeAll(() => {
@@ -73,15 +115,19 @@ describeWhenSignedIn('Copilot turn against the installed CLI', () => {
     }
 
     const model = await discoverSmokeModel(cliPath);
-    const backend = new CopilotExecutionBackend(
-      createHost(vaultPath, model),
-      { runtime: runtimeWithSignedInHome() },
-    );
+    const { host, settings } = await createProviderHostFixture({
+      overrides: { workingDirectory: vaultPath, getResolvedProviderCliPath: async () => cliPath },
+    });
+    updateCopilotProviderSettings(settings, {
+      discoveredModels: [{ displayName: model, rawId: model, reasoningEfforts: [], supportsReasoning: false, supportsVision: false }],
+      enabled: true, visibleModels: [model],
+    });
+    const backend = new CopilotExecutionBackend(host.getRuntimeHost('copilot'), { runtime: runtimeWithSignedInHome() });
     const session = backend.createSession({
       interactionPort: refusingInteractionPort(),
       lifecycle: 'ephemeral',
       nativePersistence: 'disabled-if-supported',
-      vaultWorkingDirectory: vaultPath,
+      workingDirectory: vaultPath,
     });
 
     try {
@@ -92,6 +138,7 @@ describeWhenSignedIn('Copilot turn against the installed CLI', () => {
           systemInstructions: {
             instructions: 'Answer with one word and call no tools.',
             kind: 'explicit',
+            purpose: 'inline-edit',
           },
         },
         input: [{ text: 'Reply with the single word READY.', type: 'text' }],
@@ -114,7 +161,7 @@ describeWhenSignedIn('Copilot turn against the installed CLI', () => {
     } finally {
       await session.dispose();
     }
-  });
+  }, 300_000);
 });
 
 async function discoverSmokeModel(cliPath: string): Promise<string> {
@@ -155,40 +202,13 @@ function runtimeWithSignedInHome(): CopilotSdkRuntime {
   };
 }
 
-function createHost(vaultWorkingDirectory: string, model: string): ProviderHost {
-  const settings: Record<string, unknown> = {};
-  updateCopilotProviderSettings(settings, {
-    discoveredModels: [{
-      displayName: model,
-      rawId: model,
-      reasoningEfforts: [],
-      supportsReasoning: false,
-      supportsVision: false,
-    }],
-    enabled: true,
-    visibleModels: [model],
-  });
-
-  return {
-    app: { vault: { adapter: { basePath: vaultWorkingDirectory } } },
-    getResolvedProviderCliPath: async () => (
-      new CopilotCliResolver().resolve(undefined, '', '')
-    ),
-    settings,
-  } as unknown as ProviderHost;
-}
-
 /** A passive turn asks for nothing, so every interaction that arrives is refused. */
 function refusingInteractionPort(): ProviderInteractionPort {
   return {
     askUserQuestion: async request => ({ answers: {}, interactionId: request.interactionId }),
     dismissInteraction: () => {},
     requestApproval: async request => ({
-      decision: 'deny',
-      interactionId: request.interactionId,
-    }),
-    requestPlanDecision: async request => ({
-      decision: null,
+      value: 'reject',
       interactionId: request.interactionId,
     }),
   };

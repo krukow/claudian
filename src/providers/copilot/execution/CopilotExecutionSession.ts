@@ -1,21 +1,20 @@
 import { randomUUID } from 'node:crypto';
 
 import type {
-  ProviderExecutionEvent,
   ProviderExecutionRequest,
   ProviderExecutionRun,
   ProviderExecutionSession,
-  ProviderRequestedEventScope,
   ProviderSessionConfig,
   ProviderSessionEvent,
   ProviderSessionSnapshot,
   ProviderSessionStatus,
 } from '../../../core/execution';
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
+import { RequestedRunChannel } from '../../../core/execution/RequestedRunChannel';
+import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
+import { type CopilotPermissionMode, getEnabledCopilotModels, readCopilotConfig } from '../config';
 import type { CopilotReasoningEffort } from '../models';
 import {
   decodeCopilotModelId,
-  encodeCopilotModelId,
   isCopilotReasoningEffort,
 } from '../models';
 import { getCopilotHostResources } from '../resources/CopilotHostResources';
@@ -41,20 +40,12 @@ import type {
   CopilotSdkSessionConfig,
   CopilotSdkSessionResources,
 } from '../sdk/CopilotSdkPort';
-import {
-  type CopilotPermissionMode,
-  getCopilotPermissionMode,
-  getCopilotProviderSettings,
-  getEnabledCopilotModels,
-} from '../settings';
 import { CopilotEventNormalizer } from './CopilotEventNormalizer';
-import type { CopilotExecutionEventDraft } from './CopilotExecutionEventDraft';
 import { CopilotInteractionHandler } from './CopilotInteractionHandler';
 import {
   allowsCopilotResources,
   decodeSkillCommandInput,
   describeUnsupportedInput,
-  encodeAdditionalDirectories,
   encodeCopilotPermissionMode,
   encodeCopilotResourceDigest,
   encodePrompt,
@@ -65,91 +56,18 @@ import {
 } from './CopilotRequestEncoder';
 import { buildCopilotUsageInfo } from './CopilotUsageBuilder';
 
-class ExecutionEventQueue implements AsyncIterable<ProviderExecutionEvent> {
-  private closed = false;
-  private readonly items: ProviderExecutionEvent[] = [];
-  private readonly waiters: Array<(result: IteratorResult<ProviderExecutionEvent>) => void> = [];
-
-  constructor(private readonly onReturn: () => void) {}
-
-  push(event: ProviderExecutionEvent): void {
-    if (this.closed) return;
-    const waiter = this.waiters.shift();
-    if (waiter) waiter({ done: false, value: event });
-    else this.items.push(event);
-  }
-
-  close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    while (this.waiters.length > 0) {
-      this.waiters.shift()?.({ done: true, value: undefined });
-    }
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<ProviderExecutionEvent> {
-    return {
-      next: async () => {
-        const item = this.items.shift();
-        if (item) return { done: false, value: item };
-        if (this.closed) return { done: true, value: undefined };
-        return new Promise(resolve => this.waiters.push(resolve));
-      },
-      return: async () => {
-        this.onReturn();
-        this.close();
-        return { done: true, value: undefined };
-      },
-    };
-  }
-}
-
-class CopilotExecutionRunState implements ProviderExecutionRun {
-  readonly events: AsyncIterable<ProviderExecutionEvent>;
-  private readonly queue: ExecutionEventQueue;
-  private terminal = false;
-
-  constructor(
-    readonly executionId: string,
-    readonly turnId: string,
-    private readonly cancelCallback: () => void,
-  ) {
-    this.queue = new ExecutionEventQueue(cancelCallback);
-    this.events = this.queue;
-  }
-
-  cancel(): void {
-    this.cancelCallback();
-  }
-
-  emit(event: ProviderExecutionEvent): void {
-    if (!this.terminal) this.queue.push(event);
-  }
-
-  finish(event: ProviderExecutionEvent): void {
-    if (this.terminal) return;
-    this.terminal = true;
-    this.queue.push(event);
-    this.queue.close();
-  }
-
-  get isTerminal(): boolean {
-    return this.terminal;
-  }
-}
-
 interface ActiveExecution {
   readonly abortController: AbortController;
   /** The cancellation in progress, so a later caller joins it rather than starting one. */
   cancellation: Promise<void> | null;
   cancelled: boolean;
+  readonly model: string | undefined;
   readonly normalizer: CopilotEventNormalizer;
   readonly permissionMode: CopilotPermissionMode;
   readonly request: ProviderExecutionRequest;
   /** What the turn's selected resources could not resolve to, reported on the turn. */
   resourceProblems: readonly string[];
-  readonly run: CopilotExecutionRunState;
-  sequence: number;
+  readonly run: RequestedRunChannel;
   /** Whether this turn's session loaded skills, and so can answer a slash command. */
   skillsEnabled: boolean;
 }
@@ -221,7 +139,7 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
   private snapshot: ProviderSessionSnapshot;
 
   constructor(
-    private readonly host: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     private readonly config: ProviderSessionConfig,
     private readonly options: CopilotExecutionSessionOptions,
   ) {
@@ -240,52 +158,42 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     });
   }
 
-  execute(incomingRequest: ProviderExecutionRequest): ProviderExecutionRun {
+  execute(request: ProviderExecutionRequest): ProviderExecutionRun {
     if (this.disposed) throw new Error('Copilot execution session is disposed.');
     if (this.active) throw new Error('Copilot execution session is already executing.');
 
-    const request = this.resolveRequestModel(incomingRequest);
-    const run = new CopilotExecutionRunState(
-      randomUUID(),
-      randomUUID(),
-      () => { void this.cancelRun(run); },
-    );
+    const settings = readCopilotConfig(this.host.config);
+    const models = settings.enabled ? getEnabledCopilotModels(settings) : [];
+    const selection = request.configuration.model?.trim();
+    const rawId = selection ? decodeCopilotModelId(selection) : null;
+    const model = selection ? models.find(candidate => candidate.rawId === rawId) : models[0];
+    const run = new RequestedRunChannel({
+      sessionInstanceId: this.sessionInstanceId,
+      onCancel: () => { void this.cancelRun(run); },
+    });
     const active: ActiveExecution = {
       abortController: new AbortController(),
       cancellation: null,
       cancelled: false,
+      model: model?.rawId,
       normalizer: new CopilotEventNormalizer({
-        buildUsage: data => buildCopilotUsageInfo(data, {
-          customContextLimits: readCustomContextLimits(this.host.settings),
-          discoveredModels: getCopilotProviderSettings(this.host.settings).discoveredModels,
-          selectedModelId: request.configuration.model ?? '',
-        }),
-        nextScope: () => this.nextScope(active),
+        buildUsage: data => buildCopilotUsageInfo(data, model?.contextWindow),
       }),
       permissionMode: encodeCopilotPermissionMode(
         this.config.lifecycle,
         request.toolPolicy,
-        getCopilotPermissionMode(this.host.settings),
+        settings.permissionModesByHost[this.host.storage.installationKey] ?? 'ask',
       ),
       request,
       resourceProblems: [],
       run,
-      sequence: 0,
       skillsEnabled: false,
     };
     this.active = active;
     this.updateSnapshot('executing');
 
-    const onAbort = (): void => { void this.cancelRun(run); };
-    request.signal.addEventListener('abort', onAbort, { once: true });
-    if (request.signal.aborted) {
-      request.signal.removeEventListener('abort', onAbort);
-      onAbort();
-    } else {
-      void this.performExecution(active).finally(() => {
-        request.signal.removeEventListener('abort', onAbort);
-      });
-    }
+    run.attachAbortSignal(request.signal);
+    if (!active.cancelled) void this.performExecution(active);
     return run;
   }
 
@@ -349,24 +257,26 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
         return;
       }
 
-      active.run.emit(this.event(active, { accepted: true, type: 'turn_started' }));
+      active.run.emit({ accepted: true, type: 'turn_started' });
       if (prompt) {
-        active.run.emit(this.event(active, { content: prompt, type: 'user_message_started' }));
+        active.run.emit({
+          content: prompt, inputId: active.request.inputId, type: 'user_message_started',
+        });
       }
       const unsupportedInput = describeUnsupportedInput(active.request);
       if (unsupportedInput) {
-        active.run.emit(this.event(active, {
+        active.run.emit({
           level: 'warning',
           message: unsupportedInput,
           type: 'notice',
-        }));
+        });
       }
       for (const problem of [...active.resourceProblems, ...session.resourceDiagnostics]) {
-        active.run.emit(this.event(active, {
+        active.run.emit({
           level: 'warning',
           message: problem,
           type: 'notice',
-        }));
+        });
       }
 
       const submission = await this.resolveSubmission(active, session, prompt);
@@ -374,11 +284,11 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
         return;
       }
       if (submission.notice) {
-        active.run.emit(this.event(active, {
+        active.run.emit({
           level: 'info',
           message: submission.notice,
           type: 'notice',
-        }));
+        });
       }
       if (submission.kind === 'send') {
         await session.send(submission.prompt);
@@ -386,7 +296,7 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
       if (active.cancelled) {
         return;
       }
-      active.run.finish(this.event(active, { reason: 'completed', type: 'turn_completed' }));
+      active.run.finish({ reason: 'completed', type: 'turn_completed' });
     } catch (error) {
       if (active.cancelled) {
         return;
@@ -470,23 +380,6 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     this.updateSnapshot('idle');
   }
 
-  private resolveRequestModel(request: ProviderExecutionRequest): ProviderExecutionRequest {
-    if (request.configuration.model?.trim()) {
-      return request;
-    }
-    const [model] = getEnabledCopilotModels(getCopilotProviderSettings(this.host.settings));
-    if (!model) {
-      return request;
-    }
-    return {
-      ...request,
-      configuration: {
-        ...request.configuration,
-        model: encodeCopilotModelId(model.rawId),
-      },
-    };
-  }
-
   /**
    * Returns a live SDK session for the request, recycling the current one only when the
    * client identity and the session's own bound inputs are unchanged. Model and reasoning
@@ -498,7 +391,7 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
    */
   private async ensureSdkSession(active: ActiveExecution): Promise<CopilotSdkSession> {
     const request = active.request;
-    const model = decodeCopilotModelId(request.configuration.model ?? '');
+    const model = active.model;
     if (!model) {
       throw copilotConfigurationError(
         'Select an enabled Copilot model before starting a turn.',
@@ -506,7 +399,7 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     }
 
     const identity = await this.options.clientFactory.resolveIdentity(
-      this.config.vaultWorkingDirectory,
+      this.config.workingDirectory,
     );
     this.assertRunOwnsNative(active);
 
@@ -545,20 +438,13 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     }
 
     const toolSelection = encodeToolSelection(request.toolPolicy);
-    const additionalDirectories = encodeAdditionalDirectories(request);
-    const systemMessage = encodeSystemMessage(request, {
-      customPrompt: readString(this.host.settings.systemPrompt),
-      mediaFolder: readString(this.host.settings.mediaFolder),
-      userName: readString(this.host.settings.userName),
-      vaultPath: this.config.vaultWorkingDirectory,
-    });
+    const systemMessage = encodeSystemMessage(request);
     const identityKey = encodeSessionIdentity({
-      additionalDirectories,
       permissionMode: active.permissionMode,
       ...(resources ? { resources } : {}),
       systemMessage,
       toolSelection,
-      workingDirectory: this.config.vaultWorkingDirectory,
+      workingDirectory: this.config.workingDirectory,
     });
     const reasoningEffort = encodeReasoningEffort(request, isCopilotReasoningEffort);
 
@@ -574,7 +460,6 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     const liveToken = {};
     const interactions = this.interactionHandler.bind(liveToken);
     const sessionConfig: CopilotSdkSessionConfig = {
-      ...(additionalDirectories.length > 0 ? { additionalDirectories } : {}),
       ...(toolSelection.excludedTools ? { excludedTools: toolSelection.excludedTools } : {}),
       ...(reasoningEffort ? { reasoningEffort } : {}),
       availableTools: toolSelection.availableTools,
@@ -588,7 +473,7 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
       permissionMode: active.permissionMode,
       ...(resources ? { resources } : {}),
       systemMessage,
-      workingDirectory: this.config.vaultWorkingDirectory,
+      workingDirectory: this.config.workingDirectory,
     };
 
     /**
@@ -669,8 +554,8 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
       return null;
     }
     const resolution = await resolveCopilotSelectedResources(
-      getCopilotHostResources(this.host.settings),
-      this.config.vaultWorkingDirectory,
+      getCopilotHostResources(this.host.config, this.host.storage.installationKey),
+      this.config.workingDirectory,
     );
     active.resourceProblems = resolution.problems;
     active.skillsEnabled = (resolution.resources?.skillDirectories.length ?? 0) > 0;
@@ -789,7 +674,7 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
    * disposal, join the flight already in progress rather than aborting a turn that is
    * already being stopped and ending its run a second time.
    */
-  private cancelRun(run: CopilotExecutionRunState): Promise<void> {
+  private cancelRun(run: RequestedRunChannel): Promise<void> {
     const active = this.active;
     if (!active || active.run !== run) {
       return Promise.resolve();
@@ -800,17 +685,14 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     active.cancelled = true;
     active.abortController.abort();
     active.cancellation = this.trackLifecycleFlight(
-      this.finishCancellation(active, run),
+      this.finishCancellation(active),
     );
     return active.cancellation;
   }
 
-  private async finishCancellation(
-    active: ActiveExecution,
-    run: CopilotExecutionRunState,
-  ): Promise<void> {
+  private async finishCancellation(active: ActiveExecution): Promise<void> {
     await this.abortNativeTurn();
-    run.finish(this.event(active, { reason: 'cancelled', type: 'cancelled' }));
+    active.run.finish({ reason: 'cancelled', type: 'cancelled' });
     if (this.active === active) {
       this.active = null;
       this.settleToIdle();
@@ -908,22 +790,18 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
 
   private failRun(active: ActiveExecution, error: CopilotRuntimeError): void {
     if (error.category === 'provider-session-missing') {
-      this.providerSessionId = undefined;
       this.invalidate({
         message: error.message,
         reason: 'provider-session-missing',
         recoverable: true,
       });
     }
-    active.run.finish(this.event(active, {
+    active.run.finish({
       category: error.category,
       message: error.message,
-      ...(error.missingProviderSessionId
-        ? { missingProviderSessionId: error.missingProviderSessionId }
-        : {}),
       recoverable: error.recoverable,
       type: 'execution_error',
-    }));
+    });
   }
 
   /** Ephemeral sessions leave no native trace behind once the lease ends. */
@@ -1147,23 +1025,6 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
     }
   }
 
-  private nextScope(active: ActiveExecution): ProviderRequestedEventScope {
-    return {
-      executionId: active.run.executionId,
-      kind: 'requested',
-      sequence: ++active.sequence,
-      sessionInstanceId: this.sessionInstanceId,
-      turnId: active.run.turnId,
-    };
-  }
-
-  private event(
-    active: ActiveExecution,
-    event: CopilotExecutionEventDraft,
-  ): ProviderExecutionEvent {
-    return { ...event, scope: this.nextScope(active) };
-  }
-
   private updateSnapshot(status: Exclude<ProviderSessionStatus, 'invalidated'>): void {
     if (this.snapshot.status === 'disposed' && status !== 'disposed') {
       return;
@@ -1201,10 +1062,10 @@ export class CopilotExecutionSession implements ProviderExecutionSession {
   private publishSnapshot(): void {
     const active = this.active;
     if (active && !active.run.isTerminal) {
-      active.run.emit(this.event(active, {
+      active.run.emit({
         snapshot: this.snapshot,
         type: 'session_state_changed',
-      }));
+      });
       return;
     }
 
@@ -1255,24 +1116,4 @@ function cleanupFailureError(
     }`,
     { cause: failures.length === 1 ? failures[0] : new AggregateError([...failures]) },
   );
-}
-
-function readString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
-}
-
-function readCustomContextLimits(
-  settings: Record<string, unknown>,
-): Record<string, number> {
-  const limits = settings.customContextLimits;
-  if (!limits || typeof limits !== 'object' || Array.isArray(limits)) {
-    return {};
-  }
-  const normalized: Record<string, number> = {};
-  for (const [key, value] of Object.entries(limits as Record<string, unknown>)) {
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-      normalized[key] = value;
-    }
-  }
-  return normalized;
 }

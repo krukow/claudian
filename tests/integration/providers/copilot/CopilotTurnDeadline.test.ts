@@ -1,3 +1,4 @@
+// @test-ci {"native":true,"inputs":["tests/fixtures/copilot/protocol4-cli.js"]}
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -35,18 +36,18 @@ it.each<[ProviderSessionLifecycle, string, number, unknown]>([
       },
     });
     // Cross several SDK long-timer chunks without faking the fixture CLI's stdio.
-    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate'] });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     let finished = false;
     const result = session.send(prompt).then(() => 'completed', (error: unknown) => error)
       .finally(() => { finished = true; });
     await asked.promise;
-    await jest.advanceTimersByTimeAsync(elapsedMs);
+    await vi.advanceTimersByTimeAsync(elapsedMs);
     expect(finished).toBe(lifecycle === 'ephemeral');
     answer.resolve();
     expect(await result).toEqual(expected);
   } finally {
     answer.resolve();
-    jest.useRealTimers();
+    vi.useRealTimers();
     try { await client?.forceStop(); } finally { await rm(home, { force: true, recursive: true }); }
   }
 });

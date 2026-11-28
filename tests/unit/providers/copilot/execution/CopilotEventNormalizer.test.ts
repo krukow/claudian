@@ -1,21 +1,10 @@
-import type { ProviderRequestedEventScope } from '@/core/execution';
 import { CopilotEventNormalizer } from '@/providers/copilot/execution/CopilotEventNormalizer';
 import type { CopilotSdkEvent } from '@/providers/copilot/sdk/CopilotSdkPort';
 
 function createNormalizer(
   buildUsage: CopilotEventNormalizerOptionsUsage = () => null,
 ): CopilotEventNormalizer {
-  let sequence = 0;
-  return new CopilotEventNormalizer({
-    buildUsage,
-    nextScope: (): ProviderRequestedEventScope => ({
-      executionId: 'execution-1',
-      kind: 'requested',
-      sequence: ++sequence,
-      sessionInstanceId: 'session-instance-1',
-      turnId: 'turn-1',
-    }),
-  });
+  return new CopilotEventNormalizer({ buildUsage });
 }
 
 type CopilotEventNormalizerOptionsUsage = ConstructorParameters<
@@ -80,17 +69,6 @@ describe('CopilotEventNormalizer assistant text', () => {
     expect(events[1]).toMatchObject({ text: 'Complete answer' });
   });
 
-  it('stamps an increasing sequence on every event', () => {
-    const normalizer = createNormalizer();
-
-    const events = normalizer.normalize(sdkEvent('assistant.message_delta', {
-      deltaContent: 'Hi',
-      messageId: 'message-1',
-    }));
-
-    expect(events.map(event => event.scope.sequence)).toEqual([1, 2]);
-    expect(events[0].scope).toMatchObject({ kind: 'requested', turnId: 'turn-1' });
-  });
 });
 
 describe('CopilotEventNormalizer reasoning', () => {

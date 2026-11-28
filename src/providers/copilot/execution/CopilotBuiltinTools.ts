@@ -54,16 +54,6 @@ export const COPILOT_BUILTIN_TOOL_CATALOG: readonly string[] = [
   ...COPILOT_UNSUPPORTED_BUILTIN_TOOLS,
 ].sort();
 
-/**
- * The builtins a policy may name. It is the captured catalog without the families
- * Claudian renders nothing for, so an allow-list is answered from what the CLI actually
- * offered rather than from whatever names a caller passed in.
- */
-export const COPILOT_ALLOWABLE_BUILTIN_TOOLS: ReadonlySet<string> = new Set([
-  ...COPILOT_READ_ONLY_BUILTIN_TOOLS,
-  ...COPILOT_MUTATING_BUILTIN_TOOLS,
-]);
-
 /** Source-qualified filter patterns, so a same-named MCP or custom tool never matches. */
 export const COPILOT_READ_ONLY_TOOL_FILTERS: readonly string[] =
   COPILOT_READ_ONLY_BUILTIN_TOOLS.map(name => `builtin:${name}`);

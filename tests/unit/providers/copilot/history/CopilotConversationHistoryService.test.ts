@@ -1,34 +1,27 @@
+// @test-ci {"inputs":["tests/fixtures/copilot/history*.jsonl"]}
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import type { ProviderConversationHistoryService } from '@/core/providers/types';
-import type { Conversation } from '@/core/types';
+import type { ProviderConversationHistoryService, ProviderHistoryState } from '@/core/providers/types';
 import { CopilotConversationHistoryService } from '@/providers/copilot/history/CopilotConversationHistoryService';
 import { resolveCopilotHomeDirectory } from '@/providers/copilot/runtime/CopilotRuntimeEnvironment';
 
-function createConversation(overrides: Partial<Conversation> = {}): Conversation {
+function createConversation(overrides: Partial<ProviderHistoryState> = {}): ProviderHistoryState {
   return {
-    createdAt: 0,
-    id: 'conversation-1',
-    lastActivityAt: 0,
     messages: [],
-    providerId: 'copilot',
     sessionId: 'copilot-session-1',
-    title: 'Conversation',
     ...overrides,
-  } as Conversation;
+  };
 }
 
 describe('CopilotConversationHistoryService', () => {
   const service = new CopilotConversationHistoryService();
 
-  it('resolves the native session reference for Copilot conversations only', () => {
+  it('resolves the native session reference from provider-scoped history input', () => {
     expect(service.resolveSessionIdForConversation(createConversation()))
       .toBe('copilot-session-1');
-    expect(service.resolveSessionIdForConversation(createConversation({ providerId: 'grok' })))
-      .toBeNull();
     expect(service.resolveSessionIdForConversation(createConversation({ sessionId: null })))
       .toBeNull();
     expect(service.resolveSessionIdForConversation(null)).toBeNull();
@@ -43,47 +36,6 @@ describe('CopilotConversationHistoryService', () => {
     await expect(service.getConversationSessionAvailability(
       createConversation({ sessionId: null }),
     )).resolves.toBe('missing');
-  });
-
-  it('resets rather than deletes when the runtime lost the session', async () => {
-    const conversation = createConversation();
-
-    await expect(service.resolveMissingConversationSession(
-      conversation,
-      '/vault',
-      'copilot-session-1',
-    )).resolves.toBe('reset');
-    expect(conversation.sessionId).toBeNull();
-  });
-
-  /**
-   * The runtime reports which session it lost. A report naming a session the conversation
-   * no longer refers to is stale — it arrived after the conversation moved on — so the
-   * reference it does hold is left alone.
-   */
-  it.each<[string, string | undefined, string | null]>([
-    ['the report names another session', 'copilot-session-old', 'copilot-session-1'],
-    ['no session was reported', undefined, 'copilot-session-1'],
-  ])('preserves the reference when %s', async (_label, missingId, expected) => {
-    const conversation = createConversation();
-
-    await expect(service.resolveMissingConversationSession(
-      conversation,
-      '/vault',
-      missingId,
-    )).resolves.toBe('preserve');
-    expect(conversation.sessionId).toBe(expected);
-  });
-
-  it('preserves a conversation that refers to no native session', async () => {
-    const conversation = createConversation({ sessionId: null });
-
-    await expect(service.resolveMissingConversationSession(
-      conversation,
-      '/vault',
-      'copilot-session-1',
-    )).resolves.toBe('preserve');
-    expect(conversation.sessionId).toBeNull();
   });
 
   it('advertises no fork support, matching the capability contract', () => {
@@ -110,12 +62,7 @@ describe('Copilot transcript restoration', () => {
 
   beforeEach(async () => {
     directory = await mkdtemp(path.join(os.tmpdir(), 'claudian-copilot-history-'));
-    jest.replaceProperty(process, 'env', {
-      ...process.env,
-      HOME: directory,
-      LOCALAPPDATA: directory,
-      XDG_STATE_HOME: directory,
-    });
+    for (const key of ['HOME', 'LOCALAPPDATA', 'XDG_STATE_HOME']) vi.stubEnv(key, directory);
     vaultPath = path.join(directory, 'vault');
     transcriptPath = path.join(
       resolveCopilotHomeDirectory(vaultPath),
@@ -133,16 +80,16 @@ describe('Copilot transcript restoration', () => {
   });
 
   afterEach(async () => {
-    jest.restoreAllMocks();
+    vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
   });
 
   it('restores a metadata-only conversation from its vault-owned native transcript without changing it', async () => {
     const conversation = createConversation();
 
-    await service.hydrateConversationHistory(conversation, vaultPath);
+    const update = await service.hydrateConversationHistory(conversation, vaultPath);
 
-    expect(conversation.messages).toMatchObject([
+    expect(update.messages).toMatchObject([
       {
         role: 'user',
         content: 'Summarize this note.',
@@ -168,26 +115,26 @@ describe('Copilot transcript restoration', () => {
     await writeFile(transcriptPath, nativeHistory);
     const conversation = createConversation();
 
-    await service.hydrateConversationHistory(conversation, vaultPath);
+    const update = await service.hydrateConversationHistory(conversation, vaultPath);
 
-    expect(conversation.messages.map(message => [message.role, message.content])).toEqual([
+    expect(update.messages!.map(message => [message.role, message.content])).toEqual([
       ['user', 'Summarize this note.'],
       ['assistant', 'Let me read it.The note describes a garden.'],
       ['user', 'What grows there?'],
       ['assistant', 'Roses and mint.'],
     ]);
-    expect(conversation.messages[1].contentBlocks).toEqual([
+    expect(update.messages![1].contentBlocks).toEqual([
       { type: 'thinking', content: 'I need the note first.' },
       { type: 'text', content: 'Let me read it.' },
       { type: 'tool_use', toolId: 'tool-1' },
       { type: 'tool_use', toolId: 'tool-2' },
       { type: 'text', content: 'The note describes a garden.' },
     ]);
-    expect(conversation.messages[1].toolCalls).toMatchObject([
+    expect(update.messages![1].toolCalls).toMatchObject([
       { id: 'tool-1', name: 'view', input: { path: 'garden.md' }, status: 'completed', result: 'The garden has roses and mint.' },
       { id: 'tool-2', name: 'view', input: { path: 'missing.md' }, status: 'error', result: 'File not found.' },
     ]);
-    expect(conversation.messages[3].contentBlocks).toEqual([
+    expect(update.messages![3].contentBlocks).toEqual([
       { type: 'thinking', content: 'Use the note\'s plant list.' },
       { type: 'text', content: 'Roses and mint.' },
     ]);
@@ -221,17 +168,36 @@ describe('Copilot transcript restoration', () => {
     await writeFile(transcriptPath, head);
     const conversation = createConversation();
 
-    await service.hydrateConversationHistory(conversation, vaultPath);
+    const update = await service.hydrateConversationHistory(conversation, vaultPath);
 
-    expect(conversation.messages.map(({ role, content }) => [role, content])).toEqual([
+    expect(update.messages!.map(({ role, content }) => [role, content])).toEqual([
       ['user', 'Check the note.'], ['assistant', 'Checking.Found mint.'], ['user', 'Thanks.'],
     ]);
-    expect(conversation.messages[1].toolCalls).toMatchObject([
+    expect(update.messages![1].toolCalls).toMatchObject([
       { id: 'read-note', status: 'completed', result: 'Mint.' },
     ]);
     expect(await readFile(path.join(session, 'events.2.jsonl'), 'utf8')).toBe(root);
     expect(await readFile(path.join(session, 'events.10.jsonl'), 'utf8')).toBe(middle);
     expect(await readFile(transcriptPath, 'utf8')).toBe(head);
+  });
+
+  it('observes changes to the head and its linked journals, not unrelated files', async () => {
+    const archived = path.join(path.dirname(transcriptPath), 'events.1.jsonl');
+    await writeFile(archived, journal(start));
+    await writeFile(transcriptPath, journal(link('events.1.jsonl'), checkpointStart));
+    const revision = () => service.readNativeHistoryRevision(createConversation(), vaultPath);
+    const first = await revision();
+    expect(first).not.toBeNull();
+    await writeFile(path.join(path.dirname(transcriptPath), 'events.2.jsonl'), 'unlinked');
+    expect(await revision()).toBe(first);
+    await writeFile(archived, journal(start, record('user.message', { content: 'Hello' })));
+    const second = await revision();
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
+    await writeFile(transcriptPath, journal(link('events.1.jsonl'), checkpointStart, record('user.message', { content: 'Bye' })));
+    expect(await revision()).not.toBe(second);
+    await rm(archived);
+    expect(await revision()).toBeNull();
   });
 
   it.each([
@@ -269,14 +235,15 @@ describe('Copilot transcript restoration', () => {
   });
 
   it('preserves the live message projection instead of replacing it from disk', async () => {
-    const messages: Conversation['messages'] = [
+    const messages: ProviderHistoryState['messages'] = [
       { id: 'live-user', role: 'user', content: 'A new turn.', timestamp: 5 },
       { id: 'live-assistant', role: 'assistant', content: 'Still streaming', timestamp: 6 },
     ];
     const conversation = createConversation({ messages });
 
-    await service.hydrateConversationHistory(conversation, vaultPath);
+    const update = await service.hydrateConversationHistory(conversation, vaultPath);
 
+    expect(update).toEqual({});
     expect(conversation.messages).toBe(messages);
   });
 
@@ -294,7 +261,7 @@ describe('Copilot transcript restoration', () => {
   it('does not overwrite messages published while native history is being read', async () => {
     const conversation = createConversation();
     const hydration = service.hydrateConversationHistory(conversation, vaultPath);
-    const liveMessages: Conversation['messages'] = [
+    const liveMessages: ProviderHistoryState['messages'] = [
       { id: 'live-user', role: 'user', content: 'New input.', timestamp: 5 },
     ];
     conversation.messages = liveMessages;
@@ -313,9 +280,9 @@ describe('Copilot transcript restoration', () => {
     await writeFile(transcriptPath, interrupted);
     const conversation = createConversation();
 
-    await service.hydrateConversationHistory(conversation, vaultPath);
+    const update = await service.hydrateConversationHistory(conversation, vaultPath);
 
-    expect(conversation.messages[1].toolCalls).toMatchObject([
+    expect(update.messages![1].toolCalls).toMatchObject([
       { id: 'tool-1', status: 'error', result: 'Tool execution did not complete.' },
       { id: 'tool-2', status: 'error', result: 'Tool execution did not complete.' },
     ]);
@@ -342,21 +309,16 @@ describe('Copilot transcript restoration', () => {
     await writeFile(transcriptPath, events.join('\n'));
     const conversation = createConversation();
 
-    await service.hydrateConversationHistory(conversation, vaultPath);
+    const update = await service.hydrateConversationHistory(conversation, vaultPath);
 
-    expect(conversation.messages[1].contentBlocks).toEqual([
+    expect(update.messages![1].contentBlocks).toEqual([
       { type: 'thinking', content: 'Consider the plants.' },
       ...(withAggregate ? [{ type: 'text', content: 'Roses.' }] : []),
     ]);
   });
 
-  it.each([
-    { providerId: 'copilot' as const, sessionId: null },
-    { providerId: 'claude' as const, sessionId: 'copilot-session-1' },
-  ])('does not hydrate a conversation without a Copilot binding: %j', async binding => {
-    const conversation = createConversation(binding);
-    await service.hydrateConversationHistory(conversation, vaultPath);
-    expect(conversation.messages).toEqual([]);
+  it('proposes nothing without a native session binding', async () => {
+    await expect(service.hydrateConversationHistory(createConversation({ sessionId: null }), vaultPath)).resolves.toEqual({});
   });
 
   it.each([
@@ -434,10 +396,11 @@ describe('Copilot transcript restoration', () => {
 
   it('uses the runtime-owned home, not provider configuration or another vault', async () => {
     const conversation = createConversation();
-    await service.hydrateConversationHistory(conversation, vaultPath, {
-      environment: { HOME: path.join(directory, 'untrusted'), COPILOT_HOME: directory },
+    const update = await service.hydrateConversationHistory(conversation, vaultPath, {
+      config: {}, environmentText: '', environment: { HOME: path.join(directory, 'untrusted'), COPILOT_HOME: directory },
     });
-    expect(conversation.messages).toHaveLength(2);
+    expect(update.messages).toHaveLength(2);
+    expect(conversation.messages).toEqual([]);
     await expect(service.hydrateConversationHistory(
       createConversation(),
       path.join(directory, 'another-vault'),
