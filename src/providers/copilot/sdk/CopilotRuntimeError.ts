@@ -52,17 +52,15 @@ export function resolveCopilotNativeReset(
  */
 export class CopilotRuntimeError extends Error {
   readonly recoverable: boolean;
-  readonly missingProviderSessionId: string | undefined;
 
   constructor(
     readonly category: ProviderExecutionErrorCategory,
     message: string,
-    options?: { readonly cause?: unknown; readonly missingProviderSessionId?: string },
+    options?: ErrorOptions,
   ) {
-    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
+    super(message, options);
     this.name = 'CopilotRuntimeError';
     this.recoverable = isCopilotRecoverableCategory(category);
-    this.missingProviderSessionId = options?.missingProviderSessionId;
   }
 
   get nativeReset(): CopilotNativeReset {
@@ -76,15 +74,6 @@ export function copilotAuthenticationError(message: string): CopilotRuntimeError
 
 export function copilotConfigurationError(message: string): CopilotRuntimeError {
   return new CopilotRuntimeError('configuration', message);
-}
-
-export function copilotMissingSessionError(
-  message: string,
-  providerSessionId: string,
-): CopilotRuntimeError {
-  return new CopilotRuntimeError('provider-session-missing', message, {
-    missingProviderSessionId: providerSessionId,
-  });
 }
 
 const MISSING_SESSION_PATTERN = /session\b[^.]*\b(?:not found|does not exist|missing|unknown)/i;

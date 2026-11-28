@@ -16,7 +16,6 @@ import {
 import {
   copilotAuthenticationError,
   copilotConfigurationError,
-  copilotMissingSessionError,
   CopilotRuntimeError,
   describeError,
   toCopilotRuntimeError,
@@ -200,10 +199,7 @@ class SdkBackedClient implements CopilotSdkClient {
       return await this.prepareSession(session, config, false, permissions);
     } catch (error) {
       permissions?.dispose();
-      const runtimeError = toCopilotRuntimeError(error, 'provider');
-      throw runtimeError.category === 'provider-session-missing'
-        ? copilotMissingSessionError(runtimeError.message, providerSessionId)
-        : runtimeError;
+      throw toCopilotRuntimeError(error, 'provider');
     }
   }
 
@@ -1080,7 +1076,7 @@ const AUXILIARY_TURN_TIMEOUT_MS = 600_000;
  * commit co-author trailer, and whatever instruction, skill, plugin, and MCP sources the
  * runtime discovers around the vault.
  *
- * The caller chooses tools, a model, directories, an approval mode, and the handlers.
+ * The caller chooses tools, a model, an approval mode, and the handlers.
  * MCP credential persistence follows the resolved resource choice, which is on by
  * default for selected servers but absent for a host that turned it off; other ambient
  * integrations remain fixed at this boundary.
@@ -1106,9 +1102,6 @@ function toSessionConfig(
       streaming: true,
     },
     experiments: { enableExperimentalMode: false },
-    ...(config.additionalDirectories?.length
-      ? { filesystem: { additionalDirectories: [...config.additionalDirectories] } }
-      : {}),
     git: { coauthorEnabled: false, enableHostGitOperations: false },
     github: { telemetryEnabled: false },
     hooks: { enableRepositoryHooks: false },

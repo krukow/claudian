@@ -75,7 +75,6 @@ export interface CopilotSdkClientOptions {
  * would otherwise supply.
  */
 export interface CopilotSdkSessionConfig {
-  readonly additionalDirectories?: readonly string[];
   readonly lifecycle: ProviderSessionLifecycle;
   /**
    * Tool allow-list. An empty array denies every tool, including the tools of a server

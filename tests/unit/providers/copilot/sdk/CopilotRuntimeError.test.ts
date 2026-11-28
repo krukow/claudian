@@ -8,7 +8,6 @@ import type { ProviderExecutionErrorCategory } from '@/core/execution';
 import {
   copilotAuthenticationError,
   copilotConfigurationError,
-  copilotMissingSessionError,
   CopilotRuntimeError,
   describeError,
   isCopilotRecoverableCategory,
@@ -37,12 +36,6 @@ describe('Copilot runtime error constructors', () => {
     });
   });
 
-  it('carries the missing session id so chat can offer a reset', () => {
-    expect(copilotMissingSessionError('Session not found', 'session-7')).toMatchObject({
-      category: 'provider-session-missing',
-      missingProviderSessionId: 'session-7',
-    });
-  });
 });
 
 describe('Copilot failure category contract', () => {
