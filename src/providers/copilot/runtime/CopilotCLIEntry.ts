@@ -38,8 +38,8 @@ const SHIM_DIRECTORY_MARKERS: readonly RegExp[] = [
 /** The `SET dp0=...` line a cmd launcher defines its own directory with. */
 const SHIM_DP0_ASSIGNMENT = /^\s*(?:@?SET)\s+"?dp0=([^"\r\n]*)"?\s*$/im;
 
-/** Batch and PowerShell argument separators, so a quoted target is read on its own. */
-const SHIM_TOKEN_SEPARATOR = /["'\s]+/;
+const NPM_CMD_PREAMBLE = /^endLocal\s+&\s+goto\s+#_undefined_#\s+2>NUL\s+\|\|\s+title\s+%COMSPEC%\s+&\s+(?:set\s+PATHEXT=[^&\r\n]+\s+&\s+)?/i;
+const CMD_NODE_TARGET = /^@?(?:node(?:\.exe)?|"%_prog%"|"%~dp0\\node(?:\.exe)?"|"(?:[a-z]:[\\/]|\\\\)[^"]*[\\/]node(?:\.exe)?")\s+"([^"]+\.js)"\s+%\*$/i;
 
 /** The suffix the SDK tests for when it decides to launch the CLI through Node. */
 const LOWERCASE_JS_SUFFIX = '.js';
@@ -189,7 +189,14 @@ function resolveShimTarget(
   }
 
   const shimDirectory = resolveShimDirectory(shimPath, contents);
-  for (const token of contents.split(SHIM_TOKEN_SEPARATOR)) {
+  const targets = path.win32.extname(shimPath).toLowerCase() === '.ps1'
+    ? contents.split(/["'\s]+/)
+    : contents.split(/\r?\n/).flatMap(line => {
+      // The script operand is quoted by cmd-shim. Comments, commands other than Node, and extra arguments name no entry.
+      const match = CMD_NODE_TARGET.exec(line.trim().replace(NPM_CMD_PREAMBLE, ''));
+      return match ? [match[1]] : [];
+    });
+  for (const token of targets) {
     if (!token.toLowerCase().endsWith('.js')) {
       continue;
     }

@@ -35,6 +35,32 @@ describe('buildCopilotRuntimeEnvironment', () => {
     providerEnvironment: {},
   };
 
+  it.each(['linux', 'darwin', 'win32'] as const)('forwards only host desktop session locators on Linux (%s)', platform => {
+    const locators = {
+      DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/101/bus',
+      XDG_RUNTIME_DIR: '/run/user/101',
+      DISPLAY: ':1',
+      XAUTHORITY: '/run/user/101/Xauthority',
+      WAYLAND_DISPLAY: 'wayland-1',
+    };
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, 'platform', { value: platform });
+    try {
+      const providerEnvironment = Object.fromEntries(Object.keys(locators).map(key => [key, 'from-vault']));
+      const environment = buildCopilotRuntimeEnvironment({
+        ...baseInput, providerEnvironment,
+        processEnvironment: {
+          ...locators, GH_TOKEN: 'synthetic', SSH_AUTH_SOCK: '/agent', BROWSER: '/program', XDG_CONFIG_HOME: '/config',
+        },
+      });
+      const pinned = { COPILOT_HOME: baseInput.baseDirectory, PATH: baseInput.trustedPath };
+      expect(environment).toEqual({ ...(platform === 'linux' ? locators : {}), ...pinned });
+      expect(buildCopilotRuntimeEnvironment({ ...baseInput, providerEnvironment, processEnvironment: {} })).toEqual(pinned);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    }
+  });
+
   it('forwards only the host variables the CLI needs', () => {
     const environment = buildCopilotRuntimeEnvironment({
       ...baseInput,

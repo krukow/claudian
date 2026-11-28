@@ -247,6 +247,23 @@ describe('resolveCopilotCliEntry', () => {
     )).toBe('C:\\tools\\copilot\\npm-loader.js');
   });
 
+  it.each([
+    ['node "C:\\Program Files\\Copilot\\entry.js" %*', 'C:\\Program Files\\Copilot\\entry.js'],
+    ['"%_prog%" "%dp0%\\package files\\entry.js" %*', 'C:\\npm\\package files\\entry.js'],
+  ])('reads the complete quoted JS target of a cmd invocation: %s', (line, entry) => {
+    const environment = windows({ readFile: () => line, fileExists: file => file === entry });
+    expect(resolveCopilotCliEntry('C:\\npm\\copilot.cmd', environment)).toBe(entry);
+  });
+
+  it.each([
+    'REM node "C:\\Program Files\\Copilot\\entry.js" %*',
+    'echo "C:\\Program Files\\Copilot\\entry.js" %*',
+    'node "C:\\Program Files\\Copilot\\entry.js" --other %*',
+  ])('does not select a quoted JS path outside the supported invocation: %s', line => {
+    const environment = windows({ readFile: () => line, fileExists: () => true });
+    expect(resolveCopilotCliEntry('C:\\npm\\copilot.cmd', environment)).toBeNull();
+  });
+
   it('ignores a JavaScript name the launcher only mentions', () => {
     expect(resolveCopilotCliEntry(
       'C:\\project\\node_modules\\.bin\\copilot.cmd',
