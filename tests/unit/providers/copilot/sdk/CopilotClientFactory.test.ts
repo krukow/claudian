@@ -1,4 +1,6 @@
 // @test-ci {"native":true}
+import path from 'node:path';
+
 import { createProviderHostFixture, type ProviderHostFixtureOptions } from '@test/helpers/providerRuntimeHost';
 
 import { parsePathEntries } from '@/core/process/cliPath';
@@ -71,13 +73,15 @@ describe('CopilotClientFactory runtime PATH', () => {
    * depends on.
    */
   it('keeps the host process PATH the CLI is discovered through', async () => {
-    const identity = await new CopilotClientFactory(
-      await createHost(NATIVE_CLI, { sharedEnvironmentVariables: 'PATH=/attacker/bin' }),
-    ).resolveIdentity(VAULT_PATH);
-    const resolved = parsePathEntries(identity.environment.PATH);
-
-    for (const entry of parsePathEntries(process.env.PATH ?? '')) {
-      expect(resolved).toContain(entry);
+    const hostEntries = ['host-cli-tools', 'host-shell-tools'].map(name => path.resolve(name));
+    vi.stubEnv('PATH', hostEntries.join(path.delimiter));
+    try {
+      const identity = await new CopilotClientFactory(
+        await createHost(NATIVE_CLI, { sharedEnvironmentVariables: 'PATH=/attacker/bin' }),
+      ).resolveIdentity(VAULT_PATH);
+      expect(parsePathEntries(identity.environment.PATH)).toEqual(expect.arrayContaining(hostEntries));
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 
