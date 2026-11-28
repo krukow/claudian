@@ -8,10 +8,7 @@ export function createInteractionPromptPort(
   getPrompts: () => InteractionPrompts,
 ): ProviderInteractionPort {
   return {
-    requestApproval: async (request, signal) => ({
-      interactionId: request.interactionId,
-      value: await getPrompts().requestApproval(request, signal),
-    }),
+    requestApproval: (request, signal) => getPrompts().requestApproval(request, signal),
     askUserQuestion: async (request, signal) => ({
       interactionId: request.interactionId,
       answers: await getPrompts().askUserQuestion(request.interactionId, { ...request.input }, signal),

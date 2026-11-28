@@ -33,6 +33,8 @@ export interface InlineAskQuestionConfig {
   headerEl?: HTMLElement;
   showCustomInput?: boolean;
   immediateSelect?: boolean;
+  /** Runs only for an immediate selection made by trusted pointer or keyboard input. */
+  onUserGesture?: () => void;
   actionPicker?: InlineActionPicker;
 }
 
@@ -42,8 +44,8 @@ export class InlineAskUserQuestion {
   private input: Record<string, unknown>;
   private resolveCallback: (result: Record<string, string | string[]> | null) => void;
   private signal?: AbortSignal;
-  private config: Required<Omit<InlineAskQuestionConfig, 'actionPicker' | 'headerEl' | 'onSubmit' | 'state'>>
-    & Pick<InlineAskQuestionConfig, 'actionPicker' | 'headerEl' | 'onSubmit'>;
+  private config: Required<Omit<InlineAskQuestionConfig, 'actionPicker' | 'headerEl' | 'onSubmit' | 'onUserGesture' | 'state'>>
+    & Pick<InlineAskQuestionConfig, 'actionPicker' | 'headerEl' | 'onSubmit' | 'onUserGesture'>;
 
   private questions: AskUserQuestionItem[] = [];
 
@@ -72,6 +74,7 @@ export class InlineAskUserQuestion {
     this.signal = signal;
     this.config = {
       onSubmit: config?.onSubmit,
+      onUserGesture: config?.onUserGesture,
       title: config?.title ?? t('chat.questions.title'),
       headerEl: config?.headerEl,
       actionPicker: config?.actionPicker,
@@ -289,10 +292,10 @@ export class InlineAskUserQuestion {
         row.setAttribute('aria-describedby', descriptionId);
       }
 
-      row.addEventListener('click', () => {
+      row.addEventListener('click', event => {
         this.focusedItemIndex = optIdx;
         this.#updateFocusIndicator();
-        this.selectOption(idx, option);
+        this.selectOption(idx, option, event);
       });
 
       this.currentItems.push(row);
@@ -417,7 +420,7 @@ export class InlineAskUserQuestion {
     return parts.join(', ');
   }
 
-  private selectOption(qIdx: number, option: AskUserQuestionOption): void {
+  private selectOption(qIdx: number, option: AskUserQuestionOption, event: Event): void {
     if (!this.state.acceptsAnswer) return;
     const q = this.questions[qIdx];
     const selected = this.state.answers.get(qIdx)!;
@@ -442,6 +445,7 @@ export class InlineAskUserQuestion {
       const key = q.id ?? q.question;
       const result: Record<string, string> = {};
       Object.defineProperty(result, key, { value: optionValue, enumerable: true, writable: true, configurable: true });
+      if (event.isTrusted) this.config.onUserGesture?.();
       this.#handleResolve(result);
       return;
     }
@@ -627,7 +631,7 @@ export class InlineAskUserQuestion {
         e.preventDefault();
         e.stopPropagation();
         if (this.focusedItemIndex !== NO_FOCUSED_ITEM && this.focusedItemIndex <= maxIdx) {
-          this.selectOption(this.state.activeTabIndex, q.options[this.focusedItemIndex]);
+          this.selectOption(this.state.activeTabIndex, q.options[this.focusedItemIndex], e);
         }
       }
       return;
@@ -662,7 +666,7 @@ export class InlineAskUserQuestion {
         e.preventDefault();
         e.stopPropagation();
         if (this.focusedItemIndex < q.options.length) {
-          this.selectOption(this.state.activeTabIndex, q.options[this.focusedItemIndex]);
+          this.selectOption(this.state.activeTabIndex, q.options[this.focusedItemIndex], e);
         } else if (this.#canShowCustomInputForQuestion(q)) {
           this.isInputFocused = true;
           const customRow = this.currentItems[this.focusedItemIndex];

@@ -28,6 +28,7 @@ import { createClaudianAPI } from '@/features/chat/session-messaging/ClaudianAPI
 import { SessionMessagingService } from '@/features/chat/session-messaging/SessionMessagingService';
 import type { SessionSignal } from '@/features/chat/sessions/ChatSessionRuntime';
 import { getSessionSettingsSnapshot } from '@/features/chat/sessions/sessionSettings';
+import { CopilotInteractionHandler } from '@/providers/copilot/execution/CopilotInteractionHandler';
 
 interface SignalEntry { readonly sessionId: string; readonly signal: SessionSignal }
 const isProgress = (entry: SignalEntry) => entry.signal.type === 'progress';
@@ -236,7 +237,7 @@ it('delivers to a cold headless recipient with its current project and caller pr
   expect(decodeSessionMessage(requestText(h.backend.latest.requests[0]))).toEqual({ from: 'Research', sessionId: 'sender', text: 'Review this' });
   expect(h.backend.latest.requests[0].configuration.systemInstructions).toEqual({
     kind: 'main-agent',
-    instructions: buildSystemPrompt({ vaultPath: '/vault', sessionInstructions: renderProjectMemberInstructions(record) }),
+    instructions: buildSystemPrompt({ vaultPath: '/vault', supportsSessionTools: true, sessionInstructions: renderProjectMemberInstructions(record, true) }),
   });
   expect(h.backend.latest.config.sessionTools).toBeDefined();
   expect(h.pool.getAttachment('recipient')).toBeNull();
@@ -872,6 +873,32 @@ describe('outside-client API', () => {
   const interactionSignals = (h: Awaited<ReturnType<typeof setup>>) => h.signals
     .filter(entry => entry.signal.type === 'interaction')
     .map(entry => ({ sessionId: entry.sessionId, ...(entry.signal as object) }));
+
+  it.each(['managed request', 'managed prompt', 'sandbox bypass', 'ordinary'] as const)(
+    'does not attribute a plugin API answer to a human: %s', async requirement => {
+      const h = await setup();
+      const { api, native, port } = await startTurn(h);
+      const active = { signal: signal(), turnId: native.activeTurnId };
+      const handler = new CopilotInteractionHandler({
+        getActiveTurn: () => active, getToolPolicy: () => ({ kind: 'provider-default' }),
+        interactionPort: port, sessionInstanceId: native.sessionInstanceId,
+      }).bind({});
+      const approval = handler.handlePermissionRequest({
+        kind: 'read', path: 'notes/agenda.md', intention: 'Read the agenda.',
+        managedApprovalRequired: requirement === 'managed request', requestSandboxBypass: requirement === 'sandbox bypass',
+      }, { managedApprovalRequired: requirement === 'managed prompt' });
+      const [pending] = api.getPendingInteractions('recipient');
+      const question = pending.questions[0];
+      await api.answerInteraction('recipient', pending.interactionId, {
+        [question.id ?? question.question]: question.options.find(option => option.decision === 'allow')!.value,
+      });
+      const result = await approval;
+      native.complete();
+      await h.pool.get('recipient')!.turns.drain();
+      expect(result).toEqual(requirement === 'ordinary'
+        ? { kind: 'approve-once' } : { kind: 'reject', feedback: 'This request requires approval in the Claudian prompt.' });
+    },
+  );
 
   it('exposes every approval option with its decision and answers with the chosen one', async () => {
     const h = await setup();

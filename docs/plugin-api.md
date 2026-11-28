@@ -129,6 +129,8 @@ Every option is listed, including "Always allow"; which ones to offer is the cal
 
 `answerInteraction` rejects answers the prompt could not submit, and requests that are no longer pending. When a question is answered after its turn has moved on, it resolves only once the answer is delivered and rejects if delivery fails. The on-screen prompt closes either way it is answered.
 
+An API answer is not an on-screen user gesture. For Copilot requests that require managed approval or sandbox escalation, leave the prompt open for the user. An affirmative API answer to such a request closes the prompt and Copilot receives a denial.
+
 Only the session's main transcript is covered; a side chat's requests are answered on screen.
 
 ## Turn-ended event

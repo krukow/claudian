@@ -14,8 +14,52 @@ import { setLocale, t } from '@/i18n/i18n';
 import { ACPInteractionController } from '@/providers/acp/ACPInteractionController';
 import { ClaudeExecutionInteractionRouter } from '@/providers/claude/execution/ClaudeExecutionInteractionRouter';
 import { CodexExecutionServerRequestRouter } from '@/providers/codex/execution/CodexExecutionServerRequestRouter';
+import { CopilotInteractionHandler } from '@/providers/copilot/execution/CopilotInteractionHandler';
+import type { CopilotSdkPermissionRequest } from '@/providers/copilot/sdk/CopilotSDKPort';
 
 afterEach(() => { document.body.replaceChildren(); setLocale('en'); });
+
+const listNotes: Extract<CopilotSdkPermissionRequest, { kind: 'shell' }> = {
+  kind: 'shell', canOfferSessionApproval: false, commands: [{ identifier: 'ls', readOnly: true }],
+  fullCommandText: 'ls notes', hasWriteFileRedirection: false, intention: 'List <notes>.', possiblePaths: [], possibleUrls: [],
+};
+
+it.each<{ request: CopilotSdkPermissionRequest; details: string[] }>([
+  { request: { ...listNotes,
+    requestSandboxBypass: true, requestSandboxPermissive: true, requestSandboxBypassReason: 'Blocked file access.' },
+  details: ['ls notes', 'List <notes>.', 'permissive', 'Blocked file access.'] },
+  { request: { kind: 'write', fileName: 'notes/agenda.md', intention: 'Add meeting notes.', canOfferSessionApproval: false,
+    requestSandboxBypass: true, diff: 'private-content', newFileContents: 'private-content' },
+  details: ['notes/agenda.md', 'Add meeting notes.', 'outside the sandbox'] },
+  { request: { kind: 'read', path: '/shared/agenda.md', intention: 'Read the agenda.' },
+    details: ['/shared/agenda.md', 'Read the agenda.'] },
+  { request: { kind: 'mcp', serverName: 'vault-index', toolName: 'list_notes', toolTitle: 'List', readOnly: true,
+    args: { token: 'private-content' } }, details: ['vault-index', 'list_notes'] },
+  { request: { ...listNotes, fullCommandText: 'NOTES_TOKEN="private-content" ls notes',
+    intention: 'List the folder. '.repeat(300) }, details: ['ls', 'List the folder.', '…'] },
+])('shows the specific Copilot $request.kind action in the approval prompt', async ({ request, details }) => {
+  const parent = document.body.createDiv();
+  const prompts = new SessionInteractions({ getPromptParentEl: () => parent });
+  const active = { signal: new AbortController().signal, turnId: 'turn' };
+  const handler = new CopilotInteractionHandler({
+    getActiveTurn: () => active, getToolPolicy: () => ({ kind: 'provider-default' }),
+    sessionInstanceId: 'copilot', interactionPort: createInteractionPromptPort(() => prompts),
+  }).bind({});
+  const result = handler.handlePermissionRequest(request);
+  const region = within(parent).getByRole('region', { name: t('chat.approval.title') });
+  try {
+    for (const detail of details) expect(region.textContent).toContain(detail);
+    expect(region.textContent).not.toContain('private-content');
+    expect(region.textContent!.length).toBeLessThan(4000);
+    fireEvent.click(within(region).getByRole('button', { name: t('chat.approval.allowOnce') }));
+    // jsdom dispatches a synthetic click, not a trusted user gesture.
+    await expect(result).resolves.toEqual('requestSandboxBypass' in request && request.requestSandboxBypass
+      ? { kind: 'reject', feedback: 'This request requires approval in the Claudian prompt.' } : { kind: 'approve-once' });
+  } finally {
+    prompts.dismissAll();
+    await result;
+  }
+});
 
 it('makes long approval details a named keyboard-scrollable region', async () => {
   const parent = document.body.createDiv();
@@ -60,7 +104,7 @@ it('ignores Enter on a fresh allow-first approval until the user moves to an opt
   fireEvent.keyDown(region, { key: 'ArrowDown' });
   fireEvent.keyDown(region, { key: 'ArrowDown' });
   fireEvent.keyDown(region, { key: 'Enter' });
-  await expect(decision).resolves.toBe('reject_once');
+  await expect(decision).resolves.toEqual({ interactionId: 'approval', value: 'reject_once' });
 });
 
 it('presents denied actions as a picker that waits for a choice and can be closed', async () => {
@@ -89,12 +133,12 @@ it('presents denied actions as a picker that waits for a choice and can be close
   expect(region.isConnected).toBe(true);
   expect(await axe(parent)).toHaveNoViolations();
   fireEvent.click(within(region).getByRole('button', { name: t('common.cancel') }));
-  await expect(closed).resolves.toBeNull();
+  await expect(closed).resolves.toEqual({ interactionId: 'retry', value: null });
   expect(region.isConnected).toBe(false);
 
   const chosen = prompts.requestApproval({ ...request, interactionId: 'retry-2' });
   fireEvent.click(within(parent).getByRole('button', { name: 'docs/read' }));
-  await expect(chosen).resolves.toBe('r2');
+  await expect(chosen).resolves.toEqual({ interactionId: 'retry-2', value: 'r2' });
 });
 
 it('replies with the exact ACP option the user picks when several share a kind', async () => {
@@ -180,7 +224,7 @@ it('keeps an approval requested without a view pending until the user answers af
   parent = document.body.createDiv();
   prompts.setActive(true);
   fireEvent.click(within(parent).getByRole('button', { name: 'Allow once' }));
-  await expect(pending).resolves.toBe('Allow once');
+  await expect(pending).resolves.toEqual({ interactionId: 'approval', value: 'Allow once' });
 });
 
 it('keeps answer drafts and an in-flight submission across presentation disposal', async () => {

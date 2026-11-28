@@ -178,7 +178,7 @@ it('localizes plugin-owned approval prompts and returns stable decisions', async
     expect(within(region).getByRole('button', { name: t('chat.approval.alwaysAllow') })).toBeDefined();
     expect(await axe(region)).toHaveNoViolations();
     fireEvent.click(within(region).getByRole('button', { name: t('chat.approval.allowOnce') }));
-    await expect(decision).resolves.toBe('Allow once');
+    await expect(decision).resolves.toEqual({ interactionId: 'approval', value: 'Allow once' });
   } finally {
     interactions.dismiss('approval');
     parent.remove();

@@ -54,6 +54,8 @@ export interface ProviderApprovalInteractionResponse {
   readonly interactionId: string;
   /** The selected option's `value`; null when the request was dismissed or cancelled. */
   readonly value: string | null;
+  /** Present only when a trusted input event selected this option in the prompt. */
+  readonly fromUserGesture?: true;
 }
 
 export interface ProviderQuestionInteractionRequest

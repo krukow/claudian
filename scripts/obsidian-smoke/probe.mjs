@@ -1,6 +1,7 @@
 /* global window, AbortController, setTimeout */
 // Installed only in the temporary smoke vault, never bundled with Claudian.
-import { apiVersion, Component, ItemView, Plugin } from 'obsidian';
+import { apiVersion, Component, ItemView, Modal, Plugin } from 'obsidian';
+import { SessionInteractions } from '../../src/features/chat/interactions/SessionInteractions';
 import { chooseForkTarget } from '../../src/features/chat/tabs/forking/ForkTargetModal';
 import { ObsidianPiExtensionUIRenderer } from '../../src/providers/pi/ui/ObsidianPiExtensionUIRenderer';
 
@@ -11,6 +12,18 @@ export default class SmokeProbe extends Plugin {
     window.__claudianSmokeProbe = {
       hostVersion: apiVersion,
       result: undefined,
+      showDenialFixture: () => {
+        const modal = new Modal(this.app);
+        modal.setTitle('Input origin fixture');
+        modal.open();
+        const controller = new AbortController();
+        this.aborters.push(controller);
+        const prompts = new SessionInteractions({ getPromptParentEl: () => modal.contentEl });
+        window.__claudianSmokeProbe.pending = prompts.requestApproval({
+          interactionId: 'smoke-denial', toolName: 'Fixture', description: 'No action will run.',
+          decisionOptions: [{ decision: 'deny', value: 'deny', label: 'Decline fixture' }],
+        }, controller.signal).finally(() => modal.close());
+      },
       fork: () => {
         window.__claudianSmokeProbe.pending = chooseForkTarget(this.app).then(result => { window.__claudianSmokeProbe.result = result; });
       },

@@ -229,6 +229,13 @@ export async function checkHost(cdp, { vault, artifactDir, signal, check }) {
   }, 'Image preview: smoke.png');
 
   // These use the exported production modules in the actual host. They do not test provider execution.
+  await check('host-input-origin', async () => {
+    await evaluate('__claudianSmokeProbe.showDenialFixture();true');
+    await cdp.click('button', 'Decline fixture');
+    assert.deepEqual(await evaluate('__claudianSmokeProbe.pending'), {
+      interactionId: 'smoke-denial', value: 'deny', fromUserGesture: true,
+    });
+  });
   await modal('fork-module', () => evaluate('__claudianSmokeProbe.fork();true'), 'Fork conversation');
   assert.equal(await evaluate('__claudianSmokeProbe.pending.then(()=>__claudianSmokeProbe.result)'), null);
   for (const method of ['select', 'confirm', 'input', 'editor']) {

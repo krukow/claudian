@@ -1,6 +1,6 @@
 import { Notice } from 'obsidian';
 
-import type { ProviderActionKind, ProviderApprovalInteractionRequest } from '@/core/execution';
+import type { ProviderActionKind, ProviderApprovalInteractionRequest, ProviderApprovalInteractionResponse } from '@/core/execution';
 import { TOOL_ASK_USER_QUESTION } from '@/core/tools/toolNames';
 import type { ApprovalDecision, AskUserAnswers, ToolCallInfo } from '@/core/types';
 import { askOptionValue, parseAskUserQuestions, validateAskUserAnswers } from '@/features/chat/interactions/askUserQuestions';
@@ -155,8 +155,7 @@ export class SessionInteractions {
     }
   }
 
-  /** Resolves with the selected option's value, or null when the prompt is dismissed. */
-  async requestApproval(request: ApprovalPromptRequest, signal?: AbortSignal): Promise<string | null> {
+  async requestApproval(request: ApprovalPromptRequest, signal?: AbortSignal): Promise<ProviderApprovalInteractionResponse> {
     const picker = request.presentation === 'action-picker';
     const actionPicker: InlineActionPicker | undefined = picker ? {
       icon: 'shield-x',
@@ -166,6 +165,7 @@ export class SessionInteractions {
         return action && { icon: ACTION_ICONS[action.kind], subject: action.subject, location: action.location };
       },
     } : undefined;
+    let fromUserGesture = false;
     const result = await this.#showInline(request.interactionId, {
       kind: 'approval',
       approval: request,
@@ -182,18 +182,20 @@ export class SessionInteractions {
       signal,
       config: {
         immediateSelect: true, showCustomInput: false, actionPicker,
+        onUserGesture: () => { fromUserGesture = true; },
         title: picker ? t('chat.approval.review.pickerTitle') : t('chat.approval.title'),
       },
     });
 
-    if (!result) return null;
+    const { interactionId } = request;
+    if (!result) return { interactionId, value: null };
     const selected = Object.values(result)[0];
     const selectedValue = Array.isArray(selected) ? selected[0] : selected;
     if (typeof selectedValue !== 'string') {
       new Notice(t('chat.approval.unexpectedSelection', { value: String(selectedValue) }));
-      return null;
+      return { interactionId, value: null };
     }
-    return selectedValue;
+    return { interactionId, value: selectedValue, ...(fromUserGesture ? { fromUserGesture: true } : {}) };
   }
 
   askUserQuestion(
