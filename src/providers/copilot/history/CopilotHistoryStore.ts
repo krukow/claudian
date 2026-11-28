@@ -1,6 +1,8 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { decodeSessionMessage } from '@/core/session-tools/sessionMessageEnvelope';
+
 import type { ChatMessage, ContentBlock, ToolCallInfo } from '../../../core/types';
 import { isCopilotPathWithinRoot } from '../runtime/CopilotAbsolutePath';
 import { resolveCopilotHomeDirectory } from '../runtime/CopilotRuntimeEnvironment';
@@ -222,10 +224,13 @@ async function projectHistory(journals: AsyncIterable<Iterable<HistoryEvent>>): 
         if (source.startsWith('skill-') || source.startsWith('agent-') || data.isAutopilotContinuation) break;
         flushReasoning(event);
         assistant = null;
+        const content = requireString(data, 'content');
+        const sender = decodeSessionMessage(content);
         messages.push({
           id: event.id,
           role: 'user',
-          content: requireString(data, 'content'),
+          content,
+          ...(sender ? { sessionMessage: { from: sender.from, sessionId: sender.sessionId } } : {}),
           timestamp: event.timestamp,
           userMessageId: typeof data.messageId === 'string' ? data.messageId : event.id,
         });

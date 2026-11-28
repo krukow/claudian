@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import type { ProviderConversationHistoryService, ProviderHistoryState } from '@/core/providers/types';
+import { encodeSessionMessage } from '@/core/session-tools/sessionMessageEnvelope';
 import { CopilotConversationHistoryService } from '@/providers/copilot/history/CopilotConversationHistoryService';
 import { resolveCopilotHomeDirectory } from '@/providers/copilot/runtime/CopilotRuntimeEnvironment';
 
@@ -105,6 +106,20 @@ describe('Copilot transcript restoration', () => {
     ]);
     expect(conversation.sessionId).toBe('copilot-session-1');
     expect(await readFile(transcriptPath, 'utf8')).toBe(transcript);
+  });
+
+  it('keeps the sender of a cross-session message when the recipient reopens its history', async () => {
+    const prompt = encodeSessionMessage({ from: 'Garden notes', sessionId: 'other-chat', text: 'Which notes mention mint?' });
+    await writeFile(transcriptPath, journal(start,
+      record('user.message', { content: prompt }),
+      record('user.message', { content: 'My own follow-up' }),
+    ));
+
+    const { messages } = await service.hydrateConversationHistory(createConversation(), vaultPath);
+    expect(messages?.[0]).toMatchObject({
+      role: 'user', content: prompt, sessionMessage: { from: 'Garden notes', sessionId: 'other-chat' },
+    });
+    expect(messages?.[1]).not.toHaveProperty('sessionMessage');
   });
 
   it('restores ordered reasoning, tool results, and resumed turns without internal or duplicate messages', async () => {
