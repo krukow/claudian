@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { testTime } from '@test/helpers/testClock';
 
-import { isBranchableExecutionSession, isSteerableExecutionSession, type ProviderExecutionRequest, type ProviderExecutionSession } from '@/core/execution';
+import { isBranchableExecutionSession, isSteerableExecutionSession, type ProviderExecutionRequest, type ProviderExecutionSession, toProviderHistory } from '@/core/execution';
 import { PiExecutionBackend } from '@/providers/pi/execution/PiExecutionBackend';
 import { PiRPCSessionKernel } from '@/providers/pi/execution/PiExecutionKernel';
 import { PiConversationHistoryService } from '@/providers/pi/history/PiConversationHistoryService';
@@ -178,7 +178,7 @@ it.each([false, true])('edits, switches and resumes native branches without losi
         }
       }
       if (outcome === 'queued-steer') liveUsers.push({ id: 'queued', role: 'user', content: 'Queued input', timestamp: Date.now() });
-      const recovered = await session.getConversationBranches(liveUsers);
+      const recovered = await session.getConversationBranches(toProviderHistory(liveUsers));
       expect(recovered.userMessageIds.queued).toBeUndefined();
       expect(recovered.userMessageIds['local-Original ' + outcome]).toBe(`pi-user-${ordinal}`);
       expect(recovered.userMessageIds['local-Steered input']).toBe(outcome === 'steer' ? `pi-user-${ordinal + 1}` : undefined);

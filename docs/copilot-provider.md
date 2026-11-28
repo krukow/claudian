@@ -241,7 +241,7 @@ Claudian depends on `@microsoft/copilot-sdk`, which declares the native `koffi` 
 
 **"Timed out after 30 seconds preparing selected Copilot resources"** — read **Last step** in the error. It identifies permission configuration, skill loading, a tool listing, or the MCP servers still connecting. A server that remains pending can exhaust this budget even while the CLI answers status requests; the error does not necessarily mean the whole CLI was unresponsive. Check the named server or skill configuration before retrying. Claudian still releases the unprepared session and runtime rather than leaving startup work behind.
 
-**OAuth challenges in native logs** — an initial HTTP 401 or `needs-auth` event may be followed by automatic recovery using remembered credentials. Use the completed connection check, not an isolated log line, to decide whether manual sign-in is needed.
+**OAuth challenges in native logs** — an initial HTTP 401 or `needs-auth` event may be followed by automatic recovery using remembered credentials. A cold CLI can report that a server needs sign-in before cached credentials take effect. Use **Check** to confirm current readiness before signing in again; immediate readiness on every reopen is not guaranteed.
 
 **Turns fail with a transport error** — the CLI stopped answering and was terminated. Sending the message again starts a fresh one. If it repeats, run the CLI in a terminal with the same `COPILOT_HOME` to see what it reports.
 
