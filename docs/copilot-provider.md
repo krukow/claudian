@@ -60,6 +60,8 @@ test -d "$vault/.obsidian" &&
 
 Reopen Obsidian and enable **Claudian** under Settings > Community plugins. Open Settings > Claudian > Providers > Copilot, select **Connect Copilot**, complete browser approval if requested, and explicitly choose **Use this model**. Copying the plugin files does not connect an account or enable a model. For updates, rebuild from this fork's `main`; a Community Plugins update can replace it with upstream.
 
+When testing an update, close Obsidian and back up the existing three plugin files and `.claudian/` first. Replace only the three plugin files; do not delete the plugin directory, your settings, or native CLI history. A disposable vault is best for a first chat. A vault at a different path has a different Copilot home, so it cannot verify that your original conversations reopen. Built-in Collab is no longer part of Claudian; keep your Collab data and use the [standalone plugin](https://github.com/YishenTu/claudian-collab) separately.
+
 On the new computer, install or recreate only the MCP definitions and personal/custom skills you want, then reselect them under **Resources**. They stay opt-in, and selections and repository-skill opt-outs are machine-local. Repository skills are rediscovered from the nearest Git root at the vault's physical location, not from the plugin's source checkout. Do not copy credentials, keys, or native CLI session homes from another computer; use the sign-in flows on this one. No global MCP configuration is required.
 
 ## Sign-in
@@ -202,7 +204,7 @@ An MCP configuration file is the format the Copilot CLI uses: a JSON document wi
 
 - **Sent to GitHub**: your message, the context above, the system instructions Claudian builds, and the results of tools the CLI runs. Requests are made by the Copilot CLI to GitHub's Copilot service under your own subscription.
 - **Local transcript**: the CLI writes `session-state/<session-id>/events.jsonl` under a per-vault `COPILOT_HOME`. The usual location is `~/Library/Application Support/Claudian/copilot/<vault-hash>` on macOS, `%LOCALAPPDATA%\Claudian\copilot\<vault-hash>` on Windows, or `$XDG_STATE_HOME/claudian/copilot/<vault-hash>` on Linux (`~/.local/state` if unset). The hash comes from the vault path. Claudian reads saved journals without changing them. It cleans up its own temporary sessions and newly created sessions that fail setup.
-- **Settings**: Copilot settings live in `.claudian/claudian-settings.json` inside the vault, in plain text. Never put a token or an API key there.
+- **Settings**: Copilot settings live in `.claudian/claudian-settings.json` inside the vault, in plain text. Never put a token or an API key there. Obsidian can write through linked settings files or directories; use a trusted vault and verify where a linked `.claudian` directory points before saving settings.
 - **Environment**: Claudian forwards a small host environment to the CLI and accepts only `LANG` and `LC_ALL` from provider settings. PATH, proxy reachability, and certificate trust come from the environment Obsidian itself runs in, because a vault syncs and can be shared. `COPILOT_HOME` and PATH are set by Claudian and cannot be overridden.
 - **Switched off for every session**: CLI session telemetry (`github.telemetryEnabled: false`), the shared on-disk embedding cache, MCP apps, remote sessions and export, the cross-session store, host git operations, memory, scheduling, file hooks, additional plugin directories, and ambient instruction/configuration discovery. Only explicitly selected MCP servers and the effective skill selection reach chat; every ambient server is named and disabled before the session opens. Repository skills are supplied explicitly after filesystem discovery, not by enabling broad runtime discovery. Selected servers use the native MCP credential cache by default; turn off **Remember MCP sign-ins** to keep future credentials in memory.
 - **Plugin isolation limit**: the SDK mode needed for keychain sign-in does not clear plugins already installed in this vault's `COPILOT_HOME`. Keep that home dedicated to Claudian and do not install CLI plugins into it. Plugins installed there can affect sessions even though Claudian exposes no plugin controls; disabling additional plugin directories does not disable installed plugins.
@@ -250,7 +252,7 @@ Claudian depends on `@microsoft/copilot-sdk`, which declares the native `koffi` 
 Contributors can exercise the real SDK and installed CLI against synthetic skill packages, local MCP servers, and a loopback-only model fixture:
 
 ```bash
-CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH="/absolute/path/to/copilot" npm run check:copilot-resources -- --runInBand
+CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH="/absolute/path/to/copilot" npm run check:copilot-resources
 ```
 
 This opt-in smoke uses temporary state homes and no real account credentials or model endpoint. It covers resource isolation, automatic parent-repository skills with per-skill opt-outs and personal-skill exclusion, cold resume, MCP approval decisions, native allow-all, Allow all to Ask downgrades on resident and cold-client resumes, affirmative and failed native judge recommendations, and native skill expansion; it does not deploy the plugin or exercise the Obsidian UI.
@@ -258,5 +260,5 @@ This opt-in smoke uses temporary state homes and no real account credentials or 
 The separate native OAuth check uses a loopback authorization server, synthetic tokens, and a temporary native credential cache:
 
 ```bash
-CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH="/absolute/path/to/copilot" node scripts/run-jest.js tests/integration/providers/copilot/CopilotMcpSignIn.native.smoke.test.ts --runInBand
+CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH="/absolute/path/to/copilot" npm run check:copilot-mcp-sign-in
 ```

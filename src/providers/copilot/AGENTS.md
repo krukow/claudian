@@ -321,7 +321,7 @@ them as pending here.
 - A skill command is invoked through `session.rpc.commands.invoke`, which answers with a
   prompt the caller submits. Sending `/name args` as ordinary text is not an invocation
   and must not be treated as one; the user's own message is what the turn displays.
-- Only a persistent session under `provider-default` or `unrestricted` may carry
+- Only a persistent session under `provider-default` may carry
   resources. Ephemeral title, inline-edit, and instruction-refinement runs, and every
   narrowed tool policy, are resource-free by construction in
   `allowsCopilotResources`.
@@ -444,10 +444,10 @@ them as pending here.
   the ephemeral ones it created itself, for a lease it promised to clean up; a deletion
   that fails is retried through the next client and reported when no next client can exist.
 - History hydration starts at `session-state/<sessionId>/events.jsonl` under `resolveCopilotHomeDirectory(vaultPath)`. Follow `session.journal_link` only to numbered predecessors in that session's directory; checkpoint copies are replay state, not additional chat messages. Never use provider-configured paths, another session's files, or a CLI launch. Reject escaping references, mismatched sessions, and malformed journals without deleting or resetting the conversation.
-- Native aggregate events, not live deltas or the execution normalizer, are the history source. Group the main agent's text, readable reasoning, and tools between canonical user messages; exclude internal skill/agent prompts and subagent output. Preserve populated in-memory messages, leave incomplete historical tools non-running, and let the application repository correlate accepted-input context after hydration.
+- Native aggregate events, not live deltas or the execution normalizer, are the history source. Group the main agent's text, readable reasoning, and tools between canonical user messages; exclude internal skill/agent prompts and subagent output. Return history proposals to the repository; leave incomplete historical tools non-running. Missing or unreadable journals never justify replacing a saved session ID.
 - Approvals, questions, and events all carry the identity of the live session they came
   from, so a session Claudian dropped can never answer for the run that replaced it.
-- Permission modes are host-scoped and apply only to persistent chat with a `provider-default` or `unrestricted` tool policy. `CopilotExecutionSession` snapshots the effective mode before asynchronous acquisition and includes it in session identity; auxiliary and restricted turns always use Ask. Approval modes never widen available or excluded tools.
+- Permission modes are host-scoped and apply only to persistent chat with a `provider-default` tool policy. `CopilotExecutionSession` snapshots the effective mode before asynchronous acquisition and includes it in session identity; auxiliary and restricted turns always use Ask. Approval modes never widen available or excluded tools.
 - Before publishing a created or resumed session, the SDK boundary sets `experiments.flags.AUTO_APPROVAL` through `session.rpc.options.update`, then calls `session.rpc.commands.invoke({ name: 'permissions', input })`, where input is `default`, `assisted`, or `allow-all`. Generated permission RPCs are not a compatibility substitute for this native command; changing that path requires a native CLI compatibility check. Do not enable general experimental mode.
 - Assisted approvals have one event-aware response owner. The SDK invokes its ordinary callback before public events and does not give the callback the event's request ID. Only while the event owner is attached in judge mode does the callback return `no-result`. Only an affirmative recommendation without a managed-human requirement may approve once. Keep request, turn, cancellation, and disposal fences, and never attribute an AI or standing approval with `approvedInteractively`.
 - Input the provider cannot carry is reported on the turn rather than dropped. An image
@@ -457,7 +457,7 @@ them as pending here.
 
 ## Model and Settings Rules
 
-- Connection confirmation persists catalog, enablement, and model choices through `ProviderHost.mutateSettings`, then commits the future-chat seed through the app-owned `chatModelSelection` port. These writes do not change runtime inputs and must not quiesce existing execution leases. CLI and environment edits retain the runtime-settings transition boundary.
+- Connection confirmation persists catalog, enablement, and model choices, then commits the future-chat selection only if the initiating choice is still current. These writes do not change runtime inputs and must not quiesce existing execution leases. CLI and environment edits retain the runtime-settings transition boundary.
 - SDK v2 accepts arbitrary reasoning-effort strings. Keep `COPILOT_REASONING_EFFORTS` as the provider's allow-list for persisted and discovered values; do not send an unrecognized value to `setModel`.
 - Only explicitly enabled models are selectable. There is no synthetic entry, no hidden
   session model, and no provider-default fallback when the enabled list is empty.
