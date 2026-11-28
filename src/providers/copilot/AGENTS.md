@@ -379,11 +379,7 @@ them as pending here.
 - `CopilotClient.stop` resolves with the errors it hit rather than rejecting. A stop that
   did not do all of it — reported errors, rejected, or never answered — escalates to a
   forced stop and is reported, because the CLI was killed rather than shut down.
-- A client no caller will ever be handed is always force-stopped after the graceful
-  attempt, and nothing that escalation hits may replace the failure the caller is already
-  being given. `abandonCopilotClient` does that for a client the factory gave up on, and
-  `sdk/CopilotSDKRuntime` does it for a start that went silent; a discovery probe's own
-  client is shut down for the same reason, so a failed discovery leaves no CLI running.
+- A failed client acquisition owns cleanup through both graceful and forced shutdown. If either confirms release, preserve the startup or authentication failure. If neither confirms release, retain all three causes in `CopilotClientReleaseError`. A cancelled model discovery must not prevent a settings change merely because the old CLI was missing or signed out; only unconfirmed release may veto the change.
 - Each short native acquisition — the authentication gate, the model catalog, and opening a new session — is
   bounded by the release budget in `sdk/CopilotNativeBudget`, because an acquisition
   nothing interrupts holds its caller open and holds whatever is queued behind it open
