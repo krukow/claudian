@@ -1,27 +1,21 @@
 /**
- * @jest-environment jsdom
+ * @vitest-environment jsdom
  */
-
-jest.mock('obsidian', () => ({
-  ...jest.requireActual('obsidian'),
-  Notice: jest.fn(),
-}));
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { deserialize, serialize } from 'node:v8';
 
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { waitFor } from '@testing-library/dom';
-import { Notice } from 'obsidian';
+import { Notice, type WorkspaceLeaf } from 'obsidian';
 
-import { ChatModelSelectionCoordinator } from '@/app/settings/ChatModelSelectionCoordinator';
-import { SettingsCoordinator } from '@/app/settings/SettingsCoordinator';
-import { ProviderExecutionLifecycleRegistry } from '@/core/execution/ProviderExecutionLifecycleRegistry';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
-import type { ClaudianSettings } from '@/core/types';
-import { registerBuiltInProviders } from '@/providers';
+import { getInstallationKey } from '@/core/device/InstallationKey';
+import { getProviderConfig } from '@/core/providers/providerConfig';
+import { registerProviderModules } from '@/core/providers/registerProviderModules';
+import { claudeProviderRegistration } from '@/providers/claude/registration';
 import { type CopilotWorkspaceServices, createCopilotWorkspaceServices } from '@/providers/copilot/app/CopilotWorkspaceServices';
+import { copilotProviderRegistration } from '@/providers/copilot/registration';
 import { updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
 import type { CopilotMcpReadiness } from '@/providers/copilot/sdk/CopilotSdkPort';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
@@ -32,19 +26,18 @@ let root = '';
 const services: CopilotWorkspaceServices[] = [];
 
 beforeAll(() => {
-  registerBuiltInProviders();
-  global.structuredClone = <T>(value: T): T => deserialize(serialize(value)) as T;
+  registerProviderModules([claudeProviderRegistration, copilotProviderRegistration]);
 });
 
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'claudian-mcp-background-'));
-  jest.mocked(Notice).mockClear();
+  vi.mocked(Notice).mockClear();
 });
 
 afterEach(async () => {
   for (const service of services.splice(0)) await service.dispose?.();
   document.body.replaceChildren();
-  jest.restoreAllMocks();
+  vi.restoreAllMocks();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -62,44 +55,20 @@ async function setup(runtime: FakeCopilotSdkRuntime, openWindows: readonly Windo
       reasoningEfforts: [], supportsReasoning: false, supportsVision: false,
     }],
     visibleModels: ['gpt-5-mini'],
-    resourcesByHost: updateCopilotHostResources(settings, { selectedMcpServers: [reference] }),
+    resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), { selectedMcpServers: [reference] }),
   });
-  const registry = new ProviderExecutionLifecycleRegistry();
-  const settingsCoordinator = new SettingsCoordinator(settings as unknown as ClaudianSettings, async () => {});
-  type WindowEventName = 'window-open' | 'window-close';
-  type WindowListener = (container: unknown, win: Window) => void;
-  const listeners = new Map<WindowEventName, Set<WindowListener>>();
-  const workspaceEvents = {
-    iterateAllLeaves: (visit: (leaf: { view: { containerEl: HTMLElement } }) => void) => {
-      for (const win of openWindows) visit({ view: { containerEl: win.document.body } });
-    },
-    on: (name: WindowEventName, callback: WindowListener) => {
-      const handlers = listeners.get(name) ?? new Set<WindowListener>();
-      handlers.add(callback);
-      listeners.set(name, handlers);
-      return { name, callback };
-    },
-    offref: ({ name, callback }: { name: WindowEventName; callback: WindowListener }) => {
-      listeners.get(name)?.delete(callback);
-    },
-  };
-  const host = {
-    app: { vault: { adapter: { basePath: root } }, workspace: workspaceEvents },
-    chatModelSelection: new ChatModelSelectionCoordinator(settingsCoordinator),
-    executionLifecycleRegistry: registry,
-    getResolvedProviderCliPath: async () => '/usr/bin/copilot',
-    mutateSettings: settingsCoordinator.mutate.bind(settingsCoordinator),
-    mutateSettingsConditionally: settingsCoordinator.mutateConditionally.bind(settingsCoordinator),
-    notifyProviderChatOptionsChanged: () => {},
-    runProviderExecutionTransition: registry.runTransition.bind(registry),
-    settings,
-  } as unknown as ProviderHost;
+  const { host, lifecycle: registry, settings: committed } = await createProviderHostFixture({
+    settings, overrides: { workingDirectory: root, getResolvedProviderCliPath: async () => '/usr/bin/copilot' },
+  });
+  vi.spyOn(host.app.workspace, 'iterateAllLeaves').mockImplementation(visit => {
+    for (const win of openWindows) visit({ view: { containerEl: win.document.body } } as WorkspaceLeaf);
+  });
   const workspace = createCopilotWorkspaceServices(host, { runtime });
   services.push(workspace);
   return {
-    configPath, reference, registry, service: workspace.mcpReadiness, settings, workspace,
-    windowEvent: (name: WindowEventName, win: Window) => {
-      for (const listener of listeners.get(name) ?? []) listener({}, win);
+    configPath, reference, registry, service: workspace.mcpReadiness, settings: committed, workspace,
+    windowEvent: (name: 'window-open' | 'window-close', win: Window) => {
+      host.app.workspace.trigger(name, {}, win);
     },
   };
 }
@@ -114,7 +83,7 @@ it('checks on startup without a settings view and notifies when MCP sign-in is n
   service.start();
 
   await waitFor(() => expect(service.getState(reference)).toEqual({ phase: 'needs-auth' }));
-  expect(jest.mocked(Notice).mock.calls.map(([message]) => message)).toEqual([
+  expect(vi.mocked(Notice).mock.calls.map(([message]) => message)).toEqual([
     'Copilot MCP sign-in required: notes. Open Settings > Claudian > Providers > Copilot > Resources and choose Sign in beside each server.',
   ]);
   expect(runtime.clients.flatMap(client => client.createdSessions.map(session => ({
@@ -149,7 +118,7 @@ it.each(['individual', 'batch'] as const)('fills idle slots when %s checks join 
   }));
   const references = names.map(name => ({ configPath, name }));
   updateCopilotProviderSettings(settings, {
-    resourcesByHost: updateCopilotHostResources(settings, { selectedMcpServers: references }),
+    resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), { selectedMcpServers: references }),
   });
   await service.check();
   hold = true;
@@ -174,8 +143,8 @@ it.each(['individual', 'batch'] as const)('fills idle slots when %s checks join 
 it('rechecks on return to Obsidian only after fifteen minutes and never while hidden', async () => {
   let now = 0;
   let toolCount = 1;
-  jest.spyOn(Date, 'now').mockImplementation(() => now);
-  const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => ({ phase: 'connected', toolCount });
@@ -205,7 +174,7 @@ it('rechecks on return to Obsidian only after fifteen minutes and never while hi
   document.dispatchEvent(new Event('visibilitychange'));
   await service.ensureChecked();
   expect(service.getState(reference)).toEqual({ phase: 'connected', toolCount: 2 });
-  expect(jest.mocked(Notice).mock.calls).toEqual([]);
+  expect(vi.mocked(Notice).mock.calls).toEqual([]);
 });
 
 it('checks changed MCP settings automatically, preserves skill-only results, and stops while disabled', async () => {
@@ -222,7 +191,7 @@ it('checks changed MCP settings automatically, preserves skill-only results, and
   toolCount = 2;
   await registry.runTransition(['copilot'], async () => {
     updateCopilotProviderSettings(settings, {
-      resourcesByHost: updateCopilotHostResources(settings, { rememberMcpSignIns: false }),
+      resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), { rememberMcpSignIns: false }),
     });
   });
   await waitFor(() => expect(service.getState(reference)).toEqual({ phase: 'connected', toolCount: 2 }));
@@ -230,7 +199,7 @@ it('checks changed MCP settings automatically, preserves skill-only results, and
   toolCount = 3;
   await registry.runTransition(['copilot'], async () => {
     updateCopilotProviderSettings(settings, {
-      resourcesByHost: updateCopilotHostResources(settings, { selectedSkillPaths: [path.join(root, 'SKILL.md')] }),
+      resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), { selectedSkillPaths: [path.join(root, 'SKILL.md')] }),
     });
   });
   await service.ensureChecked();
@@ -272,7 +241,7 @@ it.each(['connection', 'model-refresh'] as const)('starts pending checks after C
     await workspace.connection.connect();
     completed = await workspace.connection.confirmModel('gpt-5-mini');
   } else {
-    completed = (await workspace.refreshModelCatalog()).changed;
+    completed = (await workspace.modelCatalog.refresh({ force: true })).changed;
   }
 
   expect(completed).toBe(true);
@@ -288,7 +257,7 @@ it('notifies once per authentication failure until a successful connection rearm
   service.start();
   await service.ensureChecked();
   const message = 'Copilot MCP sign-in required: notes. Open Settings > Claudian > Providers > Copilot > Resources and choose Sign in beside each server.';
-  expect(jest.mocked(Notice).mock.calls.map(([text]) => text)).toEqual([message]);
+  expect(vi.mocked(Notice).mock.calls.map(([text]) => text)).toEqual([message]);
 
   for (const state of [
     { phase: 'needs-auth' },
@@ -298,11 +267,11 @@ it('notifies once per authentication failure until a successful connection rearm
   ] satisfies CopilotMcpReadiness[]) {
     readiness = state;
     await service.check();
-    expect(jest.mocked(Notice).mock.calls.map(([text]) => text)).toEqual([message]);
+    expect(vi.mocked(Notice).mock.calls.map(([text]) => text)).toEqual([message]);
   }
   readiness = { phase: 'needs-auth' };
   await service.check();
-  expect(jest.mocked(Notice).mock.calls.map(([text]) => text)).toEqual([message, message]);
+  expect(vi.mocked(Notice).mock.calls.map(([text]) => text)).toEqual([message, message]);
 });
 
 it.each([
@@ -321,11 +290,11 @@ it.each([
   const { configPath, service, settings } = await setup(runtime);
   await writeFile(configPath, JSON.stringify({ mcpServers: { notes: server } }));
   updateCopilotProviderSettings(settings, {
-    resourcesByHost: updateCopilotHostResources(settings, { rememberMcpSignIns: false }),
+    resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), { rememberMcpSignIns: false }),
   });
   service.start();
   await service.ensureChecked();
-  expect(jest.mocked(Notice).mock.calls.map(([message]) => message)).toEqual([expected]);
+  expect(vi.mocked(Notice).mock.calls.map(([message]) => message)).toEqual([expected]);
 });
 
 it('drains every parallel probe before reporting a failed transition and never starts cancelled queued work', async () => {
@@ -362,7 +331,7 @@ it('drains every parallel probe before reporting a failed transition and never s
   }));
   const references = names.map(name => ({ configPath, name }));
   updateCopilotProviderSettings(settings, {
-    resourcesByHost: updateCopilotHostResources(settings, { selectedMcpServers: references }),
+    resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), { selectedMcpServers: references }),
   });
   service.start();
   const checking = service.ensureChecked();
@@ -423,16 +392,16 @@ it('disposes active probes without notifying or restarting on later focus events
   expect(service.getState(reference)).toEqual({ phase: 'unchecked' });
   expect(runtime.clients).toEqual(clients);
   expect(runtime.clients.every(client => client.stopped === 1)).toBe(true);
-  expect(jest.mocked(Notice).mock.calls).toEqual([]);
+  expect(vi.mocked(Notice).mock.calls).toEqual([]);
 });
 
 it.each(['existing', 'new'] as const)('checks on return to a popout (%s) and stops observing it when closed', async kind => {
   const frame = document.body.appendChild(document.createElement('iframe'));
   const popout = frame.contentWindow!;
-  jest.spyOn(popout.document, 'visibilityState', 'get').mockReturnValue('visible');
+  vi.spyOn(popout.document, 'visibilityState', 'get').mockReturnValue('visible');
   let now = 0;
   let toolCount = 1;
-  jest.spyOn(Date, 'now').mockImplementation(() => now);
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
   const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => ({ phase: 'connected', toolCount });

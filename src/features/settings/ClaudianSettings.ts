@@ -106,6 +106,16 @@ export class ClaudianSettingTab extends PluginSettingTab {
     const providerButtons = new Map<ProviderId, HTMLButtonElement>();
     const providerContents = new Map<ProviderId, HTMLDivElement>();
     const renderedProviderIds = new Set<ProviderId>();
+    const hideActiveProvider = (): void => {
+      const id = this.activeProviderTab;
+      if (!id) return;
+      const handle = this.providerSettingsRenders.get(id);
+      if (!handle) return;
+      handle.dispose();
+      this.providerSettingsRenders.delete(id);
+      renderedProviderIds.delete(id);
+      providerContents.get(id)?.empty();
+    };
     // Disabled providers keep only their installation card; later sections collapse until enabled.
     const syncProviderEnablement = (providerId: ProviderId): void => {
       providerContents.get(providerId)?.toggleClass(
@@ -133,6 +143,10 @@ export class ClaudianSettingTab extends PluginSettingTab {
           'settings-tab',
         );
         if (renderGeneration !== this.renderGeneration) return;
+        if (this.activeTab !== 'providers' || this.activeProviderTab !== providerId) {
+          renderedProviderIds.delete(providerId);
+          return;
+        }
         providerContent.empty();
         const renderer = ProviderWorkspaceRegistry.getSettingsTabRenderer(providerId);
         if (!renderer) {
@@ -163,12 +177,14 @@ export class ClaudianSettingTab extends PluginSettingTab {
     for (const id of tabIds) {
       const label = t(`settings.tabs.${id}`);
       const button = tabBar.createEl('button', {
+        attr: { type: 'button' },
         cls: `claudian-settings-tab${id === this.activeTab ? ' claudian-settings-tab--active' : ''}`,
         text: label,
       });
       button.addEventListener('click', () => {
         void this.textEdits.flush();
         this.skillsTab?.flush();
+        if (this.activeTab === 'providers' && id !== 'providers') hideActiveProvider();
         this.activeTab = id;
         for (const tabId of tabIds) {
           tabButtons.get(tabId)?.toggleClass('claudian-settings-tab--active', tabId === id);
@@ -222,6 +238,7 @@ export class ClaudianSettingTab extends PluginSettingTab {
         createProviderIconSvg(providerIcon, { className: 'claudian-settings-provider-icon', dataProvider: providerId, parent: button });
       }
       button.addEventListener('click', () => {
+        if (this.activeProviderTab !== providerId) hideActiveProvider();
         this.activeProviderTab = providerId;
         for (const candidate of providerTabs) {
           providerButtons.get(candidate)?.toggleClass(

@@ -1,100 +1,40 @@
 /**
- * @jest-environment jsdom
+ * @vitest-environment jsdom
  */
 
-jest.mock('obsidian', () => {
-  class Dropdown {
-    readonly selectEl: HTMLSelectElement;
-    constructor(container: HTMLElement) {
-      this.selectEl = container.appendChild(document.createElement('select'));
-    }
-    addOption(value: string, text: string): this {
-      const option = this.selectEl.appendChild(document.createElement('option'));
-      option.value = value;
-      option.textContent = text;
-      return this;
-    }
-    setValue(value: string): this { this.selectEl.value = value; return this; }
-    setDisabled(disabled: boolean): this { this.selectEl.disabled = disabled; return this; }
-    onChange(callback: (value: string) => void): this {
-      this.selectEl.addEventListener('change', () => callback(this.selectEl.value));
-      return this;
-    }
-  }
-  class Setting {
-    readonly controlEl = document.createElement('div');
-    private readonly nameEl = document.createElement('div');
-    private readonly descEl = document.createElement('div');
-
-    constructor(container: HTMLElement) {
-      const setting = container.appendChild(document.createElement('div'));
-      setting.append(this.nameEl, this.descEl, this.controlEl);
-    }
-
-    setName(name: string): this {
-      this.nameEl.textContent = name;
-      return this;
-    }
-
-    setDesc(description: string): this {
-      this.descEl.textContent = description;
-      return this;
-    }
-
-    setHeading(): this {
-      this.nameEl.setAttribute('role', 'heading');
-      this.nameEl.setAttribute('aria-level', '3');
-      return this;
-    }
-    addDropdown(callback: (dropdown: Dropdown) => void): this {
-      callback(new Dropdown(this.controlEl));
-      return this;
-    }
-  }
-  return { Setting };
-});
-
+import { configureAxe } from '@test/helpers/accessibility';
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { fireEvent, screen, waitFor, within } from '@testing-library/dom';
-import { configureAxe } from 'jest-axe';
 
+import { getInstallationKey } from '@/core/device/InstallationKey';
 import { getProviderConfig } from '@/core/providers/providerConfig';
-import type { ProviderSettingsTabRendererContext } from '@/core/providers/types';
-import type { ClaudianSettings } from '@/core/types';
+import { registerProviderModules } from '@/core/providers/registerProviderModules';
+import { claudeProviderRegistration } from '@/providers/claude/registration';
+import { copilotProviderRegistration } from '@/providers/copilot/registration';
 import {
-  type CopilotPermissionMode,
   getCopilotPermissionMode,
 } from '@/providers/copilot/settings';
 import { renderCopilotPermissionSettings } from '@/providers/copilot/ui/CopilotPermissionSettings';
-import { getHostnameKey } from '@/utils/env';
 
 const checkAccessibility = configureAxe({ rules: { region: { enabled: false } } });
 
-function render(config: Record<string, unknown> = {}, saveError?: Error) {
-  const settings = { providerConfigs: { copilot: config } };
-  const transitions: string[][] = [];
-  const context = {
-    plugin: {
-      settings,
-      applyProviderRuntimeSettings: async (
-        providers: string[],
-        mutate: (settings: ClaudianSettings) => void,
-      ) => {
-        if (saveError) throw saveError;
-        transitions.push(providers);
-        mutate(settings as unknown as ClaudianSettings);
-      },
-    },
-  } as unknown as ProviderSettingsTabRendererContext;
-  const container = document.body.appendChild(document.createElement('div'));
-  renderCopilotPermissionSettings(container, context);
-  return { container, settings, transitions };
+beforeAll(() => { registerProviderModules([claudeProviderRegistration, copilotProviderRegistration]); });
+
+async function render(config: Record<string, unknown> = {}, saveError?: Error) {
+  const { host, settings, lifecycle } = await createProviderHostFixture({
+    settings: { providerConfigs: { copilot: config } },
+    beforePersist: async () => { if (saveError) throw saveError; },
+  });
+  const container = document.body.createDiv();
+  renderCopilotPermissionSettings(container, { plugin: host, notifyProviderModelOptionsChanged() {} });
+  return { container, settings, lifecycle };
 }
 
 afterEach(() => document.body.replaceChildren());
 
 describe('Copilot permission settings', () => {
   it('defaults to Ask and exposes accessible native controls without granting anything', async () => {
-    const { container, settings } = render();
+    const { container, settings } = await render();
     const select = screen.getByRole('combobox', { name: 'Copilot permissions' });
 
     expect((select as HTMLSelectElement).value).toBe('ask');
@@ -106,20 +46,20 @@ describe('Copilot permission settings', () => {
     expect((await checkAccessibility(container)).violations).toEqual([]);
   });
 
-  it('makes the scope of Allow all explicit before selection', () => {
-    render();
+  it('makes the scope of Allow all explicit before selection', async () => {
+    await render();
     const consent = screen.getByText(/Allow all permits available tools/);
 
     expect(consent.textContent).toContain('paths outside the vault');
     expect(consent.textContent).toContain('unrestricted network destinations and URLs');
   });
 
-  it.each<CopilotPermissionMode>(['ask', 'allow-all', 'judge'])(
+  it.each(['ask', 'allow-all', 'judge'] as const)(
     'saves %s for this computer through the runtime transition',
     async (mode) => {
-      const { settings, transitions } = render({
+      const { settings, lifecycle } = await render({
         permissionModesByHost: {
-          [getHostnameKey()]: mode === 'ask' ? 'allow-all' : 'ask',
+          [getInstallationKey()]: mode === 'ask' ? 'allow-all' : 'ask',
           'another-computer': 'judge',
         },
         futureOption: { keep: true },
@@ -133,19 +73,19 @@ describe('Copilot permission settings', () => {
         permissionModesByHost: { 'another-computer': 'judge' },
         futureOption: { keep: true },
       });
-      expect(transitions).toEqual([['copilot']]);
+      expect(lifecycle.getProviderGeneration('copilot')).toBe(1);
     },
   );
 
-  it('shows Ask for an invalid persisted mode', () => {
-    render({ permissionModesByHost: { [getHostnameKey()]: 'auto' } });
+  it('shows Ask for an invalid persisted mode', async () => {
+    await render({ permissionModesByHost: { [getInstallationKey()]: 'auto' } });
 
     expect((screen.getByRole('combobox', { name: 'Copilot permissions' }) as HTMLSelectElement).value)
       .toBe('ask');
   });
 
   it('reports a failed save and restores the persisted choice', async () => {
-    const { settings } = render({}, new Error('Settings could not be saved.'));
+    const { settings } = await render({}, new Error('Settings could not be saved.'));
     const select = screen.getByRole('combobox', { name: 'Copilot permissions' });
 
     fireEvent.change(select, { target: { value: 'allow-all' } });

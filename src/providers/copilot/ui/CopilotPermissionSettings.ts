@@ -1,18 +1,18 @@
-import { Setting } from 'obsidian';
-
 import type { ProviderSettingsTabRendererContext } from '@/core/providers/types';
 import {
   decodeCopilotPermissionMode,
   getCopilotPermissionMode,
   setCopilotPermissionMode,
 } from '@/providers/copilot/settings';
+import { AccessibleSetting } from '@/shared/settings/AccessibleSetting';
 
 export function renderCopilotPermissionSettings(
   container: HTMLElement,
   context: ProviderSettingsTabRendererContext,
 ): void {
-  new Setting(container).setName('Permissions').setHeading();
-  const setting = new Setting(container)
+  const key = context.plugin.storage.installationKey;
+  new AccessibleSetting(container).setName('Permissions').setHeading();
+  const setting = new AccessibleSetting(container)
     .setName('Tool approvals')
     .setDesc('Applies only to persistent Copilot chat on this computer. Allow all permits '
       + 'available tools to run commands, read or change files (including paths outside the '
@@ -29,15 +29,15 @@ export function renderCopilotPermissionSettings(
       .addOption('ask', 'Ask')
       .addOption('judge', 'LLM judge')
       .addOption('allow-all', 'Allow all')
-      .setValue(getCopilotPermissionMode(context.plugin.settings))
+      .setValue(getCopilotPermissionMode(context.plugin.settings, key))
       .onChange(async value => {
         const mode = decodeCopilotPermissionMode(value);
-        if (getCopilotPermissionMode(context.plugin.settings) === mode) return;
+        if (getCopilotPermissionMode(context.plugin.settings, key) === mode) return;
         dropdown.setDisabled(true);
         status.textContent = 'Saving permission mode...';
         try {
           await context.plugin.applyProviderRuntimeSettings(['copilot'], settings => {
-            setCopilotPermissionMode(settings, mode);
+            setCopilotPermissionMode(settings, mode, key);
           });
           status.textContent = 'Permission mode saved for this computer.';
         } catch (error) {
@@ -45,7 +45,7 @@ export function renderCopilotPermissionSettings(
             error instanceof Error ? error.message : String(error)
           }`;
         } finally {
-          dropdown.setDisabled(false).setValue(getCopilotPermissionMode(context.plugin.settings));
+          dropdown.setDisabled(false).setValue(getCopilotPermissionMode(context.plugin.settings, key));
         }
       });
   });

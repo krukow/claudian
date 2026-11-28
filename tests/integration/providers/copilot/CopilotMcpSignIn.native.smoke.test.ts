@@ -1,3 +1,4 @@
+// @test-ci {"native":true}
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -12,8 +13,7 @@ import { type OAuthMcpFixture, startOAuthMcpServer } from './native-fixtures/OAu
 const configuredCli = process.env.CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH?.trim() ?? '';
 const describeNative = configuredCli ? describe : describe.skip;
 
-describeNative('Copilot native selected MCP sign-in', () => {
-  jest.setTimeout(120_000);
+describeNative('Copilot native selected MCP sign-in', { timeout: 120_000 }, () => {
   let root = '';
   let fixture: OAuthMcpFixture | undefined;
   let client: CopilotSdkClient | undefined;

@@ -1,52 +1,30 @@
 /**
- * @jest-environment jsdom
+ * @vitest-environment jsdom
  */
-
-jest.mock('obsidian', () => {
-  class Modal {
-    modalEl = document.createElement('section');
-    contentEl = document.createElement('div');
-
-    constructor() {
-      this.modalEl.appendChild(this.contentEl);
-      document.body.appendChild(this.modalEl);
-    }
-
-    setTitle(title: string): void {
-      this.modalEl.setAttribute('aria-label', title);
-    }
-
-    close(): void {
-      this.onClose();
-      this.modalEl.remove();
-    }
-
-    onClose(): void {}
-  }
-  return { ...jest.requireActual('obsidian'), Modal };
-});
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { configureAxe } from '@test/helpers/accessibility';
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
+import { testTime } from '@test/helpers/testClock';
 import { waitFor, within } from '@testing-library/dom';
-import { configureAxe } from 'jest-axe';
 import { type App, Notice } from 'obsidian';
 
-import { ProviderExecutionLifecycleRegistry } from '@/core/execution/ProviderExecutionLifecycleRegistry';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
+import { getInstallationKey } from '@/core/device/InstallationKey';
+import type { ProviderExecutionLifecycleRegistry } from '@/core/execution/ProviderExecutionLifecycleRegistry';
 import { CopilotMcpSignInCoordinator } from '@/providers/copilot/app/CopilotMcpSignInCoordinator';
 import { CopilotRuntimeError } from '@/providers/copilot/sdk/CopilotRuntimeError';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 import { CopilotMcpSignInModal } from '@/providers/copilot/ui/CopilotMcpSignInModal';
-import { getHostnameKey } from '@/utils/env';
 
 import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
 
 const checkAccessibility = configureAxe({ rules: { region: { enabled: false } } });
 let root = '';
 let service: CopilotMcpSignInCoordinator;
+let app: App;
 let client: FakeCopilotSdkClient;
 let reference: { configPath: string; name: string };
 let expectedDisposalFailure: string | undefined;
@@ -54,8 +32,8 @@ let registry: ProviderExecutionLifecycleRegistry;
 
 beforeEach(async () => {
   expectedDisposalFailure = undefined;
-  jest.mocked(Notice).mockClear();
-  HTMLElement.prototype.empty = function empty(this: HTMLElement) { this.replaceChildren(); };
+  vi.mocked(Notice).mockClear();
+
   root = await mkdtemp(path.join(os.tmpdir(), 'claudian-mcp-modal-'));
   reference = { configPath: path.join(root, 'mcp.json'), name: 'notes' };
   await writeFile(reference.configPath, JSON.stringify({
@@ -70,7 +48,7 @@ beforeEach(async () => {
     }],
     visibleModels: ['gpt-5-mini'],
     resourcesByHost: {
-      [getHostnameKey()]: {
+      [getInstallationKey()]: {
         additionalMcpConfigPaths: [], additionalSkillRoots: [], selectedSkillPaths: [],
         rememberMcpSignIns: true, selectedMcpServers: [reference],
       },
@@ -83,14 +61,9 @@ beforeEach(async () => {
       });
     },
   });
-  registry = new ProviderExecutionLifecycleRegistry();
-  const host = {
-    app: { vault: { adapter: { basePath: root } } },
-    executionLifecycleRegistry: registry,
-    getResolvedProviderCliPath: async () => '/usr/bin/copilot',
-    runProviderExecutionTransition: registry.runTransition.bind(registry),
-    settings,
-  } as unknown as ProviderHost;
+  const { host } = await createProviderHostFixture({ settings, overrides: { workingDirectory: root, getResolvedProviderCliPath: async () => '/usr/bin/copilot' } });
+  registry = host.executionLifecycleRegistry;
+  app = host.app;
   service = new CopilotMcpSignInCoordinator(host, {
     runtime: new FakeCopilotSdkRuntime(() => client),
   });
@@ -110,8 +83,8 @@ afterEach(async () => {
 });
 
 it('shows a named browser handoff and reports success only after the server connects', async () => {
-  const modal = new CopilotMcpSignInModal({} as App, service, reference);
-  modal.onOpen();
+  const modal = new CopilotMcpSignInModal(app, service, reference);
+  modal.open();
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   const link = await waitFor(() => within(dialog).getByRole('link', { name: 'Continue on login.example.test' }));
 
@@ -120,7 +93,7 @@ it('shows a named browser handoff and reports success only after the server conn
   expect(within(dialog).queryByRole('button', { name: 'Done' })).toBeNull();
   expect(await checkAccessibility(dialog)).toHaveNoViolations();
   client.lastSession?.emit({
-    id: 'connected', parentId: null, timestamp: '2026-09-17T12:00:00Z',
+    id: 'connected', parentId: null, timestamp: testTime(),
     type: 'session.mcp_server_status_changed', ephemeral: true,
     data: { serverName: 'notes', status: 'connected' },
   });
@@ -133,8 +106,8 @@ it('shows a named browser handoff and reports success only after the server conn
 });
 
 it('cancels browser waiting and releases the temporary native session', async () => {
-  const modal = new CopilotMcpSignInModal({} as App, service, reference);
-  modal.onOpen();
+  const modal = new CopilotMcpSignInModal(app, service, reference);
+  modal.open();
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   await waitFor(() => within(dialog).getByRole('link'));
 
@@ -153,8 +126,8 @@ it('shows native failure and lets the user retry without enabling another server
       });
     },
   });
-  const modal = new CopilotMcpSignInModal({} as App, service, reference);
-  modal.onOpen();
+  const modal = new CopilotMcpSignInModal(app, service, reference);
+  modal.open();
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   const retry = await waitFor(() => within(dialog).getByRole('button', { name: 'Try again' }));
   expect(within(dialog).getByRole('status').textContent).toContain('The selected server is unavailable.');
@@ -170,7 +143,7 @@ it('shows native failure and lets the user retry without enabling another server
 
   await waitFor(() => within(dialog).getByRole('link', { name: 'Continue on login.example.test' }));
   expect(Object.keys(client.lastSession?.config.resources?.mcpServers ?? {})).toEqual(['notes']);
-  modal.onClose();
+  modal.close();
 });
 
 it.each([false, true])(
@@ -189,8 +162,8 @@ it.each([false, true])(
         if (cleanupFails) throw new Error(cleanupMessage);
       },
     });
-    const modal = new CopilotMcpSignInModal({} as App, service, reference);
-    modal.onOpen();
+    const modal = new CopilotMcpSignInModal(app, service, reference);
+    modal.open();
     const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
     const close = await waitFor(() => within(dialog).getByRole('button', { name: 'Close' }));
 
@@ -205,7 +178,7 @@ it.each([false, true])(
     expect(within(document.body).queryByRole('dialog')).toBeNull();
     expect(client.deletedSessions).toEqual([client.lastSession?.sessionId]);
     await waitFor(() => {
-      expect(jest.mocked(Notice).mock.calls.some(([message]) => (
+      expect(vi.mocked(Notice).mock.calls.some(([message]) => (
         typeof message === 'string' && message.includes(cleanupMessage)
       ))).toBe(cleanupFails);
     });
@@ -221,8 +194,8 @@ it('reopens browser sign-in after the cancelled modal finishes releasing its cli
     },
     stopBehavior: async () => { stopping.resolve(); await release.promise; },
   });
-  const first = new CopilotMcpSignInModal({} as App, service, reference);
-  first.onOpen();
+  const first = new CopilotMcpSignInModal(app, service, reference);
+  first.open();
   const firstDialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   await waitFor(() => within(firstDialog).getByRole('link'));
   within(firstDialog).getByRole('button', { name: 'Cancel' }).click();
@@ -232,8 +205,8 @@ it('reopens browser sign-in after the cancelled modal finishes releasing its cli
       session.mcpSignInBehavior = async () => ({ authorizationUrl: 'https://login.example.test/new-authorization' });
     },
   });
-  const reopened = new CopilotMcpSignInModal({} as App, service, reference);
-  reopened.onOpen();
+  const reopened = new CopilotMcpSignInModal(app, service, reference);
+  reopened.open();
   release.resolve();
   try {
     const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
@@ -252,8 +225,8 @@ it('reports failed cancellation cleanup after the sign-in dialog has closed', as
     },
     stopBehavior: async () => { throw new Error('Native MCP shutdown failed.'); },
   });
-  const modal = new CopilotMcpSignInModal({} as App, service, reference);
-  modal.onOpen();
+  const modal = new CopilotMcpSignInModal(app, service, reference);
+  modal.open();
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   await waitFor(() => within(dialog).getByRole('link'));
   within(dialog).getByRole('button', { name: 'Cancel' }).click();
@@ -276,8 +249,8 @@ it.each([false, true])('keeps confirmed sign-in distinct from failed chat refres
     },
   });
   client = new FakeCopilotSdkClient();
-  const modal = new CopilotMcpSignInModal({} as App, service, reference);
-  modal.onOpen();
+  const modal = new CopilotMcpSignInModal(app, service, reference);
+  modal.open();
   await entered.promise;
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   expect(client.stopped).toBe(1);
@@ -287,7 +260,7 @@ it.each([false, true])('keeps confirmed sign-in distinct from failed chat refres
 
   await waitFor(() => {
     const message = closed
-      ? jest.mocked(Notice).mock.calls.at(-1)?.[0]
+      ? vi.mocked(Notice).mock.calls.at(-1)?.[0]
       : within(dialog).getByRole('status').textContent;
     expect(message).toContain('Signed in, but follow-up failed: Existing chat runtime could not be refreshed.');
   });
@@ -314,8 +287,8 @@ it.each(['refresh', 'fence', 'cleanup'] as const)(
       },
     });
     expectedDisposalFailure = failureKind === 'cleanup' ? 'Old native cleanup failed.' : undefined;
-    const first = new CopilotMcpSignInModal({} as App, service, reference);
-    first.onOpen();
+    const first = new CopilotMcpSignInModal(app, service, reference);
+    first.open();
     if (failureKind === 'fence') {
       await entered.promise;
       const changing = registry.runTransition(['copilot'], async () => {});
@@ -332,8 +305,8 @@ it.each(['refresh', 'fence', 'cleanup'] as const)(
     unregister();
 
     client = new FakeCopilotSdkClient();
-    const second = new CopilotMcpSignInModal({} as App, service, reference);
-    second.onOpen();
+    const second = new CopilotMcpSignInModal(app, service, reference);
+    second.open();
     const message = {
       refresh: 'Old runtime refresh failed.',
       fence: 'Copilot settings changed during MCP sign-in. Try again.',
@@ -342,13 +315,13 @@ it.each(['refresh', 'fence', 'cleanup'] as const)(
     await waitFor(() => {
       expect(Notice).toHaveBeenCalledWith(`Signed in, but follow-up failed: ${message}`);
     });
-    const oldNotices = [...jest.mocked(Notice).mock.calls];
+    const oldNotices = [...vi.mocked(Notice).mock.calls];
     const secondDialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
     const done = await waitFor(() => within(secondDialog).getByRole('button', { name: 'Done' }));
     expect(service.getState(reference)).toEqual({ phase: 'connected' });
     done.click();
     await expect(service.cancel(reference)).resolves.toBeUndefined();
-    expect(jest.mocked(Notice).mock.calls).toEqual(oldNotices);
+    expect(vi.mocked(Notice).mock.calls).toEqual(oldNotices);
 
     const error = expect.objectContaining({ message: expect.stringContaining('Old native cleanup failed.') });
     expect(await Promise.allSettled([service.dispose()])).toEqual(failureKind === 'cleanup'

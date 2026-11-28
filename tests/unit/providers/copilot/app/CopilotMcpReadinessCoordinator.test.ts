@@ -2,9 +2,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
+
+import { getInstallationKey } from '@/core/device/InstallationKey';
 import type { ProviderExecutionEvent, ProviderInteractionPort } from '@/core/execution';
-import { ProviderExecutionLifecycleRegistry } from '@/core/execution/ProviderExecutionLifecycleRegistry';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
+import { getProviderConfig } from '@/core/providers/providerConfig';
 import { CopilotMcpReadinessCoordinator } from '@/providers/copilot/app/CopilotMcpReadinessCoordinator';
 import { CopilotExecutionBackend } from '@/providers/copilot/execution/CopilotExecutionBackend';
 import { getCopilotHostResources, updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
@@ -25,26 +27,22 @@ async function setup(runtime: FakeCopilotSdkRuntime) {
   };
   await writeFile(configPath, JSON.stringify({ mcpServers: servers }));
   const references = ['first', 'second'].map(name => ({ configPath, name }));
-  const settings: Record<string, unknown> = {};
-  updateCopilotProviderSettings(settings, {
+  const initial: Record<string, unknown> = {};
+  updateCopilotProviderSettings(initial, {
     enabled: true,
     discoveredModels: [{
       rawId: 'gpt-5-mini', displayName: 'GPT-5 mini',
       reasoningEfforts: [], supportsReasoning: false, supportsVision: false,
     }],
     visibleModels: ['gpt-5-mini'],
-    resourcesByHost: updateCopilotHostResources(settings, {
+    resourcesByHost: updateCopilotHostResources(getProviderConfig(initial, 'copilot'), getInstallationKey(), {
       selectedMcpServers: references, rememberMcpSignIns: true,
     }),
   });
-  const registry = new ProviderExecutionLifecycleRegistry();
   let cliPath = '/usr/bin/copilot';
-  const host = {
-    app: { vault: { adapter: { basePath: root } } },
-    executionLifecycleRegistry: registry,
-    getResolvedProviderCliPath: async () => cliPath,
-    settings,
-  } as unknown as ProviderHost;
+  const { host, lifecycle: registry, settings } = await createProviderHostFixture({
+    settings: initial, overrides: { workingDirectory: root, getResolvedProviderCliPath: async () => cliPath },
+  });
   const service = new CopilotMcpReadinessCoordinator(host, { runtime });
   return { configPath, host, references, registry, service, settings, setCliPath: (value: string) => { cliPath = value; } };
 }
@@ -115,7 +113,7 @@ it.each(['unselect', 'config', 'config-failure', 'runtime', 'cancel', 'dispose',
     let releasing: Promise<void> | undefined;
     if (change === 'unselect') {
       updateCopilotProviderSettings(settings, {
-        resourcesByHost: updateCopilotHostResources(settings, { selectedMcpServers: [] }),
+        resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), { selectedMcpServers: [] }),
       });
     } else if (change === 'config' || change === 'config-failure') {
       await writeFile(configPath, '{"mcpServers":{}}');
@@ -229,7 +227,7 @@ it.each(['cache', 'selection', 'runtime'] as const)(
     await registry.runTransition(['copilot'], async () => {
       updateCopilotProviderSettings(settings, change === 'runtime'
         ? { cliPath: '/opt/other-copilot' }
-        : { resourcesByHost: updateCopilotHostResources(settings, change === 'cache'
+        : { resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), change === 'cache'
           ? { rememberMcpSignIns: false }
           : { selectedMcpServers: [] }) });
     });
@@ -237,7 +235,7 @@ it.each(['cache', 'selection', 'runtime'] as const)(
     await registry.runTransition(['copilot'], async () => {
       updateCopilotProviderSettings(settings, change === 'runtime'
         ? { cliPath: '' }
-        : { resourcesByHost: updateCopilotHostResources(settings, {
+        : { resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), {
           rememberMcpSignIns: true, selectedMcpServers: references,
         }) });
     });
@@ -297,7 +295,7 @@ it.each([
     });
     const changingSettings = registry.runTransition(['copilot'], async () => {
       updateCopilotProviderSettings(settings, {
-        resourcesByHost: updateCopilotHostResources(settings, { rememberMcpSignIns: false }),
+        resourcesByHost: updateCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey(), { rememberMcpSignIns: false }),
       });
     });
     await cancelled.promise;
@@ -315,7 +313,7 @@ it.each([
       : []);
     expect(messages.map(message => message.includes('SDK stop failed.')))
       .toEqual(commits ? [] : [operation !== 'auth-gate', operation !== 'auth-gate']);
-    expect(getCopilotHostResources(settings).rememberMcpSignIns).toBe(!commits);
+    expect(getCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey()).rememberMcpSignIns).toBe(!commits);
     expect(service.getState(references[0])).toEqual({ phase: 'unchecked' });
     await service.dispose();
   },
@@ -369,22 +367,21 @@ it('fences old probes when a failed chat lease skips quiescence and fresh checks
   const interactionPort: ProviderInteractionPort = {
     requestApproval: async () => { throw new Error('Unexpected approval.'); },
     askUserQuestion: async () => { throw new Error('Unexpected question.'); },
-    requestPlanDecision: async () => { throw new Error('Unexpected plan decision.'); },
     dismissInteraction: () => {},
   };
   const chatClient = new FakeCopilotSdkClient({
     stopBehavior: async () => { throw new Error('Chat runtime stop failed.'); },
   });
   const lease = registry.acquire(
-    new CopilotExecutionBackend(host, { runtime: new FakeCopilotSdkRuntime(() => chatClient) }),
-    { interactionPort, lifecycle: 'persistent', nativePersistence: 'provider-default', vaultWorkingDirectory: root },
+    new CopilotExecutionBackend(host.getRuntimeHost('copilot'), { runtime: new FakeCopilotSdkRuntime(() => chatClient) }),
+    { interactionPort, lifecycle: 'persistent', nativePersistence: 'provider-default', workingDirectory: root },
     'chat',
   );
   const events: ProviderExecutionEvent[] = [];
   for await (const event of lease.session.execute({
     configuration: {
       model: 'copilot/gpt-5-mini',
-      systemInstructions: { kind: 'explicit', instructions: 'Synthetic chat lease.' },
+      systemInstructions: { kind: 'main-agent', instructions: 'Synthetic chat lease.' },
     },
     input: [{ type: 'text', text: 'Start the chat runtime.' }],
     signal: new AbortController().signal,

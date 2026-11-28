@@ -1,6 +1,7 @@
 import type { ProviderHost } from '@/core/providers/ProviderHost';
-import { getVaultPath } from '@/utils/path';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 
+import { getEnabledCopilotModels, readCopilotConfig } from '../config';
 import { getCopilotHostResources } from '../resources/CopilotHostResources';
 import { resolveCopilotSelectedResources } from '../resources/CopilotResourceResolver';
 import type { CopilotMcpServerReference, CopilotResourceSettings } from '../resources/CopilotResourceSettings';
@@ -8,7 +9,6 @@ import { CopilotClientFactory } from '../sdk/CopilotClientFactory';
 import { copilotNativeSilenceError, settleNativeWithin } from '../sdk/CopilotNativeBudget';
 import { CopilotRuntimeError, describeError } from '../sdk/CopilotRuntimeError';
 import type { CopilotSdkRuntime, CopilotSdkSession } from '../sdk/CopilotSdkPort';
-import { getCopilotProviderSettings, getEnabledCopilotModels } from '../settings';
 
 export type CopilotMcpSignInState =
   | { readonly phase: 'idle' | 'starting' }
@@ -30,6 +30,7 @@ interface CopilotMcpSignInAttempt {
 }
 
 export class CopilotMcpSignInCoordinator {
+  private readonly runtimeHost: ProviderRuntimeHost;
   private readonly factory: CopilotClientFactory;
   private readonly states = new Map<string, CopilotMcpSignInState>();
   private readonly listeners = new Set<() => void>();
@@ -50,7 +51,8 @@ export class CopilotMcpSignInCoordinator {
     private readonly host: ProviderHost,
     options: { readonly runtime?: CopilotSdkRuntime } = {},
   ) {
-    this.factory = new CopilotClientFactory(host, options);
+    this.runtimeHost = host.getRuntimeHost('copilot');
+    this.factory = new CopilotClientFactory(this.runtimeHost, options);
     this.unregister = host.executionLifecycleRegistry.registerTransitionHook('copilot', {
       beforeTransition: async () => {
         this.transitioning = true;
@@ -183,7 +185,7 @@ export class CopilotMcpSignInCoordinator {
     if (generation !== this.host.executionLifecycleRegistry.getProviderGeneration('copilot')) {
       throw new Error('Copilot settings changed during MCP sign-in. Try again.');
     }
-    const selection = getCopilotHostResources(this.host.settings);
+    const selection = getCopilotHostResources(this.runtimeHost.config, this.runtimeHost.storage.installationKey);
     if (!selection.rememberMcpSignIns) {
       throw new Error('Enable Remember MCP sign-ins to connect a server from settings.');
     }
@@ -216,8 +218,8 @@ export class CopilotMcpSignInCoordinator {
     if (server.type !== 'http' && server.type !== 'sse') {
       throw new Error('Browser sign-in is available for HTTP and SSE MCP servers.');
     }
-    const [model] = getEnabledCopilotModels(getCopilotProviderSettings(this.host.settings));
-    const workingDirectory = getVaultPath(this.host.app);
+    const [model] = getEnabledCopilotModels(readCopilotConfig(this.runtimeHost.config));
+    const workingDirectory = this.runtimeHost.workingDirectory;
     if (!workingDirectory || !model) throw new Error('Connect Copilot and select a model first.');
     signal.throwIfAborted();
     const identity = await this.factory.resolveIdentity(workingDirectory);

@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { type EventRef, Notice } from 'obsidian';
 
 import type { ProviderHost } from '@/core/providers/ProviderHost';
-import { getVaultPath } from '@/utils/path';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 
+import { getEnabledCopilotModels, readCopilotConfig } from '../config';
 import { computeCopilotEnvironmentHash } from '../env/CopilotSettingsReconciler';
 import { getCopilotHostResources } from '../resources/CopilotHostResources';
 import { resolveCopilotSelectedResources } from '../resources/CopilotResourceResolver';
@@ -17,7 +18,6 @@ import type {
   CopilotSdkRuntime,
   CopilotSdkSession,
 } from '../sdk/CopilotSdkPort';
-import { getCopilotProviderSettings, getEnabledCopilotModels } from '../settings';
 
 export type CopilotMcpReadinessState = CopilotMcpReadiness
   | { readonly phase: 'unchecked' | 'queued' | 'checking' };
@@ -27,6 +27,7 @@ const BACKGROUND_CHECK_INTERVAL_MS = 15 * 60_000;
 
 /** A bounded queue, with an isolated native lease for each selected server. */
 export class CopilotMcpReadinessCoordinator {
+  private readonly runtimeHost: ProviderRuntimeHost;
   private readonly factory: CopilotClientFactory;
   private readonly states = new Map<string, {
     stamp: string;
@@ -51,7 +52,8 @@ export class CopilotMcpReadinessCoordinator {
   private lastCheckedAt = -Infinity;
 
   constructor(private readonly host: ProviderHost, options: { runtime?: CopilotSdkRuntime } = {}) {
-    this.factory = new CopilotClientFactory(host, options);
+    this.runtimeHost = host.getRuntimeHost('copilot');
+    this.factory = new CopilotClientFactory(this.runtimeHost, options);
     this.unregister = host.executionLifecycleRegistry.registerTransitionHook('copilot', {
       beforeTransition: async () => {
         this.transitioning = true;
@@ -130,7 +132,7 @@ export class CopilotMcpReadinessCoordinator {
   }
 
   ensureChecked(): Promise<void> {
-    if (!getCopilotProviderSettings(this.host.settings).enabled) return Promise.resolve();
+    if (!readCopilotConfig(this.runtimeHost.config).enabled) return Promise.resolve();
     return this.enqueue(undefined, true);
   }
 
@@ -143,7 +145,7 @@ export class CopilotMcpReadinessCoordinator {
         if (generation === this.cancellationGeneration) return this.enqueue(reference, onlyUnchecked);
       });
     }
-    const references = reference ? [reference] : getCopilotHostResources(this.host.settings).selectedMcpServers;
+    const references = reference ? [reference] : this.selection().selectedMcpServers;
     for (const candidate of references) {
       if (!this.selected(candidate)) continue;
       const phase = this.getState(candidate).phase;
@@ -236,7 +238,7 @@ export class CopilotMcpReadinessCoordinator {
           throw new Error(resolution.problems.join('; ') || 'Server configuration is unavailable. Refresh and retry.');
         }
         const fingerprint = hash(resolution);
-        const workingDirectory = getVaultPath(this.host.app);
+        const workingDirectory = this.runtimeHost.workingDirectory;
         if (!workingDirectory) throw new Error('Open a local vault before checking MCP servers.');
         const identity = await this.factory.resolveIdentity(workingDirectory);
         signal.throwIfAborted();
@@ -271,7 +273,7 @@ export class CopilotMcpReadinessCoordinator {
   private resolve(reference: CopilotMcpServerReference) {
     // No vault argument: repository-default skills must not enter a metadata session.
     return resolveCopilotSelectedResources({
-      ...getCopilotHostResources(this.host.settings),
+      ...this.selection(),
       selectedMcpServers: [reference], selectedSkillPaths: [],
     });
   }
@@ -282,7 +284,7 @@ export class CopilotMcpReadinessCoordinator {
     identity: CopilotClientIdentity,
     signal: AbortSignal,
   ): Promise<CopilotMcpReadiness> {
-    const [model] = getEnabledCopilotModels(getCopilotProviderSettings(this.host.settings));
+    const [model] = getEnabledCopilotModels(readCopilotConfig(this.runtimeHost.config));
     if (!model) throw new Error('Connect Copilot and enable a model before checking servers.');
     signal.throwIfAborted();
     const client = await this.factory.createClient(identity);
@@ -328,26 +330,30 @@ export class CopilotMcpReadinessCoordinator {
     return outcome.result;
   }
 
+  private selection() {
+    return getCopilotHostResources(this.runtimeHost.config, this.runtimeHost.storage.installationKey);
+  }
+
   private selected(reference: CopilotMcpServerReference): boolean {
-    return getCopilotHostResources(this.host.settings).selectedMcpServers
+    return this.selection().selectedMcpServers
       .some(candidate => referenceId(candidate) === referenceId(reference));
   }
 
   private stamp(): string {
-    const selection = getCopilotHostResources(this.host.settings);
-    const settings = getCopilotProviderSettings(this.host.settings);
+    const selection = this.selection();
+    const settings = readCopilotConfig(this.runtimeHost.config);
     return hash([
       settings.enabled,
       getEnabledCopilotModels(settings).length > 0,
       computeCopilotEnvironmentHash(this.host.settings),
-      getVaultPath(this.host.app),
+      this.runtimeHost.workingDirectory,
       selection.selectedMcpServers,
       selection.rememberMcpSignIns === true,
     ]);
   }
 
   private checkInBackground(force = false): void {
-    const settings = getCopilotProviderSettings(this.host.settings);
+    const settings = readCopilotConfig(this.runtimeHost.config);
     if (!this.started || this.disposed || !settings.enabled || getEnabledCopilotModels(settings).length === 0) return;
     void (force ? this.check() : this.ensureChecked()).catch(error => {
       new Notice(`MCP readiness check failed: ${describeError(error)}`);
@@ -355,8 +361,8 @@ export class CopilotMcpReadinessCoordinator {
   }
 
   private notifyAuthenticationRequired(): void {
-    if (!this.started || this.disposed || !getCopilotProviderSettings(this.host.settings).enabled) return;
-    const selection = getCopilotHostResources(this.host.settings);
+    if (!this.started || this.disposed || !readCopilotConfig(this.runtimeHost.config).enabled) return;
+    const selection = this.selection();
     const selectedIds = new Set(selection.selectedMcpServers.map(referenceId));
     for (const id of this.notifiedAuth) {
       if (!selectedIds.has(id)) this.notifiedAuth.delete(id);

@@ -1,4 +1,6 @@
-import { type App, Modal, Notice } from 'obsidian';
+import { type App, Notice } from 'obsidian';
+
+import { AccessibleModal } from '@/shared/modals/AccessibleModal';
 
 import {
   type CopilotMcpSignInCoordinator,
@@ -8,7 +10,7 @@ import {
 import type { CopilotMcpServerReference } from '../resources/CopilotResourceSettings';
 import { describeError } from '../sdk/CopilotRuntimeError';
 
-export class CopilotMcpSignInModal extends Modal {
+export class CopilotMcpSignInModal extends AccessibleModal {
   private unsubscribe: (() => void) | null = null;
 
   constructor(
@@ -21,8 +23,6 @@ export class CopilotMcpSignInModal extends Modal {
 
   onOpen(): void {
     this.setTitle(`Sign in to ${this.reference.name}`);
-    this.modalEl.setAttribute('role', 'dialog');
-    this.modalEl.setAttribute('aria-modal', 'true');
     this.unsubscribe = this.service.subscribe(() => this.render(this.service.getState(this.reference)));
     this.render({ phase: 'starting' });
     void this.service.signIn(this.reference);

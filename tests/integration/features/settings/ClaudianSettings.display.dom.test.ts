@@ -240,6 +240,47 @@ it('titles each provider tab with its own icon, keeping the provider name as its
   expect(await axe(h.container.querySelector('.claudian-settings-provider-tabs')!)).toHaveNoViolations();
 });
 
+it.each(['Codex', 'General'])('unsubscribes a provider view when switching to %s, then recreates it on return', async destination => {
+  const h = await createSettings();
+  const updates = new EventTarget();
+  h.providers[0].render.mockImplementation(container => {
+    const status = container.createEl('output', { text: 'Not checked' });
+    const publish = () => { status.textContent = 'Checked'; };
+    updates.addEventListener('check', publish);
+    return { refresh() {}, dispose() { updates.removeEventListener('check', publish); } };
+  });
+  const ui = within(h.container);
+  fireEvent.click(ui.getByRole('button', { name: 'Providers' }));
+  const first = await ui.findByText('Not checked');
+  fireEvent.click(ui.getByRole('button', { name: destination }));
+  updates.dispatchEvent(new Event('check'));
+  expect(first.textContent).toBe('Not checked');
+  fireEvent.click(ui.getByRole('button', { name: destination === 'Codex' ? 'Claude Code' : 'Providers' }));
+  await ui.findByText('Not checked');
+  updates.dispatchEvent(new Event('check'));
+  expect(ui.getByText('Checked')).not.toBe(first);
+});
+
+it('does not open a hidden provider view when workspace initialization completes', async () => {
+  const h = await createSettings();
+  const provider = h.providers[0];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  provider.initialize.mockImplementationOnce(async () => {
+    await gate;
+    return { settingsTabRenderer: { render: provider.render } };
+  });
+  const ui = within(h.container);
+  fireEvent.click(ui.getByRole('button', { name: 'Providers' }));
+  const initialized = ProviderWorkspaceRegistry.ensureInitialized(h.host.providerHost, provider.id, 'settings-tab');
+  fireEvent.click(ui.getByRole('button', { name: 'General' }));
+  release();
+  await initialized;
+  expect(ui.queryByText('claude settings loaded')).toBeNull();
+  fireEvent.click(ui.getByRole('button', { name: 'Providers' }));
+  expect(await ui.findByText('claude settings loaded')).toBeDefined();
+});
+
 it('updates a disabled provider surface from its committed enablement notification', async () => {
   const h = await createSettings({
     settingsProvider: 'codex', providerConfigs: { codex: { enabled: false } },

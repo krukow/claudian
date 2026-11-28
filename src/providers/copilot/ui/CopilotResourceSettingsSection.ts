@@ -1,12 +1,15 @@
 import * as os from 'node:os';
 
-import { Notice, setIcon, Setting } from 'obsidian';
+import { Notice, setIcon } from 'obsidian';
+
+import { getProviderConfig } from '@/core/providers/providerConfig';
+import { t } from '@/i18n/i18n';
+import { AccessibleSetting } from '@/shared/settings/AccessibleSetting';
 
 import type { ProviderSettingsTabRendererContext } from '../../../core/providers/types';
 import type { ClaudianSettings } from '../../../core/types';
-import { getVaultPath } from '../../../utils/path';
 import type { CopilotMcpReadinessState } from '../app/CopilotMcpReadinessCoordinator';
-import { getCopilotWorkspaceServices } from '../app/CopilotWorkspaceServices';
+import type { CopilotWorkspaceServices } from '../app/CopilotWorkspaceServices';
 import {
   getCopilotHostResources,
   updateCopilotHostResources,
@@ -77,10 +80,12 @@ type ResourceKindFilter = 'all' | ResourceRow['reference']['kind'];
 export function renderCopilotResourceSettings(
   container: HTMLElement,
   context: ProviderSettingsTabRendererContext,
+  workspace: Pick<CopilotWorkspaceServices, 'commandLoader' | 'mcpReadiness' | 'mcpSignIn'>,
 ): () => void {
-  const workspace = getCopilotWorkspaceServices();
   let disposed = false;
-  const settingsBag = context.plugin.settings as unknown as Record<string, unknown>;
+  let signInModal: CopilotMcpSignInModal | null = null;
+  const scoped = context.plugin.getRuntimeHost(COPILOT_PROVIDER_ID);
+  const readSelection = () => getCopilotHostResources(scoped.config, scoped.storage.installationKey);
   let inventory: CopilotResourceInventory | null = null;
   let discoveryFailure: string | null = null;
   let saveFailure: string | null = null;
@@ -91,7 +96,7 @@ export function renderCopilotResourceSettings(
   let saving = 0;
   const renderedRows = new Map<string, RenderedResourceRow>();
 
-  new Setting(container).setName('Resources').setHeading();
+  new AccessibleSetting(container).setName('Resources').setHeading();
   container.createEl('p', {
     cls: 'setting-item-description',
     text: RESOURCES_DESCRIPTION,
@@ -106,13 +111,14 @@ export function renderCopilotResourceSettings(
       await context.plugin.applyProviderRuntimeSettings(
         [COPILOT_PROVIDER_ID],
         (settings: ClaudianSettings) => {
-          const bag = settings as unknown as Record<string, unknown>;
-          updateCopilotProviderSettings(bag, {
-            resourcesByHost: updateCopilotHostResources(bag, mutate(getCopilotHostResources(bag))),
+          const config = getProviderConfig(settings, COPILOT_PROVIDER_ID);
+          const key = scoped.storage.installationKey;
+          updateCopilotProviderSettings(settings, {
+            resourcesByHost: updateCopilotHostResources(config, key, mutate(getCopilotHostResources(config, key))),
           });
         },
         () => {
-          getCopilotWorkspaceServices().commandLoader.requestRefresh();
+          workspace.commandLoader.requestRefresh();
         },
       );
       saveFailure = null;
@@ -133,7 +139,7 @@ export function renderCopilotResourceSettings(
     description: 'Absolute paths to MCP configuration files outside the standard '
       + 'locations, one per line. Use this for a configuration Claudian would not '
       + 'otherwise look at.',
-    getValue: () => getCopilotHostResources(settingsBag).additionalMcpConfigPaths,
+    getValue: () => readSelection().additionalMcpConfigPaths,
     name: 'Additional MCP configuration files',
     onChange: async paths => persist(() => ({ additionalMcpConfigPaths: paths })),
     placeholder: '/Users/you/private/mcp-config.json',
@@ -143,7 +149,7 @@ export function renderCopilotResourceSettings(
     container,
     description: 'Absolute paths to skill folders outside the standard locations, one per '
       + 'line. A path may be a folder of skills or one skill folder containing SKILL.md.',
-    getValue: () => getCopilotHostResources(settingsBag).additionalSkillRoots,
+    getValue: () => readSelection().additionalSkillRoots,
     name: 'Additional skill folders',
     onChange: async roots => persist(() => ({ additionalSkillRoots: roots })),
     placeholder: '/Users/you/private/skills',
@@ -199,15 +205,15 @@ export function renderCopilotResourceSettings(
     renderStatus();
   });
 
-  const rememberSetting = new Setting(container)
-    .setName('Remember MCP sign-ins')
+  const rememberSetting = new AccessibleSetting(container)
+    .setName(t('settings.copilot.rememberSignIns'))
     .setDesc('On by default for selected HTTP/SSE servers; turn off to prevent future MCP '
       + 'sign-ins from being saved. The Copilot CLI normally uses the OS keychain; if '
       + 'unavailable, it may store plaintext token files outside the vault. Turning this on '
       + 'does not sign in any server by itself, and turning it off does not delete cached tokens.');
   const remember = rememberSetting.controlEl.createEl('input');
   remember.type = 'checkbox';
-  remember.setAttribute('aria-label', 'Remember MCP sign-ins');
+  remember.setAttribute('aria-label', t('settings.copilot.rememberSignIns'));
   remember.addEventListener('change', () => {
     const selected = remember.checked;
     void persist(() => ({ rememberMcpSignIns: selected }));
@@ -220,7 +226,7 @@ export function renderCopilotResourceSettings(
   const problemsEl = container.createDiv({ cls: 'claudian-copilot-resources-problems' });
 
   const setAll = async (enabled: boolean): Promise<void> => {
-    const rows = buildRows(getCopilotHostResources(settingsBag), inventory, persist);
+    const rows = buildRows(readSelection(), inventory, persist);
     const duplicateNames = findCopilotDuplicateNames(rows.map(row => row.label.toLowerCase()));
     let skipped = 0;
     const targets = rows.filter(row => {
@@ -279,12 +285,12 @@ export function renderCopilotResourceSettings(
     bulkStatus = '';
     renderStatus();
     try {
-      const selection = getCopilotHostResources(settingsBag);
+      const selection = readSelection();
       inventory = await discoverCopilotResources({
         additionalMcpConfigPaths: selection.additionalMcpConfigPaths,
         additionalSkillRoots: selection.additionalSkillRoots,
         homeDirectory: os.homedir(),
-        vaultDirectory: getVaultPath(context.plugin.app) ?? '',
+        vaultDirectory: scoped.workingDirectory ?? '',
       });
       if (refreshing && !disposed) {
         await persist(() => ({}));
@@ -308,7 +314,7 @@ export function renderCopilotResourceSettings(
 
   function renderStatus(): void {
     if (disposed) return;
-    const selection = getCopilotHostResources(settingsBag);
+    const selection = readSelection();
     remember.checked = selection.rememberMcpSignIns === true;
     remember.disabled = saving > 0;
     discoverButton.disabled = discovering || saving > 0;
@@ -378,7 +384,7 @@ export function renderCopilotResourceSettings(
   function renderList(): void {
     if (disposed) return;
     problemsEl.empty();
-    const selection = getCopilotHostResources(settingsBag);
+    const selection = readSelection();
     const rows = buildRows(selection, inventory, persist)
       .filter(row => matchesFilter(row, filter, kindFilter));
     const ids = new Set(rows.map(resourceRowId));
@@ -447,7 +453,9 @@ export function renderCopilotResourceSettings(
             attr: { type: 'button', 'aria-label': `Sign in to ${reference.name}` },
           });
           rendered.signIn.addEventListener('click', () => {
-            if (!disposed) new CopilotMcpSignInModal(context.plugin.app, workspace.mcpSignIn, reference).open();
+            if (disposed || signInModal) return;
+            signInModal = new CopilotMcpSignInModal(context.plugin.app, workspace.mcpSignIn, reference);
+            signInModal.setCloseCallback(() => { signInModal = null; }).open();
           });
         }
         const disabled = saving > 0 || !row.selected || row.missing || selection.rememberMcpSignIns !== true;
@@ -497,6 +505,7 @@ export function renderCopilotResourceSettings(
     if (disposed) return;
     disposed = true;
     unsubscribeReadiness();
+    signInModal?.close();
   };
 }
 
@@ -683,7 +692,7 @@ interface PathListSettingOptions {
 }
 
 function renderPathListSetting(options: PathListSettingOptions): void {
-  new Setting(options.container)
+  new AccessibleSetting(options.container)
     .setName(options.name)
     .setDesc(options.description)
     .addTextArea((text) => {
