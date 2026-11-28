@@ -1,3 +1,4 @@
+// @test-ci {"native":true}
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -6,8 +7,22 @@ import { discoverCopilotRepositorySkills, discoverCopilotResources } from '@/pro
 
 let workspace: string;
 
-jest.mock('node:os', () => ({
-  ...jest.requireActual<typeof os>('node:os'),
+// A test directory may itself sit in a checkout. Only its synthetic Git roots belong to the fixture.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return {
+    ...actual,
+    stat: (file: string) => {
+      if (path.basename(file) === '.git' && !file.startsWith(`${workspace}${path.sep}`)) {
+        throw Object.assign(new Error('Outside the fixture'), { code: 'ENOENT' });
+      }
+      return actual.stat(file);
+    },
+  };
+});
+
+vi.mock('node:os', async (importOriginal) => ({
+  ...await importOriginal<typeof os>(),
   homedir: () => path.join(workspace, 'home'),
 }));
 
@@ -159,6 +174,15 @@ describe('discoverCopilotResources', () => {
         scope: 'custom',
       },
     ]);
+  });
+
+  it.each([
+    ['label: &command notes-review\nname: *command\ndescription: >-\n  Reviews\n  notes', 'Reviews notes'],
+    ['name: notes-review\ndescription: Reviews: notes', 'Reviews: notes'],
+  ])('preserves skill metadata when reading the native package header %j', async (header, description) => {
+    await writeFile('home/.copilot/skills/review/SKILL.md', `---\n${header}\n---\nInstructions.`);
+    const inventory = await discover();
+    expect(inventory.skills).toMatchObject([{ commandName: 'notes-review', description }]);
   });
 
   it('accepts a custom root that is itself one skill package', async () => {

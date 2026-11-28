@@ -1,7 +1,6 @@
-import { getRuntimeEnvironmentText } from '../../../core/providers/providerEnvironment';
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
-import { parseEnvironmentVariables } from '../../../utils/env';
-import { getVaultPath } from '../../../utils/path';
+import { parseEnvironmentVariables } from '@/core/process/env';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
+
 import {
   buildCopilotRuntimeEnvironment,
   resolveCopilotHomeDirectory,
@@ -43,7 +42,7 @@ export class CopilotClientFactory {
   private readonly runtime: CopilotSdkRuntime;
 
   constructor(
-    private readonly host: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     options: CopilotClientFactoryOptions = {},
   ) {
     this.runtime = options.runtime ?? copilotSdkRuntime;
@@ -54,7 +53,7 @@ export class CopilotClientFactory {
    * Callers compare it against a live client's identity to decide whether to recycle.
    */
   async resolveIdentity(workingDirectory: string): Promise<CopilotClientIdentity> {
-    const cliPath = await this.host.getResolvedProviderCliPath('copilot');
+    const cliPath = await this.host.resolveCliPath();
     if (!cliPath) {
       throw copilotConfigurationError(
         'The Copilot CLI could not be launched. Install it and set the CLI path in '
@@ -71,15 +70,13 @@ export class CopilotClientFactory {
       );
     }
 
-    const providerEnvironment = parseEnvironmentVariables(
-      getRuntimeEnvironmentText(this.host.settings, 'copilot'),
-    );
-    const vaultPath = getVaultPath(this.host.app) ?? workingDirectory;
+    const providerEnvironment = parseEnvironmentVariables(this.host.environmentText);
+    const baseDirectory = resolveCopilotHomeDirectory(this.host.workingDirectory ?? workingDirectory);
     return {
-      baseDirectory: resolveCopilotHomeDirectory(vaultPath),
+      baseDirectory,
       cliPath,
       environment: buildCopilotRuntimeEnvironment({
-        baseDirectory: resolveCopilotHomeDirectory(vaultPath),
+        baseDirectory,
         cliPath,
         providerEnvironment,
         trustedPath: resolveCopilotTrustedPath(cliPath),

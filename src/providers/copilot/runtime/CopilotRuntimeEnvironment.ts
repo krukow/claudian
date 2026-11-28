@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { getEnhancedPath } from '../../../utils/env';
+import { getEnhancedPath } from '@/core/process/env';
+
 import { toAbsoluteCopilotPath } from './CopilotAbsolutePath';
 import {
   canonicalizeCopilotHostPath,

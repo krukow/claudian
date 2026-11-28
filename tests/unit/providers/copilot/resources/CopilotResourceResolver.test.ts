@@ -1,3 +1,4 @@
+// @test-ci {"native":true}
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -10,8 +11,8 @@ import {
 
 let workspace: string;
 
-jest.mock('node:os', () => ({
-  ...jest.requireActual<typeof os>('node:os'),
+vi.mock('node:os', async (importOriginal) => ({
+  ...await importOriginal<typeof os>(),
   homedir: () => path.join(workspace, 'home'),
 }));
 

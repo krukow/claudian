@@ -1,9 +1,9 @@
 import * as path from 'node:path';
 
+import type { CopilotPermissionMode } from '../config';
 import type { CopilotReasoningEffort } from '../models';
 import { isAbsoluteCopilotPath } from '../runtime/CopilotAbsolutePath';
 import { canonicalizeCopilotHostPath } from '../runtime/CopilotCanonicalPath';
-import type { CopilotPermissionMode } from '../settings';
 import {
   acquireNativeWithin,
   copilotNativeSilenceError,
@@ -561,9 +561,13 @@ function noActivePermissionTurn(): CopilotSdkPermissionResult {
 }
 
 function decodePermissionPrompt(value: unknown): CopilotSdkPermissionPrompt {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  if (value === undefined) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { canOfferSessionApproval: false };
   const prompt = value as Record<string, unknown>;
   const result: CopilotSdkPermissionPrompt = {
+    ...(prompt.kind === 'commands' || prompt.kind === 'write' || 'canOfferSessionApproval' in prompt
+      ? { canOfferSessionApproval: prompt.canOfferSessionApproval === true }
+      : {}),
     ...(prompt.managedApprovalRequired !== undefined && prompt.managedApprovalRequired !== false
       ? { managedApprovalRequired: true }
       : {}),
@@ -1119,7 +1123,9 @@ function toSessionConfig(
     },
     model: config.model,
     permissions: {
-      onRequest: request => permissions ? permissions.sdkCallback() : config.onPermissionRequest(request),
+      onRequest: (request, invocation) => permissions
+        ? permissions.sdkCallback()
+        : config.onPermissionRequest(request, decodePermissionPrompt(invocation.promptRequest)),
     },
     plugins: { directories: [] },
     skills: {

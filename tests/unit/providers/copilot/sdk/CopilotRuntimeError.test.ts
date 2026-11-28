@@ -17,8 +17,8 @@ import {
   toCopilotSendError,
 } from '@/providers/copilot/sdk/CopilotRuntimeError';
 
-jest.mock('node:child_process', () => ({
-  ...jest.requireActual('node:child_process'),
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...await importOriginal<typeof import('node:child_process')>(),
   spawn: () => { throw new Error('Native processes are forbidden in error-classification tests.'); },
 }));
 
@@ -137,6 +137,21 @@ describe('toCopilotRuntimeError', () => {
 
     expect(toCopilotRuntimeError(cause)).toMatchObject({
       category: 'provider', recoverable: true, message: cause.message, cause,
+    });
+  });
+
+  it('reports the exact Entra broker scope refusal without exposing the server URL', () => {
+    const url = 'https://mcp.example.test/private-path';
+    const prefix = `Request session.mcp.oauth.login failed with message: Microsoft Entra sign-in for ${url} failed: `;
+    const cause = new Error(`${prefix}this server's advertised scopes could not be safely validated for the account broker`);
+    const error = toCopilotRuntimeError(cause);
+    expect(error).toMatchObject({ category: 'configuration', recoverable: false, cause });
+    expect(error.message).toContain('Ask the server administrator to check its advertised OAuth scopes');
+    expect(error.message).not.toContain(url);
+
+    const other = new Error(`${prefix}the account broker did not respond`);
+    expect(toCopilotRuntimeError(other)).toMatchObject({
+      category: 'provider', recoverable: true, message: other.message, cause: other,
     });
   });
 });

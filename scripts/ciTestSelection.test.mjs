@@ -105,6 +105,8 @@ test('real dependency discovery retains native launch checks for shared process 
     'tests/integration/providers/codex/execution/CodexExecutionBackend.protocol.test.ts',
     'tests/integration/providers/codex/execution/CodexExecutionBackend.test.ts',
     'tests/integration/providers/codex/runtime/CodexSharedRuntime.test.ts',
+    'tests/integration/providers/copilot/CopilotBrowserLogin.test.ts',
+    'tests/integration/providers/copilot/CopilotExecutionSession.turn.smoke.test.ts',
     'tests/integration/providers/deepseek/app/DeepSeekWorkspaceServices.test.ts',
     'tests/integration/providers/deepseek/runtime/DeepSeekCLIResolver.test.ts',
     'tests/integration/providers/deepseek/runtime/DeepSeekHostProcess.test.ts',
@@ -133,6 +135,9 @@ test('real dependency discovery retains native launch checks for shared process 
     'tests/integration/providers/pi/execution/PiRecoveryContext.test.ts',
     'tests/integration/providers/pi/history/PiConversationHistoryService.test.ts',
     'tests/integration/providers/pi/runtime/PiCLIInstallation.test.ts',
+    'tests/unit/providers/copilot/runtime/CopilotModelDiscoveryService.test.ts',
+    'tests/unit/providers/copilot/sdk/CopilotClientFactory.test.ts',
+    'tests/unit/providers/copilot/sdk/CopilotSdkRuntime.test.ts',
   ]);
   assert.equal(result.piWindows, true);
   assert.ok(result.testFiles.includes('tests/unit/core/process/windowsCmdShim.test.ts'));

@@ -1,6 +1,6 @@
 import type { ProviderSessionLifecycle } from '../../../core/execution';
+import type { CopilotPermissionMode } from '../config';
 import type { CopilotReasoningEffort } from '../models';
-import type { CopilotPermissionMode } from '../settings';
 import type {
   MCPServerConfig,
   Model,
@@ -25,11 +25,12 @@ export type CopilotSdkMcpServerConfig = MCPServerConfig;
 export type CopilotSdkModel = Model;
 export type CopilotSdkPermissionRequest = PermissionRequest;
 export type CopilotSdkPermissionResult = PermissionRequestResult;
-/** Metadata used to decide whether an assisted permission still needs a human. */
+/** Native constraints on the permission choices the host may offer. */
 export interface CopilotSdkPermissionPrompt {
   readonly autoApproval?: NonNullable<
     Extract<SessionEvent, { type: 'permission.requested' }>['data']['promptRequest']
   >['assistedApproval'];
+  readonly canOfferSessionApproval?: boolean;
   readonly managedApprovalRequired?: boolean;
   /** Ends when the native prompt is resolved, cancelled, or loses its turn. */
   readonly signal?: AbortSignal;

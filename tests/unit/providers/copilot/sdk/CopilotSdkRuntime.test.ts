@@ -1,3 +1,4 @@
+// @test-ci {"native":true}
 import {
   mkdirSync,
   mkdtempSync,
@@ -10,9 +11,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import type { CopilotClientOptions, CopilotSession, SessionEvent, SessionOptionsBase } from '@microsoft/copilot-sdk';
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 
 import type { ProviderApprovalInteractionRequest, ProviderInteractionPort } from '@/core/execution';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
 import { CopilotInteractionHandler } from '@/providers/copilot/execution/CopilotInteractionHandler';
 import { CopilotClientFactory } from '@/providers/copilot/sdk/CopilotClientFactory';
 import type {
@@ -29,6 +30,7 @@ import type { CopilotPermissionMode } from '@/providers/copilot/settings';
 import { createDeferred, type Deferred } from './FakeCopilotSdkRuntime';
 
 type NativePermissionMode = 'off' | 'on' | 'auto';
+const fixtureStateDirectory = path.resolve('synthetic-state', 'copilot');
 type NativeOptionsUpdate = Parameters<CopilotSession['rpc']['options']['update']>[0];
 type NativeWarning = Extract<SessionEvent, { type: 'session.warning' }>;
 interface NativeMcpSignInRequest {
@@ -296,7 +298,7 @@ class FakeSdkCopilotClient {
   }
 }
 
-jest.mock('@/providers/copilot/sdk/copilotSdkModule', () => ({
+vi.mock('@/providers/copilot/sdk/copilotSdkModule', () => ({
   CopilotClient: FakeSdkCopilotClient,
   RuntimeConnection: { forSpawnedStdio: (options: object) => ({ kind: 'spawned-stdio', ...options }) },
 }));
@@ -308,17 +310,17 @@ function neverAnswers<T>(): Promise<T> {
 
 /** Runs the body with fake timers, restoring real ones however it ends. */
 async function withFakeTimers(body: () => Promise<void>): Promise<void> {
-  jest.useFakeTimers();
+  vi.useFakeTimers();
   try {
     await body();
   } finally {
-    jest.useRealTimers();
+    vi.useRealTimers();
   }
 }
 
 async function createClient(): Promise<CopilotSdkClient> {
   return copilotSdkRuntime.createClient({
-    baseDirectory: '/state/copilot',
+    baseDirectory: fixtureStateDirectory,
     cliPath: '/usr/local/bin/copilot',
     environment: {},
     workingDirectory: '/vault',
@@ -379,10 +381,11 @@ it('holds factory startup ownership until the timed-out SDK client finishes clea
       await release.promise;
       return [];
     };
-    const factory = new CopilotClientFactory({ settings: {} } as ProviderHost, { runtime: copilotSdkRuntime });
+    const { host } = await createProviderHostFixture();
+    const factory = new CopilotClientFactory(host.getRuntimeHost('copilot'), { runtime: copilotSdkRuntime });
     let settled = false;
     const opening = factory.createClient({
-      baseDirectory: '/state/copilot',
+      baseDirectory: fixtureStateDirectory,
       cliPath: '/usr/local/bin/copilot',
       environment: {},
       workingDirectory: '/vault',
@@ -390,11 +393,11 @@ it('holds factory startup ownership until the timed-out SDK client finishes clea
       value => { settled = true; return value; },
       (error: unknown) => { settled = true; return error; },
     );
-    await jest.advanceTimersByTimeAsync(30_001);
+    await vi.advanceTimersByTimeAsync(30_001);
     const settledBeforeCleanup = settled;
     const forcedBeforeCleanup = FakeSdkCopilotClient.instances[0]?.forceStopped;
     release.resolve();
-    await jest.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(settledBeforeCleanup).toBe(false);
     expect(forcedBeforeCleanup).toBe(0);
@@ -471,7 +474,7 @@ describe('copilotSdkRuntime MCP sign-in primitive', () => {
       const session = await client.createSession(sessionConfig({ resources }));
       const signingIn = session.signInMcpServer('notes').catch(error => error as Error);
 
-      await jest.advanceTimersByTimeAsync(6_000);
+      await vi.advanceTimersByTimeAsync(6_000);
       initiation.resolve({ authorizationUrl: 'https://auth.example.test/authorize' });
 
       expect(await signingIn).toEqual({ authorizationUrl: 'https://auth.example.test/authorize' });
@@ -486,7 +489,7 @@ describe('copilotSdkRuntime MCP sign-in primitive', () => {
       const session = await client.createSession(sessionConfig({ resources }));
       const signingIn = session.signInMcpServer('notes').catch(error => error as Error);
 
-      await jest.advanceTimersByTimeAsync(31_000);
+      await vi.advanceTimersByTimeAsync(31_000);
 
       expect(await signingIn).toMatchObject({
         category: 'transport', message: expect.stringContaining('30 seconds'),
@@ -620,7 +623,7 @@ describe('copilotSdkRuntime native permission modes', () => {
         resources: { mcpServers: {}, skillDirectories: ['/skills/review'] },
       })).catch(error => error as Error);
 
-      await jest.advanceTimersByTimeAsync(31_000);
+      await vi.advanceTimersByTimeAsync(31_000);
 
       expect(await opening).toMatchObject({
         category: 'transport', message: expect.stringContaining('30 seconds'),
@@ -628,7 +631,7 @@ describe('copilotSdkRuntime native permission modes', () => {
       expect(FakeSdkCopilotClient.instances[0].deletedSessions).toEqual(['copilot-session-1']);
       expect(FakeSdkCopilotSession.instances[0].disconnected).toBe(1);
       permission.resolve({ kind: 'text', text: 'Permission mode configured.' });
-      await jest.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
       expect(FakeSdkCopilotSession.instances[0].disabledSkills).toEqual([]);
       expect(FakeSdkCopilotSession.instances[0].sentProfiles).toEqual([]);
       expect(FakeSdkCopilotClient.instances[0].forceStopped).toBe(1);
@@ -664,11 +667,10 @@ function judgeHandler() {
   const interactionPort: ProviderInteractionPort = {
     requestApproval: async request => {
       approvals.push(request);
-      return { decision: 'deny', interactionId: request.interactionId };
+      return { value: 'reject', interactionId: request.interactionId };
     },
     askUserQuestion: async request => ({ answers: {}, interactionId: request.interactionId }),
     dismissInteraction: () => {},
-    requestPlanDecision: async request => ({ decision: null, interactionId: request.interactionId }),
   };
   const active = { signal: new AbortController().signal, turnId: 'test-turn' };
   const handler = new CopilotInteractionHandler({
@@ -718,12 +720,23 @@ describe('copilotSdkRuntime judge event ownership', () => {
     await session.disconnect();
   });
 
-  it.each(['ask', 'allow-all'] as const)(
-    'keeps the ordinary SDK callback as the only response owner in %s mode',
-    async (permissionMode) => {
+  it.each([
+    ['ask', false, false],
+    ['ask', true, true],
+    ['allow-all', 'true', false],
+    ['allow-all', undefined, false],
+  ] as const)(
+    'passes native standing approval eligibility (%j, %j) to the ordinary callback',
+    async (permissionMode, nativeFlag, expectedFlag) => {
       const prompts: Array<CopilotSdkPermissionPrompt | undefined> = [];
       FakeSdkCopilotClient.behavior.send = async native => {
-        await native.dispatchEvent(permissionEvent('read-1'));
+        const request = {
+          kind: 'write', fileName: 'note.md', diff: '+edit', intention: 'Edit a note.', canOfferSessionApproval: true,
+        } satisfies CopilotSdkPermissionRequest;
+        await native.dispatchEvent(permissionEvent('write-1', undefined, {
+          permissionRequest: request,
+          promptRequest: { ...request, canOfferSessionApproval: nativeFlag },
+        }));
       };
       const client = await createClient();
       const session = await client.createSession(sessionConfig({
@@ -734,11 +747,11 @@ describe('copilotSdkRuntime judge event ownership', () => {
         },
       }));
 
-      await session.send('Read another note.');
+      await session.send('Edit a note.');
 
-      expect(prompts).toEqual([undefined]);
+      expect(prompts).toEqual([{ canOfferSessionApproval: expectedFlag }]);
       expect(FakeSdkCopilotSession.instances[0].permissionResponses).toEqual([{
-        requestId: 'read-1', result: { kind: 'approve-once', approvedInteractively: true },
+        requestId: 'write-1', result: { kind: 'approve-once', approvedInteractively: true },
       }]);
       await session.disconnect();
     },
@@ -993,9 +1006,9 @@ describe('copilotSdkRuntime judge event ownership', () => {
 describe('copilotSdkRuntime client construction', () => {
   it('constructs a keychain-capable client against the CLI it was handed', async () => {
     await copilotSdkRuntime.createClient({
-      baseDirectory: '/state/copilot',
+      baseDirectory: fixtureStateDirectory,
       cliPath: '/usr/local/bin/copilot',
-      environment: { COPILOT_HOME: '/state/copilot' },
+      environment: { COPILOT_HOME: fixtureStateDirectory },
       workingDirectory: '/vault',
     });
     const options = FakeSdkCopilotClient.instances[0]?.options;
@@ -1004,8 +1017,8 @@ describe('copilotSdkRuntime client construction', () => {
       github: { useLoggedInUser: true },
       mode: 'coding-agent',
       runtime: {
-        baseDirectory: '/state/copilot',
-        env: { COPILOT_HOME: '/state/copilot' },
+        baseDirectory: fixtureStateDirectory,
+        env: { COPILOT_HOME: fixtureStateDirectory },
         kind: 'spawned-stdio',
         path: '/usr/local/bin/copilot',
         workingDirectory: '/vault',
@@ -1306,7 +1319,7 @@ describe('copilotSdkRuntime shutdown budget', () => {
         () => new Error('the stop unexpectedly succeeded'),
         (error: unknown) => error as Error,
       );
-      await jest.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
 
       expect((await stopping).message).toMatch(/did not shut down within/);
       expect(FakeSdkCopilotClient.instances[0]?.forceStopped).toBe(1);
@@ -1323,7 +1336,7 @@ describe('copilotSdkRuntime shutdown budget', () => {
         () => new Error('the stop unexpectedly succeeded'),
         (error: unknown) => error as Error,
       );
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
 
       expect((await stopping).message).toMatch(/did not shut down within/);
     });
@@ -1338,7 +1351,7 @@ describe('copilotSdkRuntime shutdown budget', () => {
         () => new Error('the forced stop unexpectedly succeeded'),
         (error: unknown) => error as Error,
       );
-      await jest.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
 
       expect((await forcing).message).toMatch(/did not shut down within/);
     });
@@ -1360,7 +1373,7 @@ describe('copilotSdkRuntime shutdown budget', () => {
         () => new Error('the client unexpectedly started'),
         (error: unknown) => error as Error,
       );
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
 
       expect((await creating).message).toMatch(/refused the handshake/);
       expect(FakeSdkCopilotClient.instances[0]?.forceStopped).toBe(1);
@@ -1385,10 +1398,10 @@ describe('copilotSdkRuntime shutdown budget', () => {
           () => new Error('the stop unexpectedly succeeded'),
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         const failure = await stopping;
         rejectStop(new Error('the CLI answered far too late'));
-        await jest.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
 
         expect(failure.message).toMatch(/did not shut down within/);
         expect(failure.message).not.toMatch(/far too late/);
@@ -1408,7 +1421,7 @@ describe('copilotSdkRuntime shutdown budget', () => {
         const client = await createClient();
 
         const stopping = client.stop().then(() => undefined, () => undefined);
-        await jest.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
         await stopping;
 
         expect(FakeSdkCopilotClient.instances[0]?.stopped).toBe(1);
@@ -1437,10 +1450,10 @@ describe('copilotSdkRuntime shutdown budget', () => {
           () => new Error('the client unexpectedly started'),
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
         const failure = await creating;
         rejectStop(new Error('the CLI answered far too late'));
-        await jest.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
 
         expect(failure.message).toMatch(/refused the handshake/);
       });
@@ -1477,9 +1490,9 @@ describe('copilotSdkRuntime startup budget', () => {
           (client): CopilotSdkClient | Error => client,
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         finishStart();
-        await jest.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(0);
 
         expect(await creating).not.toBeInstanceOf(Error);
         expect(FakeSdkCopilotClient.instances[0]?.stopped).toBe(0);
@@ -1501,11 +1514,11 @@ describe('copilotSdkRuntime startup budget', () => {
             (error: unknown) => error as Error,
           )
           .finally(() => { settled = true; });
-        await jest.advanceTimersByTimeAsync(29_999);
+        await vi.advanceTimersByTimeAsync(29_999);
 
         expect(settled).toBe(false);
 
-        await jest.advanceTimersByTimeAsync(1);
+        await vi.advanceTimersByTimeAsync(1);
 
         expect((await creating).message).toMatch(/did not answer within 30 seconds/);
       });
@@ -1523,7 +1536,7 @@ describe('copilotSdkRuntime startup budget', () => {
         const client = await createClient();
 
         const stopping = client.stop().then(() => undefined, () => undefined);
-        await jest.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(5_000);
 
         expect(FakeSdkCopilotClient.instances[0]?.forceStopped).toBe(1);
 
@@ -1541,7 +1554,7 @@ describe('copilotSdkRuntime startup budget', () => {
           () => new Error('the client unexpectedly started'),
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
 
         expect((await creating).message).toMatch(/did not answer within/);
         expect(FakeSdkCopilotClient.instances[0]?.stopped).toBe(1);
@@ -1567,10 +1580,10 @@ describe('copilotSdkRuntime startup budget', () => {
           () => new Error('the client unexpectedly started'),
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
         const failure = await creating;
         rejectStart(new Error('the CLI answered far too late'));
-        await jest.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
 
         expect(failure.message).toMatch(/did not answer within/);
         expect(failure.message).not.toMatch(/far too late/);
@@ -1599,7 +1612,7 @@ describe('copilotSdkRuntime session budget', () => {
       const resuming = client.resumeSession('saved-session', sessionConfig()).then(
         session => session.sessionId, (error: unknown) => error,
       );
-      await jest.advanceTimersByTimeAsync(12_000);
+      await vi.advanceTimersByTimeAsync(12_000);
       restored.resolve(new FakeSdkCopilotSession('saved-session'));
       expect(await resuming).toBe('saved-session');
     });
@@ -1616,7 +1629,7 @@ describe('copilotSdkRuntime session budget', () => {
           () => new Error('the session unexpectedly opened'),
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(5_000);
 
         expect((await opening).message)
           .toMatch(/did not open a session within 5 seconds.*terminated/);
@@ -1637,7 +1650,7 @@ describe('copilotSdkRuntime session budget', () => {
           () => new Error('the session unexpectedly resumed'),
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
 
         expect((await resuming).message)
           .toMatch(/did not resume the session within 30 seconds.*terminated/);
@@ -1665,10 +1678,10 @@ describe('copilotSdkRuntime session budget', () => {
           () => new Error('the session unexpectedly opened'),
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(5_000);
         const failure = await opening;
         deliver(late);
-        await jest.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(0);
 
         expect(failure.message).toMatch(/did not open a session/);
         expect(late.disconnected).toBe(1);
@@ -1697,10 +1710,10 @@ describe('copilotSdkRuntime session budget', () => {
           () => new Error('the session unexpectedly opened'),
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(5_000);
         const failure = await opening;
         deliver(late);
-        await jest.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(0);
 
         expect(failure.message).not.toMatch(/already gone/);
         expect(late.disconnected).toBe(1);
@@ -1725,10 +1738,10 @@ describe('copilotSdkRuntime session budget', () => {
           () => new Error('the session unexpectedly opened'),
           (error: unknown) => error as Error,
         );
-        await jest.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(5_000);
         const failure = await opening;
         refuse(new Error('the CLI answered far too late'));
-        await jest.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(5_000);
 
         expect(failure.message).toMatch(/did not open a session/);
         expect(failure.message).not.toMatch(/far too late/);
@@ -1741,7 +1754,7 @@ describe('copilotSdkRuntime session budget', () => {
       const client = await createClient();
 
       const session = await client.createSession(sessionConfig());
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
 
       expect(session.sessionId).toBe('copilot-session-1');
       expect(FakeSdkCopilotClient.instances[0]?.stopped).toBe(0);
@@ -1914,7 +1927,7 @@ describe('copilotSdkRuntime session resources', () => {
           session => { outcome = session; },
           error => { outcome = error; },
         );
-        await jest.advanceTimersByTimeAsync(40_000);
+        await vi.advanceTimersByTimeAsync(40_000);
 
         expect(outcome).toBeInstanceOf(Error);
         expect(outcome).toMatchObject({ message: expect.stringContaining(`Last step: ${phase}.`) });
@@ -1937,7 +1950,7 @@ describe('copilotSdkRuntime session resources', () => {
         mcpServers: { notes: notesServer, ready: notesServer },
         skillDirectories: [],
       })).then(() => undefined, (error: unknown) => error);
-      await jest.advanceTimersByTimeAsync(40_000);
+      await vi.advanceTimersByTimeAsync(40_000);
 
       expect(await opening).toMatchObject({
         category: 'transport',
@@ -1966,7 +1979,7 @@ describe('copilotSdkRuntime session resources', () => {
       const opening = client.createSession(resourceConfig()).then(
         () => undefined, (error: unknown) => error,
       );
-      await jest.advanceTimersByTimeAsync(40_000);
+      await vi.advanceTimersByTimeAsync(40_000);
 
       expect(await opening).toMatchObject({
         category: 'transport',
@@ -2004,10 +2017,10 @@ describe('copilotSdkRuntime session resources', () => {
       const opening = client.createSession(resourceConfig()).then(
         () => undefined, (error: unknown) => error,
       );
-      await jest.advanceTimersByTimeAsync(40_000);
+      await vi.advanceTimersByTimeAsync(40_000);
       expect(await opening).toBeInstanceOf(Error);
       deliver();
-      await jest.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(1);
 
       expect(FakeSdkCopilotSession.instances[0]?.disabledSkills).toEqual([]);
       expect(FakeSdkCopilotSession.instances[0]?.optionUpdates).toEqual([]);
@@ -2182,7 +2195,7 @@ describe('copilotSdkRuntime selected server connections', () => {
       const client = await createClient();
 
       const opening = client.createSession(connectingConfig());
-      await jest.advanceTimersByTimeAsync(2_000);
+      await vi.advanceTimersByTimeAsync(2_000);
       const session = await opening;
 
       expect(session.resourceDiagnostics).toEqual([]);
@@ -2313,7 +2326,7 @@ describe('copilotSdkRuntime selected server connections', () => {
         () => new Error('The pending server unexpectedly became ready.'),
         (error: unknown) => error,
       );
-      await jest.advanceTimersByTimeAsync(31_000);
+      await vi.advanceTimersByTimeAsync(31_000);
       const failure = await opening;
 
       expect(failure).toMatchObject({ category: 'transport' });
@@ -2410,7 +2423,7 @@ describe('copilotSdkRuntime skills reached through a link', () => {
     mkdirSync(path.join(root, 'real', 'sibling'), { recursive: true });
     writeFileSync(path.join(root, 'real', 'review', 'SKILL.md'), '---\nname: review\n---\n');
     writeFileSync(path.join(root, 'real', 'sibling', 'SKILL.md'), '---\nname: sibling\n---\n');
-    symlinkSync(path.join(root, 'real'), path.join(root, 'link'), 'dir');
+    symlinkSync(path.join(root, 'real'), path.join(root, 'link'), 'junction');
   });
 
   afterEach(() => {

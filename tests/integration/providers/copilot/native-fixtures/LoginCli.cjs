@@ -2,12 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function waitForTermination() {
-  const timer = setInterval(() => {}, 1000);
-  process.on('SIGTERM', () => {
-    clearInterval(timer);
-    fs.writeFileSync(process.env.LOGIN_FIXTURE_STOPPED, 'stopped');
-    process.exit(1);
-  });
+  fs.writeFileSync(process.env.LOGIN_FIXTURE_PID, String(process.pid));
+  setInterval(() => {}, 1000);
 }
 
 function main() {

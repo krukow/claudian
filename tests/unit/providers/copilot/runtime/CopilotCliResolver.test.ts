@@ -1,45 +1,56 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { getInstallationKey } from '@/core/device/InstallationKey';
+import { parsePathEntries } from '@/core/process/cliPath';
 import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
-import { parsePathEntries } from '@/utils/path';
 
-jest.mock('fs');
-jest.mock('@/utils/env', () => ({
-  ...jest.requireActual('@/utils/env'),
-  getHostnameKey: () => 'current-host',
-}));
+const mockedStat = vi.hoisted(() => vi.fn<(filePath: string) => { isFile(): boolean }>());
+const currentCli = path.resolve('current', 'copilot');
+const legacyCli = path.resolve('legacy', 'copilot');
+const configuredCli = path.resolve('configured', 'copilot');
+const missingCli = path.resolve('missing', 'copilot');
 
-const mockedStat = fs.statSync as jest.Mock;
+vi.mock('fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return {
+    ...actual,
+    existsSync: vi.fn(),
+    accessSync: vi.fn(),
+    statSync: mockedStat,
+    readFileSync: vi.fn(),
+    realpathSync: vi.fn(() => { throw new Error('ENOENT'); }),
+  };
+});
 
 describe('CopilotCliResolver', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
-    (fs.existsSync as jest.Mock).mockReturnValue(false);
+    vi.clearAllMocks();
+    vi.mocked(fs.existsSync).mockReturnValue(false);
   });
 
   it('prefers the current host path over synced paths and the legacy path', () => {
     mockedStat.mockImplementation((filePath: string) => {
-      if (filePath === '/current/copilot' || filePath === '/legacy/copilot') {
+      if (filePath === currentCli || filePath === legacyCli) {
         return { isFile: () => true };
       }
       throw new Error(`ENOENT: ${filePath}`);
     });
 
     expect(new CopilotCliResolver().resolve({
-      'current-host': '/current/copilot',
+      [getInstallationKey()]: currentCli,
       'other-host': '/other/copilot',
-    }, '/legacy/copilot', '')).toBe('/current/copilot');
+    }, legacyCli, '')).toBe(currentCli);
   });
 
   it('falls back through the legacy path and a binary named copilot on the host PATH', () => {
     mockedStat.mockImplementation((filePath: string) => {
-      if (filePath === '/legacy/copilot') {
+      if (filePath === legacyCli) {
         return { isFile: () => true };
       }
       throw new Error(`ENOENT: ${filePath}`);
     });
-    expect(new CopilotCliResolver().resolve({}, '/legacy/copilot', '')).toBe('/legacy/copilot');
+    expect(new CopilotCliResolver().resolve({}, legacyCli, '')).toBe(legacyCli);
 
     const hostBinary = path.join(parsePathEntries(process.env.PATH ?? '')[0] ?? '', 'copilot');
     mockedStat.mockImplementation((filePath: string) => {
@@ -71,26 +82,26 @@ describe('CopilotCliResolver', () => {
 
   it('reads the host CLI path from provider settings and caches the result', () => {
     mockedStat.mockImplementation((filePath: string) => {
-      if (filePath === '/configured/copilot') {
+      if (filePath === configuredCli) {
         return { isFile: () => true };
       }
       throw new Error(`ENOENT: ${filePath}`);
     });
     const settings = {
       providerConfigs: {
-        copilot: { cliPathsByHost: { 'current-host': '/configured/copilot' } },
+        copilot: { cliPathsByHost: { [getInstallationKey()]: configuredCli } },
       },
     };
     const resolver = new CopilotCliResolver();
 
-    expect(resolver.resolveFromSettings(settings)).toBe('/configured/copilot');
-    expect(resolver.resolveFromSettings(settings)).toBe('/configured/copilot');
-    expect(mockedStat.mock.calls.filter(([filePath]) => filePath === '/configured/copilot'))
+    expect(resolver.resolveFromSettings(settings)).toBe(configuredCli);
+    expect(resolver.resolveFromSettings(settings)).toBe(configuredCli);
+    expect(mockedStat.mock.calls.filter(([filePath]) => filePath === configuredCli))
       .toHaveLength(1);
 
     resolver.reset();
-    expect(resolver.resolveFromSettings(settings)).toBe('/configured/copilot');
-    expect(mockedStat.mock.calls.filter(([filePath]) => filePath === '/configured/copilot'))
+    expect(resolver.resolveFromSettings(settings)).toBe(configuredCli);
+    expect(mockedStat.mock.calls.filter(([filePath]) => filePath === configuredCli))
       .toHaveLength(2);
   });
 
@@ -101,6 +112,19 @@ describe('CopilotCliResolver', () => {
     const resolver = new CopilotCliResolver();
 
     expect(resolver.resolveFromSettings({ providerConfigs: { copilot: {} } })).toBeNull();
+  });
+
+  it('finds an explicitly configured install repaired after the first lookup', () => {
+    const cliPath = path.resolve('synthetic-install', 'copilot');
+    let installed = false;
+    mockedStat.mockImplementation(candidate => {
+      if (installed && candidate === cliPath) return { isFile: () => true };
+      throw new Error('ENOENT');
+    });
+    const resolver = new CopilotCliResolver();
+    expect(resolver.resolve({}, cliPath, '')).toBeNull();
+    installed = true;
+    expect(resolver.resolve({}, cliPath, '')).toBe(cliPath);
   });
 
   /**
@@ -118,7 +142,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve({ 'current-host': 'copilot' }, '', ''))
+    expect(new CopilotCliResolver().resolve({ [getInstallationKey()]: 'copilot' }, '', ''))
       .toBeNull();
   });
 
@@ -136,7 +160,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve({ 'current-host': './copilot' }, '', ''))
+    expect(new CopilotCliResolver().resolve({ [getInstallationKey()]: './copilot' }, '', ''))
       .toBeNull();
   });
 
@@ -147,9 +171,9 @@ describe('CopilotCliResolver', () => {
    * never named and cannot see. Unset is the only state that lets discovery run.
    */
   it.each([
-    ['the current host path', { 'current-host': '/missing/copilot' }, ''],
-    ['the legacy path', {}, '/missing/copilot'],
-    ['the current host path with an empty quoted value', { 'current-host': '""' }, ''],
+    ['the current host path', { [getInstallationKey()]: missingCli }, ''],
+    ['the legacy path', {}, missingCli],
+    ['the current host path with an empty quoted value', { [getInstallationKey()]: '""' }, ''],
   ] as ReadonlyArray<[string, Record<string, string>, string]>)(
     'fails closed when %s names nothing',
     (_name, hostnamePaths, legacyPath) => {
@@ -171,15 +195,15 @@ describe('CopilotCliResolver', () => {
    */
   it('never falls back from a broken host path to the legacy path', () => {
     mockedStat.mockImplementation((filePath: string) => {
-      if (filePath === '/legacy/copilot') {
+      if (filePath === legacyCli) {
         return { isFile: () => true };
       }
       throw new Error(`ENOENT: ${filePath}`);
     });
 
     expect(new CopilotCliResolver().resolve(
-      { 'current-host': '/missing/copilot' },
-      '/legacy/copilot',
+      { [getInstallationKey()]: missingCli },
+      legacyCli,
       '',
     )).toBeNull();
   });
@@ -199,12 +223,12 @@ describe('CopilotCliResolver', () => {
       }
       throw new Error(`ENOENT: ${filePath}`);
     });
-    (fs.readFileSync as jest.Mock).mockReturnValue('@ECHO OFF\r\nREM nothing to launch\r\n');
+    vi.mocked(fs.readFileSync).mockReturnValue('@ECHO OFF\r\nREM nothing to launch\r\n');
     const original = process.platform;
     Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
 
     try {
-      expect(new CopilotCliResolver().resolve({ 'current-host': shim }, '', '')).toBeNull();
+      expect(new CopilotCliResolver().resolve({ [getInstallationKey()]: shim }, '', '')).toBeNull();
     } finally {
       Object.defineProperty(process, 'platform', {
         configurable: true,
@@ -228,7 +252,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve({ 'current-host': configured }, '', ''))
+    expect(new CopilotCliResolver().resolve({ [getInstallationKey()]: configured }, '', ''))
       .toBe(hostBinary);
   });
 
@@ -287,7 +311,7 @@ describe('CopilotCliResolver', () => {
       }
       throw new Error(`ENOENT: ${filePath}`);
     });
-    (fs.readFileSync as jest.Mock).mockReturnValue(
+    vi.mocked(fs.readFileSync).mockReturnValue(
       '"%_prog%"  "%dp0%\\node_modules\\@github\\copilot\\npm-loader.js" %*',
     );
     const original = process.platform;

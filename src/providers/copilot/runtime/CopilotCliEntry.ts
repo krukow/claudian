@@ -1,7 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { isExistingFile } from '../../../utils/cliBinaryLocator';
+import { isExistingFile } from '@/core/process/cliBinaryLocator';
+
 import { toAbsoluteCopilotPath } from './CopilotAbsolutePath';
 import {
   isCopilotNpmLoaderPath,

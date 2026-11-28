@@ -1,3 +1,4 @@
+// @test-ci {"native":true}
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
@@ -56,9 +57,7 @@ function withoutGh(searchPath: string): string {
  */
 const describeWhenSignedIn = signedInHome ? describe : describe.skip;
 
-describeWhenSignedIn('Copilot keychain sign-in against the installed CLI', () => {
-  jest.setTimeout(180_000);
-
+describeWhenSignedIn('Copilot keychain sign-in against the installed CLI', { timeout: 180_000 }, () => {
   let client: CopilotSdkClient | null = null;
 
   afterAll(async () => {

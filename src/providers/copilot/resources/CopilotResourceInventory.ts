@@ -2,7 +2,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { parseFrontmatter } from '../../../utils/frontmatter';
+import { parse } from 'yaml';
+
 import { isAbsoluteCopilotPath } from '../runtime/CopilotAbsolutePath';
 import { canonicalizeCopilotHostPath } from '../runtime/CopilotCanonicalPath';
 import { copilotSkillPathKey } from './CopilotResourceSettings';
@@ -317,7 +318,7 @@ export async function readCopilotSkillPackage(directory: string): Promise<Copilo
   const skillPath = path.join(directory, SKILL_FILE);
   const content = await readTextFile(skillPath);
   if (content.kind !== 'read') return content;
-  const frontmatter = parseFrontmatter(content.text)?.frontmatter ?? {};
+  const frontmatter = readSkillMetadata(content.text);
   const name = readNonEmptyString(frontmatter.name) ?? path.basename(directory);
   const description = readNonEmptyString(frontmatter.description);
   return {
@@ -329,6 +330,25 @@ export async function readCopilotSkillPackage(directory: string): Promise<Copilo
       path: skillPath,
     },
   };
+}
+
+function readSkillMetadata(content: string): Record<string, unknown> {
+  const header = /^\uFEFF?---\r?\n([\s\S]*?)(?:\r?\n|(?<=\n))---[ \t]*(?:\r?\n|$)/.exec(content);
+  if (!header) return {};
+  try {
+    const metadata: unknown = parse(header[1], { logLevel: 'error' });
+    return isRecord(metadata) ? metadata : {};
+  } catch {
+    // Native skill files can contain plain descriptions with an unquoted colon.
+    const fields: Record<string, string> = {};
+    for (const match of header[1].matchAll(/^[ \t]*(name|description):[ \t]+(.+)$/gm)) {
+      const value = match[2].trim();
+      if (Number.isNaN(Number(value)) && !/^(?:true|false|null|\[.*\])$/.test(value)) {
+        fields[match[1]] = value.replace(/^(["'])(.*)\1$/, '$2');
+      }
+    }
+    return fields;
+  }
 }
 
 export function findCopilotDuplicateNames(names: readonly string[]): ReadonlySet<string> {

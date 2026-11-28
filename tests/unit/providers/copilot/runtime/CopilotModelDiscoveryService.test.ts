@@ -1,8 +1,9 @@
-import type { ProviderHost } from '@/core/providers/ProviderHost';
+// @test-ci {"native":true}
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
+
 import { CopilotModelDiscoveryService } from '@/providers/copilot/runtime/CopilotModelDiscoveryService';
 import type { CopilotSdkModel } from '@/providers/copilot/sdk/CopilotSdkPort';
 import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
-import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
 import {
   FakeCopilotSdkClient,
@@ -45,19 +46,16 @@ class WedgedSdkCopilotClient {
   }
 }
 
-jest.mock('@/providers/copilot/sdk/copilotSdkModule', () => ({
+vi.mock('@/providers/copilot/sdk/copilotSdkModule', () => ({
   CopilotClient: WedgedSdkCopilotClient,
   RuntimeConnection: { forSpawnedStdio: (options: unknown) => options },
 }));
 
-function createHost(cliPath: string | null = '/usr/local/bin/copilot'): ProviderHost {
-  const settings: Record<string, unknown> = {};
-  updateCopilotProviderSettings(settings, { enabled: true });
-  return {
-    app: { vault: { adapter: { basePath: '/vault' } } },
-    getResolvedProviderCliPath: async () => cliPath,
-    settings,
-  } as unknown as ProviderHost;
+async function createHost(cliPath: string | null = '/usr/local/bin/copilot') {
+  const { host } = await createProviderHostFixture({
+    overrides: { getResolvedProviderCliPath: async () => cliPath },
+  });
+  return host.getRuntimeHost('copilot');
 }
 
 function sdkModel(overrides: Partial<CopilotSdkModel> = {}): CopilotSdkModel {
@@ -82,7 +80,7 @@ describe('CopilotModelDiscoveryService', () => {
   it('normalizes the SDK catalog into persisted models', async () => {
     const runtime = createRuntime([sdkModel()]);
 
-    const result = await new CopilotModelDiscoveryService(createHost(), { runtime })
+    const result = await new CopilotModelDiscoveryService(await createHost(), { runtime })
       .discoverModels();
 
     expect(result).toEqual({
@@ -105,7 +103,7 @@ describe('CopilotModelDiscoveryService', () => {
       sdkModel({ id: 'blocked', policy: { state: 'disabled' } }),
     ]);
 
-    const result = await new CopilotModelDiscoveryService(createHost(), { runtime })
+    const result = await new CopilotModelDiscoveryService(await createHost(), { runtime })
       .discoverModels();
 
     expect(result.kind === 'loaded' && result.models.map(model => model.rawId))
@@ -122,7 +120,7 @@ describe('CopilotModelDiscoveryService', () => {
       supportedReasoningEfforts: ['low', 'high'],
     })]);
 
-    const result = await new CopilotModelDiscoveryService(createHost(), { runtime })
+    const result = await new CopilotModelDiscoveryService(await createHost(), { runtime })
       .discoverModels();
 
     expect(result.kind === 'loaded' && result.models[0]).toMatchObject({
@@ -132,10 +130,17 @@ describe('CopilotModelDiscoveryService', () => {
     });
   });
 
+  it('treats a native response without an effort list as a completed discovery', async () => {
+    const runtime = createRuntime([sdkModel({ supportedReasoningEfforts: undefined })]);
+    const result = await new CopilotModelDiscoveryService(await createHost(), { runtime }).discoverModels();
+    expect(result).toMatchObject({ kind: 'loaded', models: [{ reasoningEfforts: [] }] });
+    expect(result.kind === 'loaded' && result.models[0].reasoningMetadataResolved).toBeUndefined();
+  });
+
   it('always stops the discovery client so it never outlives the probe', async () => {
     const runtime = createRuntime([sdkModel()]);
 
-    await new CopilotModelDiscoveryService(createHost(), { runtime }).discoverModels();
+    await new CopilotModelDiscoveryService(await createHost(), { runtime }).discoverModels();
 
     expect(runtime.lastClient?.stopped).toBe(1);
   });
@@ -152,7 +157,7 @@ describe('CopilotModelDiscoveryService', () => {
       },
     }));
 
-    const result = await new CopilotModelDiscoveryService(createHost(), { runtime })
+    const result = await new CopilotModelDiscoveryService(await createHost(), { runtime })
       .discoverModels();
 
     expect(result).toMatchObject({ kind: 'loaded' });
@@ -162,7 +167,7 @@ describe('CopilotModelDiscoveryService', () => {
   it('fails with a diagnostic when the CLI cannot be resolved', async () => {
     const runtime = createRuntime([]);
 
-    const result = await new CopilotModelDiscoveryService(createHost(null), { runtime })
+    const result = await new CopilotModelDiscoveryService(await createHost(null), { runtime })
       .discoverModels();
 
     expect(result).toMatchObject({ kind: 'failed' });
@@ -176,7 +181,7 @@ describe('CopilotModelDiscoveryService', () => {
       authStatus: { isAuthenticated: false, statusMessage: 'Token expired.' },
     }));
 
-    const result = await new CopilotModelDiscoveryService(createHost(), { runtime })
+    const result = await new CopilotModelDiscoveryService(await createHost(), { runtime })
       .discoverModels();
 
     expect(result).toMatchObject({ kind: 'failed' });
@@ -192,7 +197,7 @@ describe('CopilotModelDiscoveryService', () => {
     };
     const runtime = new FakeCopilotSdkRuntime(() => client);
 
-    const result = await new CopilotModelDiscoveryService(createHost(), { runtime })
+    const result = await new CopilotModelDiscoveryService(await createHost(), { runtime })
       .discoverModels();
 
     expect(result).toEqual({ kind: 'failed', message: 'read ECONNRESET' });
@@ -206,22 +211,22 @@ describe('CopilotModelDiscoveryService', () => {
    * client down rather than leaving a CLI running behind a failed discovery.
    */
   it('fails with a diagnostic when listing models never answers', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const client = new FakeCopilotSdkClient();
       client.listModels = () => new Promise<readonly CopilotSdkModel[]>(() => {});
       const runtime = new FakeCopilotSdkRuntime(() => client);
 
-      const discovering = new CopilotModelDiscoveryService(createHost(), { runtime })
+      const discovering = new CopilotModelDiscoveryService(await createHost(), { runtime })
         .discoverModels();
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       const result = await discovering;
 
       expect(result.kind).toBe('failed');
       expect(result.kind === 'failed' && result.message).toMatch(/did not answer within/);
       expect(client.stopped).toBe(1);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 });
@@ -235,19 +240,19 @@ describe('CopilotModelDiscoveryService', () => {
  */
 describe('CopilotModelDiscoveryService under a shutdown that never answers', () => {
   it('returns the catalog after terminating a probe client that will not stop', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       WedgedSdkCopilotClient.instances.length = 0;
-      const discovering = new CopilotModelDiscoveryService(createHost(), {
+      const discovering = new CopilotModelDiscoveryService(await createHost(), {
         runtime: copilotSdkRuntime,
       }).discoverModels();
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
 
       expect(await discovering).toMatchObject({ kind: 'loaded' });
       expect(WedgedSdkCopilotClient.instances[0]?.stopped).toBe(1);
       expect(WedgedSdkCopilotClient.instances[0]?.forceStopped).toBe(1);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 });

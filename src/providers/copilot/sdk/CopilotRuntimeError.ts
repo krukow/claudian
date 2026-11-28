@@ -120,6 +120,8 @@ const CLI_PATH_MISSING_PATTERN =
 // The native OAuth RPC has no typed code for this host-capability failure.
 const ENTRA_HOST_CONFIGURATION_PATTERN =
   /^(?:Request session\.mcp\.oauth\.login failed with message: )?Microsoft Entra authentication requires the host to configure an Entra client ID$/;
+const ENTRA_BROKER_SCOPE_PATTERN =
+  /^Request session\.mcp\.oauth\.login failed with message: Microsoft Entra sign-in for https?:\/\/\S+ failed: this server's advertised scopes could not be safely validated for the account broker$/;
 
 /**
  * Maps a `send` failure onto the provider contract.
@@ -154,6 +156,14 @@ export function toCopilotRuntimeError(
   }
 
   const message = describeError(error);
+  if (ENTRA_BROKER_SCOPE_PATTERN.test(message)) {
+    return new CopilotRuntimeError(
+      'configuration',
+      'Claudian cannot sign in to this Microsoft MCP server: the Copilot account broker '
+      + 'could not validate the server\'s OAuth scopes. Ask the server administrator to check its advertised OAuth scopes before retrying.',
+      { cause: error },
+    );
+  }
   if (ENTRA_HOST_CONFIGURATION_PATTERN.test(message)) {
     return new CopilotRuntimeError(
       'configuration',

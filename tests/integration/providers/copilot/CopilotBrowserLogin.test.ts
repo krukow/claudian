@@ -1,3 +1,4 @@
+// @test-ci {"native":true,"inputs":["tests/integration/providers/copilot/native-fixtures/LoginCli.cjs"]}
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -24,10 +25,24 @@ function identity(mode = 'success'): CopilotClientIdentity {
       COPILOT_HOME: directory,
       LOGIN_FIXTURE_MODE: mode,
       LOGIN_FIXTURE_STARTED: path.join(directory, 'started'),
-      LOGIN_FIXTURE_STOPPED: path.join(directory, 'stopped'),
+      LOGIN_FIXTURE_PID: path.join(directory, 'pid'),
     },
     workingDirectory: directory,
   };
+}
+
+function fixtureProcessState(): 'absent' | 'running' | 'stopped' {
+  const marker = path.join(directory, 'pid');
+  if (!existsSync(marker)) return 'absent';
+  const pid = Number(readFileSync(marker, 'utf8'));
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('Invalid fixture PID');
+  try {
+    process.kill(pid, 0);
+    return 'running';
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return 'stopped';
+    throw error;
+  }
 }
 
 describe('CopilotBrowserLogin process boundary', () => {
@@ -69,14 +84,14 @@ describe('CopilotBrowserLogin process boundary', () => {
     });
 
     await expect(login).rejects.toThrow('Cancelled by the user.');
-    expect(readFileSync(path.join(directory, 'stopped'), 'utf8')).toBe('stopped');
+    expect(fixtureProcessState()).toBe('stopped');
   });
 
   it('terminates a login that outlives the browser approval deadline', async () => {
     await expect(new CopilotBrowserLogin(1_000).signIn(
       identity('wait'), new AbortController().signal,
     )).rejects.toThrow('timed out');
-    expect(readFileSync(path.join(directory, 'stopped'), 'utf8')).toBe('stopped');
+    expect(fixtureProcessState()).toBe('stopped');
   });
 
   it('does not report success when the native login failed', async () => {
@@ -93,16 +108,16 @@ describe('CopilotBrowserLogin process boundary', () => {
   });
 
   it.each([
-    ['help-fail', 'Could not check Copilot browser sign-in support.', false],
-    ['help-wait', 'Checking Copilot browser sign-in support timed out.', true],
-  ] as const)('reports a capability-check failure rather than failed browser approval for %s', async (mode, message, stopped) => {
+    ['help-fail', 'Could not check Copilot browser sign-in support.', 'absent'],
+    ['help-wait', 'Checking Copilot browser sign-in support timed out.', 'stopped'],
+  ] as const)('reports a capability-check failure rather than failed browser approval for %s', async (mode, message, processState) => {
     const result = new CopilotBrowserLogin().signIn(identity(mode), new AbortController().signal);
 
     await expect(result).rejects.toThrow(message);
     await expect(result).rejects.toThrow('Check the installed Copilot CLI version and path. Sign-in was not started.');
     expect(existsSync(path.join(directory, 'started'))).toBe(false);
     expect(existsSync(path.join(directory, 'settings.json'))).toBe(false);
-    expect(existsSync(path.join(directory, 'stopped'))).toBe(stopped);
+    expect(fixtureProcessState()).toBe(processState);
   }, 20_000);
 
   it('does not overwrite unreadable CLI settings or expose their contents', async () => {

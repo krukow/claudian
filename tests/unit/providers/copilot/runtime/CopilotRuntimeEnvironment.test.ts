@@ -1,5 +1,7 @@
+// @test-ci {"native":true}
+import * as os from 'node:os';
+
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 import { toAbsoluteCopilotPath } from '@/providers/copilot/runtime/CopilotAbsolutePath';
@@ -18,10 +20,12 @@ type NodeOs = typeof os;
  * is handed names none. They are the environment boundary this module reads directly, so
  * they are the only thing stood in for here.
  */
-jest.mock('node:os', () => {
-  const actual = jest.requireActual<NodeOs>('node:os');
-  return { ...actual, homedir: jest.fn(actual.homedir), tmpdir: jest.fn(actual.tmpdir) };
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<NodeOs>();
+  return { ...actual, homedir: vi.fn(actual.homedir), tmpdir: vi.fn(actual.tmpdir) };
 });
+
+const actualOs = await vi.importActual<NodeOs>('node:os');
 
 describe('buildCopilotRuntimeEnvironment', () => {
   const baseInput = {
@@ -539,9 +543,8 @@ describe('isCopilotJavaScriptEntrypoint', () => {
 
 describe('resolveCopilotHomeDirectory', () => {
   beforeEach(() => {
-    const actual = jest.requireActual<NodeOs>('node:os');
-    jest.mocked(os.homedir).mockImplementation(actual.homedir);
-    jest.mocked(os.tmpdir).mockImplementation(actual.tmpdir);
+    vi.mocked(os.homedir).mockImplementation(actualOs.homedir);
+    vi.mocked(os.tmpdir).mockImplementation(actualOs.tmpdir);
   });
 
   /** A path that means one place wherever it is resolved from, per platform. */
@@ -676,7 +679,7 @@ describe('resolveCopilotHomeDirectory', () => {
   ] as ReadonlyArray<[NodeJS.Platform, NodeJS.ProcessEnv, string]>)(
     'falls back to the %s temporary location, never to the vault',
     (platform, environment, expected) => {
-      jest.mocked(os.homedir).mockReturnValue('person');
+      vi.mocked(os.homedir).mockReturnValue('person');
       const home = resolveCopilotHomeDirectory('/vaults/work', environment, platform);
 
       expect(home).toContain(expected);
@@ -696,8 +699,8 @@ describe('resolveCopilotHomeDirectory', () => {
   ] as ReadonlyArray<[NodeJS.Platform, string]>)(
     'answers with a %s platform default when the host names nothing absolute',
     (platform, expected) => {
-      jest.mocked(os.homedir).mockReturnValue('person');
-      jest.mocked(os.tmpdir).mockReturnValue('temp');
+      vi.mocked(os.homedir).mockReturnValue('person');
+      vi.mocked(os.tmpdir).mockReturnValue('temp');
 
       expect(resolveCopilotHomeDirectory('/vaults/work', {}, platform))
         .toContain(expected);
@@ -765,8 +768,8 @@ describe('resolveCopilotHomeDirectory', () => {
   ]>)(
     'refuses a %s host location the vault holds',
     (platform, vaultPath, environment, hostPaths, expectedRoot) => {
-      jest.mocked(os.homedir).mockReturnValue(hostPaths.homedir);
-      jest.mocked(os.tmpdir).mockReturnValue(hostPaths.tmpdir);
+      vi.mocked(os.homedir).mockReturnValue(hostPaths.homedir);
+      vi.mocked(os.tmpdir).mockReturnValue(hostPaths.tmpdir);
 
       const home = resolveCopilotHomeDirectory(vaultPath, environment, platform);
 
@@ -792,8 +795,8 @@ describe('resolveCopilotHomeDirectory', () => {
       const inVault = platform === 'win32'
         ? `${vaultPath}\\host`
         : path.posix.join(vaultPath, 'host');
-      jest.mocked(os.homedir).mockReturnValue(inVault);
-      jest.mocked(os.tmpdir).mockReturnValue(inVault);
+      vi.mocked(os.homedir).mockReturnValue(inVault);
+      vi.mocked(os.tmpdir).mockReturnValue(inVault);
 
       const home = resolveCopilotHomeDirectory(vaultPath, {
         HOME: inVault,
@@ -830,8 +833,8 @@ describe('resolveCopilotHomeDirectory', () => {
    * another host root keeps the identity the CLI's session data is filed under.
    */
   it('keys the store by vault however the host root was chosen', () => {
-    jest.mocked(os.homedir).mockReturnValue('/vaults/work/home');
-    jest.mocked(os.tmpdir).mockReturnValue('/var/tmp');
+    vi.mocked(os.homedir).mockReturnValue('/vaults/work/home');
+    vi.mocked(os.tmpdir).mockReturnValue('/var/tmp');
 
     const pushedOut = resolveCopilotHomeDirectory(
       '/vaults/work',
@@ -853,8 +856,6 @@ describe('resolveCopilotHomeDirectory', () => {
  * writes this vault's agent state into its own notes.
  */
 describe('resolveCopilotHomeDirectory through links', () => {
-  const actualOs = jest.requireActual<NodeOs>('node:os');
-
   /**
    * Symlink creation needs a privilege Windows does not grant by default, so what needs a
    * real link runs where every host can make one, and the alias-like host is injected.
@@ -888,8 +889,8 @@ describe('resolveCopilotHomeDirectory through links', () => {
   }
 
   it('refuses a host location the vault holds under the canonical name for it', () => {
-    jest.mocked(os.homedir).mockReturnValue('/private/var/notes/home');
-    jest.mocked(os.tmpdir).mockReturnValue('/private/var/notes/tmp');
+    vi.mocked(os.homedir).mockReturnValue('/private/var/notes/home');
+    vi.mocked(os.tmpdir).mockReturnValue('/private/var/notes/tmp');
 
     const home = resolveCopilotHomeDirectory(
       '/var/notes',
@@ -907,8 +908,8 @@ describe('resolveCopilotHomeDirectory through links', () => {
    * agent state out of every place the vault is spelled as holding.
    */
   it('keeps the lexical answer where the host cannot say', () => {
-    jest.mocked(os.homedir).mockReturnValue('/private/var/notes/home');
-    jest.mocked(os.tmpdir).mockReturnValue('/private/var/notes/tmp');
+    vi.mocked(os.homedir).mockReturnValue('/private/var/notes/home');
+    vi.mocked(os.tmpdir).mockReturnValue('/private/var/notes/tmp');
 
     const home = resolveCopilotHomeDirectory(
       '/var/notes',
@@ -945,8 +946,8 @@ describe('resolveCopilotHomeDirectory through links', () => {
         fs.mkdirSync(path.dirname(link), { recursive: true });
         fs.mkdirSync(external);
         fs.symlinkSync(vault, link);
-        jest.mocked(os.homedir).mockReturnValue(hostHome);
-        jest.mocked(os.tmpdir).mockReturnValue(external);
+        vi.mocked(os.homedir).mockReturnValue(hostHome);
+        vi.mocked(os.tmpdir).mockReturnValue(external);
 
         const home = resolveCopilotHomeDirectory(
           vault,
@@ -967,8 +968,8 @@ describe('resolveCopilotHomeDirectory through links', () => {
       fs.symlinkSync(path.join(vault, 'state'), linkedHome);
       const external = path.join(root, 'external');
       fs.mkdirSync(external);
-      jest.mocked(os.homedir).mockReturnValue(linkedHome);
-      jest.mocked(os.tmpdir).mockReturnValue(external);
+      vi.mocked(os.homedir).mockReturnValue(linkedHome);
+      vi.mocked(os.tmpdir).mockReturnValue(external);
 
       const home = resolveCopilotHomeDirectory(
         vault,
@@ -988,8 +989,8 @@ describe('resolveCopilotHomeDirectory through links', () => {
       fs.symlinkSync(vault, linkedVault);
       const external = path.join(root, 'external');
       fs.mkdirSync(external);
-      jest.mocked(os.homedir).mockReturnValue(path.join(vault, 'home'));
-      jest.mocked(os.tmpdir).mockReturnValue(external);
+      vi.mocked(os.homedir).mockReturnValue(path.join(vault, 'home'));
+      vi.mocked(os.tmpdir).mockReturnValue(external);
 
       const home = resolveCopilotHomeDirectory(
         linkedVault,

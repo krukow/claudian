@@ -5,6 +5,7 @@ import * as path from 'node:path';
 
 import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
 import { buildCopilotRuntimeEnvironment } from '@/providers/copilot/runtime/CopilotRuntimeEnvironment';
+import { describeError } from '@/providers/copilot/sdk/CopilotRuntimeError';
 import type { CopilotSdkClient, CopilotSdkSessionConfig } from '@/providers/copilot/sdk/CopilotSdkPort';
 import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
 
@@ -106,20 +107,30 @@ describeNative('Copilot native selected MCP sign-in', { timeout: 120_000 }, () =
     expect(fixture.tokenExchanges).toBe(1);
   });
 
-  it('reports the missing Entra host configuration without requesting browser authorization', async () => {
+  it('reports the native Entra configuration refusal without requesting browser authorization', async () => {
     const { client, config, fixture } = await openFixture('entra');
     const session = await client.createSession(config);
 
-    await expect(session.signInMcpServer('protected-fixture')).rejects.toMatchObject({
+    const refusal = await session.signInMcpServer('protected-fixture').then(
+      () => { throw new Error('The Entra fixture unexpectedly accepted sign-in.'); },
+      (error: Error) => error,
+    );
+    expect(refusal).toMatchObject({
       category: 'configuration',
       recoverable: false,
       message: expect.stringContaining('Claudian cannot sign in to this Microsoft MCP server'),
-      cause: expect.objectContaining({
-        message: expect.stringContaining(
-          'Microsoft Entra authentication requires the host to configure an Entra client ID',
-        ),
-      }),
     });
+    const prefix = 'Request session.mcp.oauth.login failed with message: ';
+    // The fixture has neither host registration nor a resource-qualified scope. The recovery must match the native cause.
+    const recoveryByNativeCause = new Map([
+      [`${prefix}Microsoft Entra authentication requires the host to configure an Entra client ID`,
+        'requires Entra host configuration that this integration does not provide'],
+      [`${prefix}Microsoft Entra sign-in for ${fixture.url} failed: this server's advertised scopes could not be safely validated for the account broker`,
+        'Ask the server administrator to check its advertised OAuth scopes'],
+    ]);
+    const nativeCause = describeError(refusal.cause);
+    expect([...recoveryByNativeCause.keys()]).toContain(nativeCause);
+    expect(refusal.message).toContain(recoveryByNativeCause.get(nativeCause));
     expect(fixture.tokenExchanges).toBe(0);
     expect(await session.checkMcpServer('protected-fixture')).toEqual({ phase: 'needs-auth' });
   });

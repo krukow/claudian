@@ -1,5 +1,5 @@
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
-import { getVaultPath } from '../../../utils/path';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
+
 import {
   type CopilotDiscoveredModel,
   normalizeCopilotDiscoveredModels,
@@ -32,7 +32,7 @@ export class CopilotModelDiscoveryService {
   private readonly clientFactory: CopilotClientFactory;
 
   constructor(
-    private readonly host: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     options: CopilotModelDiscoveryServiceOptions = {},
   ) {
     this.clientFactory = new CopilotClientFactory(host, {
@@ -41,7 +41,7 @@ export class CopilotModelDiscoveryService {
   }
 
   async discoverModels(): Promise<CopilotModelDiscoveryResult> {
-    const workingDirectory = getVaultPath(this.host.app) ?? process.cwd();
+    const workingDirectory = this.host.workingDirectory ?? process.cwd();
     let client;
     try {
       client = await this.clientFactory.createClient(
@@ -110,7 +110,7 @@ function toDiscoveredModelInput(model: CopilotSdkModel): Record<string, unknown>
     id: model.id,
     maxContextWindowTokens: model.capabilities?.limits?.max_context_window_tokens,
     name: model.name,
-    supportedReasoningEfforts: model.capabilities?.supports?.reasoningEffort ? model.supportedReasoningEfforts : [],
+    supportedReasoningEfforts: model.capabilities?.supports?.reasoningEffort ? (model.supportedReasoningEfforts ?? []) : [],
     supportsVision: model.capabilities?.supports?.vision === true,
   };
 }

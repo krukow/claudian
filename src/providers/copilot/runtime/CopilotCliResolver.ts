@@ -1,8 +1,9 @@
-import type { ProviderCliResolutionContext } from '../../../core/providers/cli/CachedProviderCliResolver';
-import { CachedProviderCliResolver } from '../../../core/providers/cli/CachedProviderCliResolver';
-import { getRuntimeEnvironmentText } from '../../../core/providers/providerEnvironment';
-import { findCliBinaryPath, resolveConfiguredCliPath } from '../../../utils/cliBinaryLocator';
-import { getCopilotProviderSettings } from '../settings';
+import { findCLIBinaryPath, resolveConfiguredCLIPath } from '@/core/process/cliBinaryLocator';
+import { CachedProviderCLIResolver, type ProviderCLIResolutionContext } from '@/core/providers/cli/CachedProviderCLIResolver';
+import { getProviderConfig } from '@/core/providers/providerConfig';
+import { getRuntimeEnvironmentText } from '@/core/providers/providerEnvironment';
+
+import { readCopilotConfig } from '../config';
 import { resolveCopilotCliEntry } from './CopilotCliEntry';
 
 const COPILOT_BINARY_NAME = 'copilot';
@@ -30,10 +31,10 @@ const COPILOT_BINARY_NAME = 'copilot';
  * fails closed instead of resolving to a path that only breaks at spawn time.
  */
 export class CopilotCliResolver {
-  private readonly resolver = new CachedProviderCliResolver({
+  private readonly resolver = new CachedProviderCLIResolver({
     binaryName: COPILOT_BINARY_NAME,
     getSettingsProjection: (settings) => {
-      const providerSettings = getCopilotProviderSettings(settings);
+      const providerSettings = readCopilotConfig(getProviderConfig(settings, 'copilot'));
       return {
         cliPathsByHost: providerSettings.cliPathsByHost,
         environmentText: getRuntimeEnvironmentText(settings, 'copilot'),
@@ -42,6 +43,7 @@ export class CopilotCliResolver {
     },
     providerId: 'copilot',
     resolve: context => resolveCopilotCliEntry(discoverCopilotCliPath(context)),
+    shouldCache: result => result !== null,
   });
 
   resolveFromSettings(settings: Record<string, unknown>): string | null {
@@ -78,9 +80,9 @@ export class CopilotCliResolver {
  * configured with; the legacy field is what a vault carried before paths were kept per
  * host, so it only answers for a host that names none.
  */
-function discoverCopilotCliPath(context: ProviderCliResolutionContext): string | null {
+function discoverCopilotCliPath(context: ProviderCLIResolutionContext): string | null {
   const configuredPath = context.hostnamePath || context.legacyCliPath;
   return configuredPath
-    ? resolveConfiguredCliPath(configuredPath)
-    : findCliBinaryPath(COPILOT_BINARY_NAME);
+    ? resolveConfiguredCLIPath(configuredPath)
+    : findCLIBinaryPath(COPILOT_BINARY_NAME);
 }
