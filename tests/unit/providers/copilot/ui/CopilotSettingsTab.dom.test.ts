@@ -15,7 +15,8 @@ import { configureAxe } from '@test/helpers/accessibility';
 import { controlChangeSettled } from '@test/helpers/ObsidianHost';
 import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { mountProviderSettings } from '@test/helpers/ProviderSettingsHarness';
-import { screen, waitFor, within } from '@testing-library/dom';
+import { fireEvent, screen, waitFor, within } from '@testing-library/dom';
+import { Notice } from 'obsidian';
 
 import { getInstallationKey } from '@/core/device/InstallationKey';
 import { getProviderConfig } from '@/core/providers/providerConfig';
@@ -23,7 +24,7 @@ import { registerProviderModules } from '@/core/providers/registerProviderModule
 import { claudeProviderRegistration } from '@/providers/claude/registration';
 import { createCopilotWorkspaceServices } from '@/providers/copilot/app/CopilotWorkspaceServices';
 import { copilotProviderRegistration } from '@/providers/copilot/registration';
-import { updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
+import { getCopilotHostResources, updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
 import { getCopilotProviderSettings, updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
 import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
@@ -41,15 +42,20 @@ const accountModel = {
 async function renderSettingsTab(
   settingsOverrides: Record<string, unknown> = {},
   runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [accountModel] })),
+  beforePersist?: () => Promise<void>,
 ) {
   const { host, settings } = await createProviderHostFixture({
+    beforePersist,
     settings: settingsOverrides,
     overrides: { workingDirectory: path.join(workspace, 'vault'), getResolvedProviderCliPath: async () => '/usr/bin/copilot' },
   });
   const services = createCopilotWorkspaceServices(host, { runtime });
-  const surface = mountProviderSettings(services.settingsTabRenderer!, host);
-  cleanups.push(async () => { surface.dispose(); await services.dispose?.(); });
-  return { ...surface, settings };
+  const open = () => mountProviderSettings(services.settingsTabRenderer!, host);
+  const surface = open();
+  let closed = false;
+  const disposeWorkspace = () => { closed = true; return services.dispose?.(); };
+  cleanups.push(async () => { surface.dispose(); if (!closed) await disposeWorkspace(); });
+  return { ...surface, settings, open, disposeWorkspace };
 }
 
 describe('Copilot settings tab', () => {
@@ -88,8 +94,13 @@ describe('Copilot settings tab', () => {
    * A configured path is an answer for this computer, so it is written under the host key
    * and the catalog discovered from the previous CLI is dropped with it.
    */
-  it('writes the CLI path for this host and clears the catalog discovered before it', async () => {
-    const { container, settings } = await renderSettingsTab();
+  it('writes the host CLI path and warns when invalidating the catalog leaves a saved selection unavailable', async () => {
+    const { container, settings, ui } = await renderSettingsTab({
+      providerConfigs: { copilot: { enabled: true, visibleModels: ['gpt-5-mini'] } },
+    });
+    await waitFor(() => expect(getCopilotProviderSettings(settings).discoveredModels.map(model => model.rawId)).toEqual(['gpt-5-mini']));
+    const warning = ui.getByText(/^No Copilot models are enabled/);
+    expect(warning.classList.contains('claudian-hidden')).toBe(true);
 
     const cliPath = within(container).getByRole('textbox', { name: 'CLI path' });
     (cliPath as HTMLInputElement).value = '/opt/copilot/bin/copilot';
@@ -100,6 +111,8 @@ describe('Copilot settings tab', () => {
     expect(Object.values(persisted.cliPathsByHost)).toEqual(['/opt/copilot/bin/copilot']);
     expect(persisted.cliPath).toBe('');
     expect(persisted.discoveredModels).toEqual([]);
+    expect(persisted.visibleModels).toEqual(['gpt-5-mini']);
+    expect(warning.classList.contains('claudian-hidden')).toBe(false);
   });
 
   /**
@@ -117,6 +130,77 @@ describe('Copilot settings tab', () => {
     expect(description).toContain('LANG, LC_ALL');
     expect(description).not.toContain('HTTPS_PROXY');
     expect(description).not.toContain('NODE_EXTRA_CA_CERTS');
+  });
+
+  it('flushes discovery drafts on close and retains the exact draft when a pending save fails', async () => {
+    const entered = createDeferred();
+    const release = createDeferred();
+    let writes = 0;
+    const tab = await renderSettingsTab({}, undefined, async () => {
+      if (++writes === 1) {
+        entered.resolve();
+        await release.promise;
+        throw new Error('Disk unavailable');
+      }
+    });
+    const field = 'Additional skill folders';
+    const draft = '/work/skills\n/other/skills\n';
+    const savedPaths = () => getCopilotHostResources(getProviderConfig(tab.settings, 'copilot'), getInstallationKey()).additionalSkillRoots;
+    vi.useFakeTimers();
+    try {
+      fireEvent.input(tab.ui.getByRole('textbox', { name: field }), { target: { value: draft } });
+      tab.dispose();
+      await entered.promise;
+      const reopened = tab.open();
+      expect(reopened.ui.getByRole<HTMLTextAreaElement>('textbox', { name: field }).value).toBe(draft);
+      expect(savedPaths()).toEqual([]);
+      release.resolve();
+      vi.useRealTimers();
+      await waitFor(() => expect(Notice).toHaveBeenCalledWith(expect.stringContaining('Disk unavailable')));
+      expect(savedPaths()).toEqual([]);
+      fireEvent.blur(reopened.ui.getByRole('textbox', { name: field }));
+      await waitFor(() => expect(savedPaths()).toEqual(['/work/skills', '/other/skills']));
+      expect(writes).toBe(2);
+      reopened.dispose();
+    } finally { release.resolve(); vi.useRealTimers(); }
+  });
+
+  it.each(['pending', 'in-flight'])('waits for the %s resource path write before the workspace is disposed', async phase => {
+    const entered = createDeferred();
+    const release = createDeferred();
+    const tab = await renderSettingsTab({}, undefined, async () => { entered.resolve(); await release.promise; });
+    vi.useFakeTimers();
+    try {
+      const field = tab.ui.getByRole('textbox', { name: 'Additional skill folders' });
+      fireEvent.input(field, { target: { value: '/work/skills' } });
+      if (phase === 'in-flight') {
+        tab.dispose();
+        await entered.promise;
+      }
+      const closed = Promise.resolve(tab.disposeWorkspace()).then(() =>
+        getCopilotHostResources(getProviderConfig(tab.settings, 'copilot'), getInstallationKey()).additionalSkillRoots);
+      const first = await Promise.race([entered.promise.then(() => 'saving'), closed.then(() => 'closed')]);
+      expect(first).toBe('saving');
+      release.resolve();
+      expect(await closed).toEqual(['/work/skills']);
+    } finally {
+      release.resolve();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['editing', 'blurred'])('reports the original persistence error without retrying a %s draft during workspace disposal', async phase => {
+    const failure = new Error('Vault storage unavailable');
+    let attempts = 0;
+    const tab = await renderSettingsTab({}, undefined, async () => { attempts++; throw failure; });
+    vi.useFakeTimers();
+    try {
+      const field = tab.ui.getByRole('textbox', { name: 'Additional skill folders' });
+      fireEvent.input(field, { target: { value: '/work/skills' } });
+      if (phase === 'blurred') fireEvent.blur(field);
+      await expect(tab.disposeWorkspace()).rejects.toMatchObject({ errors: [failure] });
+      expect(attempts).toBe(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it('connects from the disabled settings surface only after the user confirms a model', async () => {

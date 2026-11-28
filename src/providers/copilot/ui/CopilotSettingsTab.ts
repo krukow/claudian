@@ -1,5 +1,6 @@
+import type { ProviderHost } from '@/core/providers/ProviderHost';
 import { ProviderSettingsCoordinator } from '@/core/providers/ProviderSettingsCoordinator';
-import type { ProviderSettingsTabRenderer } from '@/core/providers/types';
+import type { ProviderSettingsTabRenderer,ProviderSettingsTabRenderHandle } from '@/core/providers/types';
 import type { ClaudianSettings } from '@/core/types';
 import { t } from '@/i18n/i18n';
 import { AccessibleSetting } from '@/shared/settings/AccessibleSetting';
@@ -11,18 +12,22 @@ import { renderProviderModelsSection } from '@/shared/settings/ProviderModelsSec
 
 import type { CopilotWorkspaceServices } from '../app/CopilotWorkspaceServices';
 import { COPILOT_CONFIGURABLE_ENVIRONMENT_KEYS } from '../runtime/CopilotRuntimeEnvironment';
-import { getCopilotProviderSettings, updateCopilotProviderSettings } from '../settings';
+import { getCopilotProviderSettings, getEnabledCopilotModels, updateCopilotProviderSettings } from '../settings';
 import { CopilotConnectionModal } from './CopilotConnectionModal';
 import { renderCopilotPermissionSettings } from './CopilotPermissionSettings';
-import { renderCopilotResourceSettings } from './CopilotResourceSettingsSection';
+import { createCopilotResourceSettingsRenderer } from './CopilotResourceSettingsSection';
 
 const COPILOT_PROVIDER_ID = 'copilot' as const;
 
 export function createCopilotSettingsTabRenderer(
   workspace: Pick<CopilotWorkspaceServices, 'connection' | 'cliResolver' | 'modelCatalog' | 'mcpReadiness' | 'mcpSignIn' | 'commandLoader'>,
-): ProviderSettingsTabRenderer {
+  host: ProviderHost,
+): ProviderSettingsTabRenderer & { dispose(): Promise<void> } {
+  const resources = createCopilotResourceSettingsRenderer(host, workspace);
+  let active: ProviderSettingsTabRenderHandle | undefined;
   return {
     render(container, context) {
+      active?.dispose();
       const settingsBag = context.plugin.settings;
       const installationKey = context.plugin.storage.installationKey;
       let disposed = false;
@@ -87,7 +92,7 @@ export function createCopilotSettingsTabRenderer(
 
       const modelWarning = renderProviderModelEnablementWarning(container, context, {
         getHasEnabledModels: () => (
-          getCopilotProviderSettings(settingsBag).visibleModels.length > 0
+          getEnabledCopilotModels(getCopilotProviderSettings(settingsBag)).length > 0
         ),
         getIsEnabled: () => getCopilotProviderSettings(settingsBag).enabled,
         providerId: COPILOT_PROVIDER_ID,
@@ -133,7 +138,7 @@ export function createCopilotSettingsTabRenderer(
       );
 
       renderCopilotPermissionSettings(container, context);
-      const disposeResources = renderCopilotResourceSettings(container, context, workspace);
+      const disposeResources = resources.render(container);
 
       renderEnvironmentSettingsSection({
         container,
@@ -154,16 +159,23 @@ export function createCopilotSettingsTabRenderer(
         plugin: context.plugin,
         scope: 'provider:copilot',
       });
-      return {
+      active = {
         refresh: () => modelPicker.refresh(),
         dispose() {
+          if (disposed) return;
           disposed = true;
+          active = undefined;
           connectionModal?.close();
           lastProviderWarning.hide();
           modelPicker.dispose();
           disposeResources();
         },
       };
+      return active;
+    },
+    async dispose() {
+      active?.dispose();
+      await resources.drain();
     },
   };
 }

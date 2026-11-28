@@ -34,13 +34,15 @@ it('keeps rollback and post-commit publication semantics owned by the coordinato
   expect(error.mock.calls[1][0]).toBeInstanceOf(SettingsPostCommitError);
 });
 
-it('retries a failed draft without requiring another text edit', async () => {
+it('joins simultaneous flushes and retries the failed draft on a later flush without another edit', async () => {
   const settings = { text: 'old' };
   const persist = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
   const coordinator = new SettingsCoordinator(settings, persist);
   const writer = new DebouncedSettingsWriter(coordinator.mutate.bind(coordinator), vi.fn());
   writer.schedule('text', draft => { draft.text = 'retained'; });
-  expect(await writer.flush()).toBe(false);
+  const blur = writer.flush();
+  const close = writer.flush();
+  expect(await Promise.all([blur, close])).toEqual([false, false]);
   expect(settings.text).toBe('old');
   expect(await writer.flush()).toBe(true);
   expect(settings.text).toBe('retained');

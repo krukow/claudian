@@ -4,6 +4,7 @@ export class DebouncedSettingsWriter<T> {
   private inFlight: ReadonlyMap<string, (settings: T) => void> | null = null;
   private timer: number | undefined;
   private saving = Promise.resolve(true);
+  private flushQueued = false;
 
   constructor(
     private readonly save: (mutation: (settings: T) => void) => Promise<void>,
@@ -28,9 +29,10 @@ export class DebouncedSettingsWriter<T> {
   flush(): Promise<boolean> {
     window.clearTimeout(this.timer);
     this.timer = undefined;
-    if (this.pending.size === 0) return this.saving;
+    if (this.pending.size === 0 || this.flushQueued) return this.saving;
+    this.flushQueued = true;
     this.saving = this.saving.then(async () => {
-      if (this.pending.size === 0) return true;
+      this.flushQueued = false;
       const mutations = new Map(this.pending);
       this.pending.clear();
       this.inFlight = mutations;

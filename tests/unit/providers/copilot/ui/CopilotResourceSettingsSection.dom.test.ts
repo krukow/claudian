@@ -9,12 +9,12 @@ import * as path from 'node:path';
 
 import { configureAxe } from '@test/helpers/accessibility';
 import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
-import { waitFor, within } from '@testing-library/dom';
+import { fireEvent, waitFor, within } from '@testing-library/dom';
+import { Notice } from 'obsidian';
 
 import { getInstallationKey } from '@/core/device/InstallationKey';
 import { getProviderConfig } from '@/core/providers/providerConfig';
 import { registerProviderModules } from '@/core/providers/registerProviderModules';
-import type { ProviderSettingsTabRendererContext } from '@/core/providers/types';
 import { claudeProviderRegistration } from '@/providers/claude/registration';
 import { createCopilotWorkspaceServices } from '@/providers/copilot/app/CopilotWorkspaceServices';
 import { computeCopilotEnvironmentHash } from '@/providers/copilot/env/CopilotSettingsReconciler';
@@ -26,7 +26,7 @@ import {
 import { resolveCopilotSelectedResources } from '@/providers/copilot/resources/CopilotResourceResolver';
 import type { CopilotResourceSettings } from '@/providers/copilot/resources/CopilotResourceSettings';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
-import { renderCopilotResourceSettings } from '@/providers/copilot/ui/CopilotResourceSettingsSection';
+import { createCopilotResourceSettingsRenderer } from '@/providers/copilot/ui/CopilotResourceSettingsSection';
 
 import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
@@ -95,18 +95,14 @@ async function renderSection(options: {
   const services = createCopilotWorkspaceServices(host, { runtime });
   const { commandLoader, mcpReadiness, mcpSignIn } = services;
 
-  const context: ProviderSettingsTabRendererContext = {
-    notifyProviderModelOptionsChanged: () => {},
-    plugin: host,
-  };
-
   const container = document.body.appendChild(document.createElement('div'));
-  const dispose = renderCopilotResourceSettings(container, context, services);
+  const { render: renderResources } = createCopilotResourceSettingsRenderer(host, services);
+  const dispose = renderResources(container);
   cleanups.push(async () => {
     dispose();
     await services.dispose?.();
   });
-  return { services, commandLoader, container, persistedSelections, settings: committed, dispose, context, mcpReadiness, mcpSignIn, registry };
+  return { commandLoader, container, persistedSelections, settings: committed, dispose, renderResources, mcpReadiness, mcpSignIn, registry };
 }
 
 async function settle(): Promise<void> {
@@ -273,7 +269,7 @@ describe('Copilot resource settings', () => {
     expect(within(container).queryByRole('button', { name: 'Sign in to notes' })).toBeNull();
   });
 
-  it('reports failed probe quiescence instead of committing runtime settings, and permits retry', async () => {
+  it.each([false, true])('reports failed probe quiescence instead of committing runtime settings (view closed: %s)', async closed => {
     const configPath = write('home/.copilot/mcp-config.json', JSON.stringify({
       mcpServers: { notes: { type: 'http', url: 'https://example.test/mcp' } },
     }));
@@ -290,23 +286,57 @@ describe('Copilot resource settings', () => {
       },
       stopBehavior: async () => { if (failStop) throw new Error('The MCP probe could not be stopped.'); },
     }));
-    const { container, settings } = await renderSection({
+    const { container, settings, dispose } = await renderSection({
       runtime,
       resources: { selectedMcpServers: [{ configPath, name: 'notes' }], rememberMcpSignIns: true },
     });
     await entered.promise;
     within(container).getByRole('checkbox', { name: 'Remember MCP sign-ins' }).click();
+    if (closed) dispose();
     listing.resolve();
+    const message = 'Could not save resource settings: The MCP probe could not be stopped.';
     await waitFor(() => {
-      expect(within(container).getByRole('status').textContent)
-        .toContain('Could not save resource settings: The MCP probe could not be stopped.');
+      const reports = closed
+        ? vi.mocked(Notice).mock.calls.map(([text]) => text)
+        : [within(container).getByRole('status').textContent];
+      expect(reports).toContain(message);
     });
     expect(readResources(settings).rememberMcpSignIns).toBe(true);
+    if (closed) return;
 
     failStop = false;
     within(container).getByRole('checkbox', { name: 'Remember MCP sign-ins' }).click();
     await settle();
     expect(readResources(settings).rememberMcpSignIns).toBe(false);
+  });
+
+  it('does not recheck selected servers when an explicit refresh cannot release its probe', async () => {
+    const configPath = write('home/.copilot/mcp-config.json', JSON.stringify({
+      mcpServers: { notes: { command: 'notes-mcp' } },
+    }));
+    const reference = { configPath, name: 'notes' };
+    const entered = createDeferred();
+    const listing = createDeferred();
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
+      onSessionCreated: session => {
+        session.mcpReadinessBehavior = async () => {
+          entered.resolve();
+          await listing.promise;
+          return { phase: 'connected', toolCount: 0 };
+        };
+      },
+      stopBehavior: async () => { throw new Error('Probe release failed'); },
+    }));
+    const { container, mcpReadiness } = await renderSection({ runtime, resources: { selectedMcpServers: [reference] } });
+    await entered.promise;
+    const ui = within(container);
+    ui.getByRole('button', { name: 'Refresh resources' }).click();
+    try {
+      await waitFor(() => expect(mcpReadiness.getState(reference).phase).toBe('unchecked'));
+    } finally { listing.resolve(); }
+    await ui.findByText(/Could not save resource settings: Probe release failed/);
+    await settle();
+    expect(mcpReadiness.getState(reference).phase).toBe('unchecked');
   });
 
   it('disables sign-in while the remembered-credentials choice is being saved', async () => {
@@ -535,7 +565,7 @@ describe('Copilot resource settings', () => {
       },
     }));
     const reference = { configPath, name: 'notes' };
-    const { container, context, dispose, mcpReadiness, services } = await renderSection({
+    const { container, renderResources, dispose, mcpReadiness } = await renderSection({
       runtime, resources: { selectedMcpServers: [reference] },
     });
 
@@ -551,7 +581,7 @@ describe('Copilot resource settings', () => {
 
     const clients = [...runtime.clients];
     const reopened = document.body.appendChild(document.createElement('div'));
-    const closeReopened = renderCopilotResourceSettings(reopened, context, services);
+    const closeReopened = renderResources(reopened);
     try {
       await settle();
       expect(within(reopened).getByText('Connected (1 tool)')).toBeTruthy();
@@ -1181,15 +1211,32 @@ describe('Copilot resource settings', () => {
     expect(within(container).getByRole('status').textContent).toContain('Settings storage unavailable.');
   });
 
-  it('names both custom source path inputs', async () => {
-    const { container } = await renderSection();
-
-    expect(within(container).getByRole('textbox', {
-      name: 'Additional MCP configuration files',
-    })).toBeTruthy();
-    expect(within(container).getByRole('textbox', {
-      name: 'Additional skill folders',
-    })).toBeTruthy();
+  it('batches edits to both discovery sources without interrupting execution or changing selected resources', async () => {
+    const configPath = write('home/.copilot/mcp-config.json', JSON.stringify({ mcpServers: { notes: { command: 'notes-mcp' } } }));
+    const reference = { configPath, name: 'notes' };
+    const { container, settings, persistedSelections, registry } = await renderSection({
+      resources: { selectedMcpServers: [reference] },
+    });
+    await within(container).findByText('Connected (0 tools)');
+    const ui = within(container);
+    const config = ui.getByRole('textbox', { name: 'Additional MCP configuration files' });
+    const skills = ui.getByRole('textbox', { name: 'Additional skill folders' });
+    const generation = registry.getProviderGeneration('copilot');
+    vi.useFakeTimers();
+    try {
+      fireEvent.input(config, { target: { value: '/incomplete' } });
+      fireEvent.input(config, { target: { value: '/work/mcp.json' } });
+      fireEvent.input(skills, { target: { value: '/work/skills' } });
+      await vi.advanceTimersByTimeAsync(499);
+      expect(registry.getProviderGeneration('copilot')).toBe(generation);
+      expect(persistedSelections).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+    } finally { vi.useRealTimers(); }
+    await waitFor(() => expect(persistedSelections).toHaveLength(1));
+    expect(readResources(settings)).toMatchObject({
+      additionalMcpConfigPaths: ['/work/mcp.json'], additionalSkillRoots: ['/work/skills'], selectedMcpServers: [reference],
+    });
+    expect(registry.getProviderGeneration('copilot')).toBe(generation);
   });
 
   it('filters the list without changing what is selected', async () => {
