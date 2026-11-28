@@ -12,11 +12,40 @@ export function renderProviderModelsSection(
   emptyCatalogText?: string,
 ): ProviderModelPickerController {
   const status = container.createDiv({ attr: { role: 'status', 'aria-live': 'polite' } });
+  const view = container.ownerDocument.defaultView;
+  const loadingText = t('settings.modelPicker.loadingCatalog', { provider: providerName });
+  const emptyText = emptyCatalogText ?? t('settings.modelPicker.emptyCatalog', { provider: providerName });
+  let releasePaint: (() => void) | undefined;
+  const beforeDiscover = (signal: AbortSignal): Promise<void> => {
+    const document = container.ownerDocument;
+    if (!view?.requestAnimationFrame || document.hidden || signal.aborted) return Promise.resolve();
+    return new Promise(resolve => {
+      const finish = () => {
+        view.cancelAnimationFrame(frame);
+        document.removeEventListener('visibilitychange', finish);
+        signal.removeEventListener('abort', finish);
+        releasePaint = undefined;
+        resolve();
+      };
+      // The first frame runs before paint. Use the initiating window even in a popout.
+      let frame = view.requestAnimationFrame(() => { frame = view.requestAnimationFrame(finish); });
+      signal.addEventListener('abort', finish, { once: true });
+      document.addEventListener('visibilitychange', finish, { once: true });
+      releasePaint = finish;
+    });
+  };
   const updateStatus = () => {
     const snapshot = catalog.getSnapshot();
-    const emptyText = snapshot.status === 'ready' && snapshot.discoveredCount === 0 ? emptyCatalogText : undefined;
-    status.setText(snapshot.error ?? emptyText ?? (snapshot.stale
-      ? t('settings.modelPicker.stale', { provider: providerName }) : ''));
+    let text = '';
+    if (snapshot.status === 'loading') text = loadingText;
+    else if (snapshot.error) text = snapshot.error;
+    else if (snapshot.stale) text = t('settings.modelPicker.stale', { provider: providerName });
+    else if (snapshot.status === 'ready') {
+      text = snapshot.discoveredCount === 0 ? emptyText : t('settings.modelPicker.available', { count: snapshot.discoveredCount });
+    }
+    status.toggleClass('claudian-provider-model-picker-announcement', snapshot.status === 'loading'
+      || (snapshot.status === 'ready' && !snapshot.stale && (snapshot.discoveredCount > 0 || !emptyCatalogText)));
+    if (text !== status.textContent) status.setText(text);
   };
   const picker = renderProviderModelPicker({
     container,
@@ -24,8 +53,10 @@ export function renderProviderModelsSection(
     modifier: providerId,
     getState: () => catalog.getSnapshot(),
     emptyCatalogText: emptyCatalogText ? '' : t('settings.modelPicker.emptyCatalog', { provider: providerName }),
-    loadingCatalogText: t('settings.modelPicker.loadingCatalog', { provider: providerName }),
-    async loadCatalog(force) { await catalog.refresh({ force }); },
+    loadingCatalogText: loadingText,
+    async loadCatalog(force) {
+      await catalog.refresh({ force, beforeDiscover: force ? beforeDiscover : undefined });
+    },
     onSelectionChange: change => catalog.changeSelection(change),
     onAliasChange: (modelId, alias) => catalog.setAlias(modelId, alias),
   });
@@ -39,6 +70,7 @@ export function renderProviderModelsSection(
   return {
     refresh,
     dispose() {
+      releasePaint?.();
       unsubscribe();
       picker.dispose();
     },

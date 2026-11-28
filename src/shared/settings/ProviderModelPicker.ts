@@ -448,6 +448,7 @@ export function renderProviderModelPicker(
 
   const renderAll = (): void => {
     if (disposed) return;
+    catalogEl.setAttribute('aria-busy', String(isLoading()));
     renderSummary();
     renderSelected();
     renderProviderSelect();

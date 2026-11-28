@@ -34,12 +34,18 @@ export type ProviderModelSelectionChange =
 
 export interface ProviderModelCatalog {
   getSnapshot(): ProviderModelCatalogSnapshot;
-  refresh(options?: { force?: boolean }): Promise<ProviderModelCatalogRefreshResult>;
+  refresh(options?: CatalogRefreshOptions): Promise<ProviderModelCatalogRefreshResult>;
   markStale(): void;
   changeSelection(change: ProviderModelSelectionChange): Promise<void>;
   setAlias(modelId: string, alias: string): Promise<void>;
   observe(observer: () => void): () => void;
   dispose(): Promise<void>;
+}
+
+interface CatalogRefreshOptions {
+  force?: boolean;
+  /** After admission, let the initiating view paint progress before starting native discovery. */
+  beforeDiscover?: (signal: AbortSignal) => Promise<void>;
 }
 
 export interface ProviderModelCatalogState extends ProviderModelSelection {
@@ -147,7 +153,7 @@ export class ProviderModelCatalogController implements ProviderModelCatalog {
     };
   }
 
-  refresh(options: { force?: boolean } = {}): Promise<ProviderModelCatalogRefreshResult> {
+  refresh(options: CatalogRefreshOptions = {}): Promise<ProviderModelCatalogRefreshResult> {
     if (this.transitionFence.isUnavailable()) {
       return this.transitionFence.waitUntilAvailable().then(available => available ? this.refresh(options) : { changed: false });
     }
@@ -161,7 +167,7 @@ export class ProviderModelCatalogController implements ProviderModelCatalog {
     const generation = ++this.generation;
     this.controller = controller;
     this.discovery = { status: 'loading' };
-    const flight = this.discover(controller, generation).finally(() => {
+    const flight = this.discover(controller, generation, options.beforeDiscover).finally(() => {
       this.pending.delete(flight);
       if (this.flight === flight) {
         this.flight = null;
@@ -174,8 +180,12 @@ export class ProviderModelCatalogController implements ProviderModelCatalog {
     return flight;
   }
 
-  private async discover(controller: AbortController, generation: number): Promise<ProviderModelCatalogRefreshResult> {
+  private async discover(controller: AbortController, generation: number, beforeDiscover?: CatalogRefreshOptions['beforeDiscover']): Promise<ProviderModelCatalogRefreshResult> {
     try {
+      if (beforeDiscover) {
+        await beforeDiscover(controller.signal);
+        if (controller.signal.aborted) return { changed: false };
+      }
       const result = await this.options.discover(controller.signal);
       if (controller.signal.aborted || this.disposed || generation !== this.generation) return { changed: false };
       if (result.diagnostics) throw new Error(result.diagnostics);
