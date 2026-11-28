@@ -1,3 +1,4 @@
+import { ChatModelSelectionCoordinator } from '@/app/settings/ChatModelSelectionCoordinator';
 import { SettingsCoordinator } from '@/app/settings/SettingsCoordinator';
 import type { ProviderHost } from '@/core/providers/ProviderHost';
 import type { ProviderId } from '@/core/providers/types';
@@ -60,7 +61,9 @@ export async function createProviderHostFixture(options: ProviderHostFixtureOpti
     });
     return environmentService;
   }
+  const chatModelSelection = new ChatModelSelectionCoordinator(coordinator);
   const host: ProviderHost = new ClaudianProviderHost({
+    beginFutureChatModelSelection: selection => chatModelSelection.beginFutureChatModelSelection(selection),
     app: options.app ?? vault.app, settings: coordinator, executionLifecycleRegistry: lifecycle,
     storage, sessionToolEndpoint: endpoint,
     environment: {

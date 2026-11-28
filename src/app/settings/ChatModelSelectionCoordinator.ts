@@ -14,6 +14,11 @@ export class ChatModelSelectionCoordinator {
     return this.nextIntent;
   }
 
+  beginFutureChatModelSelection(selection: StoredChatModelSelection): (isStillValid: () => boolean) => Promise<boolean> {
+    const intent = this.beginIntent();
+    return isStillValid => this.commitIntent(intent, selection, isStillValid);
+  }
+
   async commitIntent(
     intent: number,
     selection: StoredChatModelSelection,

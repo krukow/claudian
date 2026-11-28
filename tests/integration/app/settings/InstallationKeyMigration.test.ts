@@ -53,6 +53,13 @@ it('migrates the real persisted legacy seed to its portable key without overwrit
               'device:legacy': 'wsl',
             },
           },
+          copilot: {
+            cliPathsByHost: { 'device:legacy': '/legacy/copilot' },
+            permissionModesByHost: { 'device:legacy': 'allow-all', [portableKey]: 'ask' },
+            resourcesByHost: { 'device:legacy': { rememberMcpSignIns: false } },
+            discoveredModels: [{ rawId: 'selected' }, { rawId: 'unselected' }],
+            visibleModels: ['selected'],
+          },
         },
       }));
 
@@ -75,4 +82,11 @@ it('migrates the real persisted legacy seed to its portable key without overwrit
         .toEqual(claudeSettings.cliPathsByHost);
       expect(persisted.providerConfigs.codex.cliPathsByHost)
         .toEqual(codexSettings.cliPathsByHost);
+      const { getCopilotProviderSettings } = await import('@/providers/copilot/settings');
+      const copilot = getCopilotProviderSettings(await storage.load());
+      expect(copilot.cliPathsByHost).toEqual({ [portableKey]: '/legacy/copilot' });
+      expect(copilot.permissionModesByHost).toEqual({ [portableKey]: 'ask' });
+      expect(Object.keys(copilot.resourcesByHost)).toEqual([portableKey]);
+      expect(copilot.resourcesByHost[portableKey].rememberMcpSignIns).toBe(false);
+      expect(copilot.discoveredModels.map(model => model.rawId)).toEqual(['selected']);
     });

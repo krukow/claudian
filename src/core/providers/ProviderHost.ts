@@ -6,7 +6,7 @@ import type {
   ProviderExecutionTransitionScope,
 } from '../execution';
 import type { SessionToolEndpoint } from '../session-tools/SessionToolEndpoint';
-import type { ClaudianSettings } from '../types';
+import type { ClaudianSettings, StoredChatModelSelection } from '../types';
 import type { EnvironmentScope } from '../types/settings';
 import type { ProviderRuntimeHost } from './ProviderRuntimeHost';
 import type { ProviderCLIResolutionContext, ProviderId } from './types';
@@ -60,6 +60,9 @@ export interface ProviderHost {
   ): Promise<T>;
 
   notifyProviderChatOptionsChanged(providerId: ProviderId): void;
+
+  /** Begin an explicit future-chat choice now; commit only if its owner still holds it. */
+  beginFutureChatModelSelection(selection: StoredChatModelSelection): (isStillValid: () => boolean) => Promise<boolean>;
 
   /** The provider-scoped view handed to that provider's runtime code. */
   getRuntimeHost(providerId: ProviderId): ProviderRuntimeHost;

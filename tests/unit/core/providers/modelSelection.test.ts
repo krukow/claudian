@@ -29,6 +29,10 @@ describe('model selection namespacing', () => {
   });
 
   describe('decodeProviderModelSelectionId', () => {
+    it('distinguishes Copilot models from the same native id in Codex', () => {
+      expect(decodeProviderModelSelectionId('copilot/gpt-5')).toEqual({ providerId: 'copilot', modelId: 'gpt-5' });
+      expect(toProviderRuntimeModelId('codex', 'copilot/gpt-5')).toBe('copilot/gpt-5');
+    });
     it('returns null for empty or whitespace-only input', () => {
       expect(decodeProviderModelSelectionId('')).toBeNull();
       expect(decodeProviderModelSelectionId('   ')).toBeNull();

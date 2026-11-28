@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 
+import { getInstallationKey } from '@/core/device/InstallationKey';
 import type { ProviderCommandDiscoveryResult } from '@/core/providers/commands/ProviderCommandDiscoveryResult';
 import { loadRuntimeCommands } from '@/core/providers/commands/RuntimeCommandLoader';
+import { getProviderConfig } from '@/core/providers/providerConfig';
 import type {
   ProviderCommandLoader as ProviderCommandLoaderContract,
   ProviderCommandLoaderContext,
@@ -27,7 +29,7 @@ export class CopilotCommandLoader implements ProviderCommandLoaderContract {
 
   getCacheFingerprint(settings: Record<string, unknown>): string {
     const providerSettings = getCopilotProviderSettings(settings);
-    const resources = getCopilotHostResources(settings);
+    const resources = getCopilotHostResources(getProviderConfig(settings, 'copilot'), getInstallationKey());
     const skillPreferences = {
       selected: [...resources.selectedSkillPaths].sort(),
       disabledRepository: [...(resources.disabledRepositorySkillPaths ?? [])].sort(),

@@ -73,11 +73,11 @@ describe('copilotChatUIConfig model options', () => {
       .toBe('copilot/gpt-5');
   });
 
-  it('owns only enabled Copilot selections', () => {
+  it('recognizes historical ownership independently from availability', () => {
     const settings = settingsWith(['gpt-5']);
 
     expect(copilotChatUIConfig.ownsModel('copilot/gpt-5', settings)).toBe(true);
-    expect(copilotChatUIConfig.ownsModel('copilot/claude-sonnet-4.5', settings)).toBe(false);
+    expect(copilotChatUIConfig.ownsModel('copilot/claude-sonnet-4.5', settings)).toBe(true);
     expect(copilotChatUIConfig.ownsModel('grok/grok-4', settings)).toBe(false);
   });
 });
@@ -90,7 +90,7 @@ describe('copilotChatUIConfig reasoning', () => {
         { label: 'Medium', value: 'medium' },
         { label: 'High', value: 'high' },
       ]);
-    expect(copilotChatUIConfig.isAdaptiveReasoningModel(
+    expect(copilotChatUIConfig.supportsReasoningEffort(
       'copilot/gpt-5',
       settingsWith(['gpt-5']),
     )).toBe(true);
@@ -110,11 +110,11 @@ describe('copilotChatUIConfig reasoning', () => {
       .toEqual([]);
   });
 
-  it('prefers the declared model default over the shared fallback', () => {
+  it('defaults to high rather than a different native effort', () => {
     expect(copilotChatUIConfig.getDefaultReasoningValue(
       'copilot/gpt-5',
       settingsWith(['gpt-5']),
-    )).toBe('medium');
+    )).toBe('high');
   });
 
   it('persists a supported reasoning selection and rejects an unsupported one', () => {
@@ -136,7 +136,7 @@ describe('copilotChatUIConfig model application', () => {
     copilotChatUIConfig.applyModelDefaults('copilot/gpt-5', settings);
 
     expect(settings.model).toBe('copilot/gpt-5');
-    expect(settings.effortLevel).toBe('medium');
+    expect(settings.effortLevel).toBe('high');
   });
 
   it('ignores a selection owned by another provider', () => {
@@ -161,32 +161,5 @@ describe('copilotChatUIConfig model application', () => {
       .toBe('copilot/gpt-5');
     expect(copilotChatUIConfig.normalizeModelVariant('grok/grok-4', {}))
       .toBe('grok/grok-4');
-  });
-});
-
-describe('copilotChatUIConfig context window', () => {
-  it('uses the discovered window and falls back for an unknown model', () => {
-    const settings = settingsWith(['gpt-5']);
-
-    expect(copilotChatUIConfig.getContextWindowSize('copilot/gpt-5', {}, settings))
-      .toBe(272_000);
-    expect(copilotChatUIConfig.getContextWindowSize('copilot/unknown', {}, settings))
-      .toBe(128_000);
-    expect(copilotChatUIConfig.getContextWindowSize(
-      'copilot/unknown',
-      { 'copilot/unknown': 64_000 },
-      settings,
-    )).toBe(64_000);
-  });
-});
-
-describe('copilotChatUIConfig toolbar controls', () => {
-  it('offers no permission-mode toggle, because approvals are always interactive', () => {
-    expect(copilotChatUIConfig.getPermissionModeToggle?.()).toBeNull();
-    expect(copilotChatUIConfig.getModeSelector?.({})).toBeNull();
-  });
-
-  it('declares no custom model ids from the environment', () => {
-    expect(copilotChatUIConfig.getCustomModelIds({})).toEqual(new Set());
   });
 });

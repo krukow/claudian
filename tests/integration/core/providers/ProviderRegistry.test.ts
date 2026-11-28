@@ -136,11 +136,12 @@ describe('ProviderRegistry', () => {
     expect(ProviderRegistry.getBlankTabProviderIds({
       providerConfigs: {
         codex: { enabled: true },
+        copilot: { enabled: true },
         grok: { enabled: true },
         opencode: { enabled: true },
         pi: { enabled: true },
       },
-    })).toEqual(['claude', 'codex', 'grok', 'pi', 'opencode']);
+    })).toEqual(['claude', 'copilot', 'codex', 'grok', 'pi', 'opencode']);
   });
 
   it('exposes title generation models only from enabled providers', () => {

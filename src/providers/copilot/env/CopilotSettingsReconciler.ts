@@ -1,9 +1,10 @@
-import { createCliPathFingerprintInputs } from '../../../core/providers/cli/CliPathFingerprintInputs';
+import { getInstallationKey } from '@/core/device/InstallationKey';
+import { parseEnvironmentVariables } from '@/core/process/env';
+
+import { createCLIPathFingerprintInputs } from '../../../core/providers/cli/CLIPathFingerprintInputs';
 import { getRuntimeEnvironmentText } from '../../../core/providers/providerEnvironment';
 import { createRuntimeInputFingerprint } from '../../../core/providers/settings/RuntimeInputFingerprint';
 import type { ProviderSettingsReconciler } from '../../../core/providers/types';
-import type { Conversation } from '../../../core/types';
-import { getHostnameKey, parseEnvironmentVariables } from '../../../utils/env';
 import { decodeCopilotModelId, encodeCopilotModelId } from '../models';
 import { resolveCopilotConfigurableEnvironment } from '../runtime/CopilotRuntimeEnvironment';
 import { getCopilotProviderSettings, updateCopilotProviderSettings } from '../settings';
@@ -22,8 +23,8 @@ import { getCopilotProviderSettings, updateCopilotProviderSettings } from '../se
  */
 export function computeCopilotEnvironmentHash(settings: Record<string, unknown>): string {
   const providerSettings = getCopilotProviderSettings(settings);
-  const cliPathInputs = createCliPathFingerprintInputs(
-    providerSettings.cliPathsByHost[getHostnameKey()],
+  const cliPathInputs = createCLIPathFingerprintInputs(
+    providerSettings.cliPathsByHost[getInstallationKey()],
     providerSettings.cliPath,
   );
   const configuredEnvironment = resolveCopilotConfigurableEnvironment(
@@ -40,32 +41,21 @@ export function computeCopilotEnvironmentHash(settings: Record<string, unknown>)
 }
 
 export const copilotSettingsReconciler: ProviderSettingsReconciler = {
-  environmentSessionPolicy: 'invalidate',
-
-  invalidateConversationSessions(conversations) {
-    return conversations.filter(conversation => invalidateConversation(conversation));
-  },
-
-  reconcileModelWithEnvironment(settings, conversations) {
+  reconcileModelWithEnvironment(settings) {
     if (!getCopilotProviderSettings(settings).enabled) {
-      return { changed: false, invalidatedConversations: [] };
+      return { changed: false };
     }
 
     const environmentHash = computeCopilotEnvironmentHash(settings);
     if (getCopilotProviderSettings(settings).environmentHash === environmentHash) {
-      return { changed: false, invalidatedConversations: [] };
+      return { changed: false };
     }
 
     updateCopilotProviderSettings(settings, {
       discoveredModels: [],
       environmentHash,
     });
-    return {
-      changed: true,
-      invalidatedConversations: conversations.filter(conversation => (
-        invalidateConversation(conversation)
-      )),
-    };
+    return { changed: true };
   },
 
   normalizeModelVariantSettings(settings): boolean {
@@ -79,14 +69,6 @@ export const copilotSettingsReconciler: ProviderSettingsReconciler = {
     return changed;
   },
 };
-
-function invalidateConversation(conversation: Conversation): boolean {
-  if (conversation.providerId !== 'copilot' || !conversation.sessionId) {
-    return false;
-  }
-  conversation.sessionId = null;
-  return true;
-}
 
 function normalizeSelectionAt(settings: Record<string, unknown>, key: string): boolean {
   const current = settings[key];

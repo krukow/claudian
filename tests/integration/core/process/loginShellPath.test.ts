@@ -65,6 +65,7 @@ describeUnix('login shell PATH for GUI-launched processes', () => {
       }),
     });
     return new ClaudianProviderHost({
+      beginFutureChatModelSelection: vi.fn(),
       app: {} as ClaudianProviderHostDeps['app'],
       executionLifecycleRegistry: new ProviderExecutionLifecycleRegistry(),
       storage: { installationKey: 'device-key' as never },

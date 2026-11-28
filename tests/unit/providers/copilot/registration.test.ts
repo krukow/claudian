@@ -1,26 +1,6 @@
 import { copilotProviderRegistration } from '@/providers/copilot/registration';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-/** Settings with a discovered catalog whose enabled models are `visibleModels`, in order. */
-function withEnabledModels(
-  visibleModels: readonly string[],
-  overrides: Record<string, unknown> = {},
-): Record<string, unknown> {
-  const settings: Record<string, unknown> = { ...overrides };
-  updateCopilotProviderSettings(settings, {
-    discoveredModels: ['gpt-5', 'gpt-5-mini'].map(rawId => ({
-      displayName: rawId,
-      rawId,
-      reasoningEfforts: [],
-      supportsReasoning: false,
-      supportsVision: false,
-    })),
-    enabled: true,
-    visibleModels: [...visibleModels],
-  });
-  return settings;
-}
-
 describe('copilotProviderRegistration', () => {
   it('registers Copilot as a disabled-by-default provider module', () => {
     expect(copilotProviderRegistration).toMatchObject({
@@ -122,49 +102,14 @@ describe('copilotProviderRegistration', () => {
     })).toBe(true);
   });
 
-  it('claims a title generation model only when Copilot owns the selection', () => {
-    const resolve = copilotProviderRegistration.resolveTitleGenerationModel;
-
-    expect(resolve?.({ settings: withEnabledModels(['gpt-5'], {
-      titleGenerationModel: 'copilot/gpt-5',
-    }) } as never)).toBe('copilot/gpt-5');
-    expect(resolve?.({ settings: withEnabledModels(['gpt-5'], {
-      titleGenerationModel: 'grok/grok-4',
-    }) } as never)).toBeUndefined();
-  });
-
-  it('leaves Auto model resolution to execution', () => {
-    const resolve = copilotProviderRegistration.resolveTitleGenerationModel;
-    const settings = withEnabledModels(['gpt-5-mini', 'gpt-5'], {
-      titleGenerationModel: '',
-    });
-
-    expect(resolve?.({ settings } as never)).toBeUndefined();
-    expect(resolve?.({ settings: withEnabledModels(['gpt-5-mini', 'gpt-5'], {}) } as never))
-      .toBeUndefined();
-  });
-
-  /**
-   * There is no provider default to fall back to, so a vault with nothing enabled titles
-   * with no model rather than with one the user never turned on.
-   */
-  it('claims no title generation model when none is enabled', () => {
-    const resolve = copilotProviderRegistration.resolveTitleGenerationModel;
-
-    expect(resolve?.({ settings: withEnabledModels([], {
-      titleGenerationModel: 'copilot/gpt-5',
-    }) } as never)).toBeUndefined();
-    expect(resolve?.({ settings: {} } as never)).toBeUndefined();
-  });
-
-  /** A selection the user has since hidden is not a model a turn may still run with. */
-  it('does not forward a disabled title model', () => {
-    const resolve = copilotProviderRegistration.resolveTitleGenerationModel;
-    const settings = withEnabledModels(['gpt-5'], {
-      titleGenerationModel: 'copilot/gpt-5-mini',
-    });
-
-    expect(resolve?.({ settings } as never)).toBeUndefined();
+  it('distinguishes missing effort metadata after restart from a known non-reasoning model', () => {
+    const needsMetadata = (record: Record<string, unknown>) => {
+      const settings = { providerConfigs: { copilot: { visibleModels: ['mini'], discoveredModels: [record] } } };
+      copilotProviderRegistration.settingsStorage.normalizeStored(settings, settings);
+      return copilotProviderRegistration.settingsStorage.needsReasoningMetadata?.(settings);
+    };
+    expect(needsMetadata({ rawId: 'mini' })).toBe(true);
+    expect(needsMetadata({ rawId: 'mini', reasoningEfforts: [], supportsReasoning: false })).toBe(false);
   });
 
   it('exposes no subagent adapter while subagents are unsupported', () => {

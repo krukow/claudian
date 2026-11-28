@@ -58,6 +58,7 @@ describe('normalizeCopilotDiscoveredModels', () => {
       displayName: 'gpt-5',
       rawId: 'gpt-5',
       reasoningEfforts: [],
+      reasoningMetadataResolved: false,
       supportsReasoning: false,
       supportsVision: false,
     }]);
@@ -139,14 +140,14 @@ describe('resolveCopilotDefaultReasoningEffort', () => {
     supportsVision: false,
   };
 
-  it('keeps reasoning off when the catalog advertises none as its default', () => {
+  it('does not adopt a native default different from high', () => {
     const [model] = normalizeCopilotDiscoveredModels([{
       id: 'copilot-model',
       defaultReasoningEffort: 'none',
       supportedReasoningEfforts: ['high', 'none', 'low'],
     }]);
     expect(getCopilotReasoningOptions(model)).toEqual(['none', 'low', 'high']);
-    expect(resolveCopilotDefaultReasoningEffort(model)).toBe('none');
+    expect(resolveCopilotDefaultReasoningEffort(model)).toBe('high');
   });
 
   it('prefers a stored preference the model advertises', () => {
@@ -156,12 +157,12 @@ describe('resolveCopilotDefaultReasoningEffort', () => {
     )).toBe('low');
   });
 
-  it('falls back to the declared model default when the preference is unavailable', () => {
+  it('defaults to high when the preference is unavailable', () => {
     expect(resolveCopilotDefaultReasoningEffort({
       ...reasoningModel,
       defaultReasoningEffort: 'medium',
       reasoningEfforts: [...reasoningModel.reasoningEfforts],
-    }, 'max')).toBe('medium');
+    }, 'max')).toBe('high');
   });
 
   it('falls back to the shared ordered default when nothing else applies', () => {
@@ -171,11 +172,11 @@ describe('resolveCopilotDefaultReasoningEffort', () => {
     })).toBe('high');
   });
 
-  it('uses the first advertised effort when no standard value is offered', () => {
+  it('does not invent a default when high is unavailable', () => {
     expect(resolveCopilotDefaultReasoningEffort({
       ...reasoningModel,
       reasoningEfforts: ['xhigh', 'max'],
-    })).toBe('xhigh');
+    })).toBeNull();
   });
 
   it('returns null for a model without reasoning control', () => {

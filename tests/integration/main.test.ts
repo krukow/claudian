@@ -373,6 +373,28 @@ describe('ClaudianPlugin', () => {
   });
 
   describe('onload', () => {
+    it.each([
+      { enabled: true, selected: true, unloaded: false, initialized: true },
+      { enabled: false, selected: true, unloaded: false, initialized: false },
+      { enabled: true, selected: false, unloaded: false, initialized: false },
+      { enabled: true, selected: true, unloaded: true, initialized: false },
+    ])('starts Copilot readiness after layout only when needed: %j', async ({ enabled, selected, unloaded, initialized }) => {
+      installVaultFiles({ '.claudian/claudian-settings.json': JSON.stringify({
+        providerConfigs: { copilot: {
+          enabled,
+          resourcesByHost: { [getHostnameKey()]: {
+            selectedMcpServers: selected ? [{ configPath: '/test/mcp.json', name: 'notes' }] : [],
+          } },
+        } },
+      }) });
+      await plugin.onload();
+      expect(ProviderWorkspaceRegistry.getIfInitialized('copilot')).toBeNull();
+      if (unloaded) plugin.onunload();
+      for (const [ready] of mockApp.workspace.onLayoutReady.mock.calls) ready();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(ProviderWorkspaceRegistry.getIfInitialized('copilot') !== null).toBe(initialized);
+    });
+
     it.each([true, false])('migrates missing selected effort metadata after layout when enabled: %s', async enabled => {
       const initialize = vi.spyOn(ProviderWorkspaceRegistry, 'ensureInitialized').mockResolvedValue(undefined);
       const refresh = vi.fn().mockResolvedValue({ changed: true });

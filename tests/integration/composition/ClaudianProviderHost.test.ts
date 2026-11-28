@@ -11,6 +11,7 @@ import type { ClaudianSettings } from '@/core/types';
 function createHost(overrides: Partial<ClaudianProviderHostDeps> = {}): ClaudianProviderHost {
   const settings = { userName: 'before' } as ClaudianSettings;
   return new ClaudianProviderHost({
+    beginFutureChatModelSelection: vi.fn(),
     app: {} as ClaudianProviderHostDeps['app'],
     executionLifecycleRegistry: new ProviderExecutionLifecycleRegistry(),
     storage: { installationKey: 'device-key' as never },

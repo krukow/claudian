@@ -1,14 +1,13 @@
-import type { ProviderHost } from '@/core/providers/ProviderHost';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 import type { SlashCommand } from '@/core/types';
-import { getVaultPath } from '@/utils/path';
 
+import { getEnabledCopilotModels, readCopilotConfig } from '../config';
 import { getCopilotHostResources } from '../resources/CopilotHostResources';
 import { resolveCopilotSelectedResources } from '../resources/CopilotResourceResolver';
 import { CopilotClientFactory } from '../sdk/CopilotClientFactory';
 import { copilotNativeSilenceError, settleNativeWithin } from '../sdk/CopilotNativeBudget';
 import { copilotConfigurationError } from '../sdk/CopilotRuntimeError';
 import type { CopilotSdkClient, CopilotSdkRuntime } from '../sdk/CopilotSdkPort';
-import { getCopilotProviderSettings, getEnabledCopilotModels } from '../settings';
 
 export interface CopilotCommandMetadataProbeOptions {
   readonly clientFactory?: CopilotClientFactory;
@@ -33,7 +32,7 @@ export class CopilotCommandMetadataProbe {
   private inFlight: Promise<SlashCommand[]> | null = null;
 
   constructor(
-    private readonly host: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     options: CopilotCommandMetadataProbeOptions = {},
   ) {
     this.clientFactory = options.clientFactory ?? new CopilotClientFactory(host, {
@@ -59,9 +58,9 @@ export class CopilotCommandMetadataProbe {
   }
 
   private async loadCommands(signal?: AbortSignal): Promise<SlashCommand[]> {
-    const vaultDirectory = getVaultPath(this.host.app);
+    const vaultDirectory = this.host.workingDirectory;
     const resolution = await resolveCopilotSelectedResources(
-      { ...getCopilotHostResources(this.host.settings), selectedMcpServers: [] },
+      { ...getCopilotHostResources(this.host.config, this.host.storage.installationKey), selectedMcpServers: [] },
       vaultDirectory ?? undefined,
     );
     if (resolution.problems.length > 0) {
@@ -73,7 +72,7 @@ export class CopilotCommandMetadataProbe {
     }
     signal?.throwIfAborted();
 
-    const [model] = getEnabledCopilotModels(getCopilotProviderSettings(this.host.settings));
+    const [model] = getEnabledCopilotModels(readCopilotConfig(this.host.config));
     if (!model) {
       throw copilotConfigurationError(
         'Enable a Copilot model before loading the skills it can run.',

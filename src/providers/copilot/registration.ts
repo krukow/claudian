@@ -4,10 +4,11 @@ import { hasStoredConfigNormalization } from '../../core/providers/settings/stor
 import type { ProviderModule } from '../../core/providers/types';
 import { copilotWorkspaceRegistration } from './app/CopilotWorkspaceServices';
 import { COPILOT_PROVIDER_CAPABILITIES } from './capabilities';
+import { copilotModelPolicy } from './CopilotModelPolicy';
 import { copilotSettingsReconciler } from './env/CopilotSettingsReconciler';
 import { CopilotExecutionBackend } from './execution/CopilotExecutionBackend';
 import { CopilotConversationHistoryService } from './history/CopilotConversationHistoryService';
-import { getCopilotProviderSettings, updateCopilotProviderSettings } from './settings';
+import { getCopilotProviderSettings, projectCopilotModelSettings, updateCopilotProviderSettings } from './settings';
 import { copilotChatUIConfig } from './ui/CopilotChatUIConfig';
 
 /**
@@ -29,17 +30,9 @@ export const copilotProviderRegistration: ProviderModule = {
   id: 'copilot',
   blankTabOrder: 18,
   capabilities: COPILOT_PROVIDER_CAPABILITIES,
+  modelPolicy: copilotModelPolicy,
   chatUIConfig: copilotChatUIConfig,
-  createExecutionBackend: plugin => new CopilotExecutionBackend(plugin),
-  /** Forward an enabled title override; execution owns default model resolution. */
-  resolveTitleGenerationModel: (plugin) => {
-    const selection = typeof plugin.settings.titleGenerationModel === 'string'
-      ? plugin.settings.titleGenerationModel.trim()
-      : '';
-    return selection && copilotChatUIConfig.ownsModel(selection, plugin.settings)
-      ? selection
-      : undefined;
-  },
+  createExecutionBackend: plugin => new CopilotExecutionBackend(plugin.getRuntimeHost('copilot')),
   displayName: 'Copilot',
   environmentKeyPatterns: [
     new RegExp(`^COPILOT_(?!.*(?:${COPILOT_CREDENTIAL_KEY_SHAPES}))`, 'i'),
@@ -49,6 +42,12 @@ export const copilotProviderRegistration: ProviderModule = {
   setEnabled: (settings, enabled) => updateCopilotProviderSettings(settings, { enabled }),
   settingsReconciler: copilotSettingsReconciler,
   settingsStorage: {
+    projectPersistedConfig: projectCopilotModelSettings,
+    needsReasoningMetadata(settings) {
+      const current = getCopilotProviderSettings(settings);
+      const resolved = new Set(current.discoveredModels.filter(model => model.reasoningMetadataResolved !== false).map(model => model.rawId));
+      return current.visibleModels.some(id => !resolved.has(id));
+    },
     hostScopedFields: ['cliPathsByHost', 'resourcesByHost', 'permissionModesByHost'],
     normalizeStored(target, stored) {
       const storedConfig = getProviderConfig(stored, 'copilot');

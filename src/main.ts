@@ -55,6 +55,7 @@ import { ZenModeController } from './features/chat/zen/ZenModeController';
 import { createInlineEditCommand } from './features/inline-edit/inlineEditCommand';
 import { InlineEditSessionOwner } from './features/inline-edit/InlineEditSessionOwner';
 import { ClaudianSettingTab } from './features/settings/ClaudianSettings';
+import { initializeCopilotMcpReadiness } from './providers/copilot/app/CopilotWorkspaceServices';
 import { getBuiltInProviderDefaultConfigs } from './providers/defaultProviderConfigs';
 
 export default class ClaudianPlugin extends Plugin {
@@ -192,6 +193,12 @@ export default class ClaudianPlugin extends Plugin {
       // Started early so the first provider launch rarely waits for the shell.
       this.app.workspace.onLayoutReady(() => { void resolveLoginShellPath(); });
       this.app.workspace.onLayoutReady(() => {
+        if (this.isUnloading) return;
+        void initializeCopilotMcpReadiness(this.providerHost).catch(error => {
+          new Notice(`Could not start Copilot MCP checks: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      });
+      this.app.workspace.onLayoutReady(() => {
         if (this.isUnloading || this.modelMetadataMigration) return;
         this.modelMetadataMigration = migrateSelectedModelMetadata(
           this.providerHost, this.lifetime.signal,
@@ -274,6 +281,7 @@ export default class ClaudianPlugin extends Plugin {
       },
     });
     this.providerHost = new ClaudianProviderHost({
+      beginFutureChatModelSelection: selection => domains.chatModelSelection.beginFutureChatModelSelection(selection),
       app: this.app,
       manifest: this.manifest,
       executionLifecycleRegistry: this.executionLifecycleRegistry,

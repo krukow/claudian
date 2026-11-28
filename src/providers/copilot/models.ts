@@ -1,6 +1,6 @@
 import {
+  DEFAULT_REASONING_VALUE,
   formatReasoningValueLabel,
-  resolvePreferredReasoningDefault,
 } from '../../core/providers/reasoning';
 
 /** Reasoning efforts Claudian recognizes in the CLI catalog and persisted settings. */
@@ -22,6 +22,7 @@ export interface CopilotDiscoveredModel {
   displayName: string;
   rawId: string;
   reasoningEfforts: CopilotReasoningEffort[];
+  reasoningMetadataResolved?: false;
   supportsReasoning: boolean;
   supportsVision: boolean;
 }
@@ -103,6 +104,7 @@ function sameCopilotDiscoveredModel(
     && left.supportsReasoning === right.supportsReasoning
     && left.supportsVision === right.supportsVision
     && left.defaultReasoningEffort === right.defaultReasoningEffort
+    && left.reasoningMetadataResolved === right.reasoningMetadataResolved
     && left.reasoningEfforts.length === right.reasoningEfforts.length
     && left.reasoningEfforts.every((effort, index) => effort === right.reasoningEfforts[index]);
 }
@@ -129,7 +131,7 @@ export function getCopilotReasoningOptions(
 
 /**
  * Resolves the effort a turn runs with. A stored preference wins when the model still
- * advertises it, then the model's own default, then the shared ordered fallback.
+ * advertises it. Without an explicit choice, use high or omit the native override.
  */
 export function resolveCopilotDefaultReasoningEffort(
   model: CopilotDiscoveredModel | null | undefined,
@@ -145,13 +147,7 @@ export function resolveCopilotDefaultReasoningEffort(
     return preferred;
   }
 
-  const declaredDefault = model?.defaultReasoningEffort;
-  if (declaredDefault && available.includes(declaredDefault)) {
-    return declaredDefault;
-  }
-
-  const resolved = resolvePreferredReasoningDefault(available, available[0]);
-  return isCopilotReasoningEffort(resolved) ? resolved : available[0];
+  return available.includes(DEFAULT_REASONING_VALUE) ? DEFAULT_REASONING_VALUE : null;
 }
 
 export function resolveCopilotContextWindow(
@@ -184,9 +180,8 @@ function normalizeCopilotDiscoveredModel(value: unknown): CopilotDiscoveredModel
     return null;
   }
 
-  const reasoningEfforts = normalizeReasoningEfforts(
-    value.reasoningEfforts ?? value.supportedReasoningEfforts,
-  );
+  const rawEfforts = value.reasoningEfforts ?? value.supportedReasoningEfforts;
+  const reasoningEfforts = normalizeReasoningEfforts(rawEfforts);
   const declaredDefault = readTrimmedString(
     value.defaultReasoningEffort ?? value.reasoningEffort,
   );
@@ -208,6 +203,8 @@ function normalizeCopilotDiscoveredModel(value: unknown): CopilotDiscoveredModel
     displayName,
     rawId,
     reasoningEfforts,
+    ...(value.reasoningMetadataResolved === false || (!Array.isArray(rawEfforts) && value.supportsReasoning !== false)
+      ? { reasoningMetadataResolved: false as const } : {}),
     supportsReasoning: reasoningEfforts.length > 0,
     supportsVision: value.supportsVision === true,
   };

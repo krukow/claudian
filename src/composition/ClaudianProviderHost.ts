@@ -31,6 +31,7 @@ import type { EnvironmentScope } from '@/core/types/settings';
 import { getVaultPath } from '@/utils/path';
 
 export interface ClaudianProviderHostDeps {
+  beginFutureChatModelSelection: ProviderHost['beginFutureChatModelSelection'];
   readonly app: App;
   readonly manifest?: { version?: string };
   readonly executionLifecycleRegistry: ProviderExecutionLifecycleRegistry;
@@ -56,6 +57,7 @@ export interface ClaudianProviderHostDeps {
  * only this narrow host, never plugin lifecycle, views, or conversation ownership.
  */
 export class ClaudianProviderHost implements ProviderHost {
+  readonly beginFutureChatModelSelection: ProviderHost['beginFutureChatModelSelection'];
   readonly app: App;
   readonly manifest?: { version?: string };
   readonly executionLifecycleRegistry: ProviderExecutionLifecycleRegistry;
@@ -64,6 +66,7 @@ export class ClaudianProviderHost implements ProviderHost {
   readonly #runtimeHosts = new Map<ProviderId, ProviderRuntimeHost>();
 
   constructor(private readonly deps: ClaudianProviderHostDeps) {
+    this.beginFutureChatModelSelection = deps.beginFutureChatModelSelection;
     this.app = deps.app;
     this.manifest = deps.manifest;
     this.executionLifecycleRegistry = deps.executionLifecycleRegistry;
