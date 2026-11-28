@@ -1,7 +1,7 @@
 import {
   isWindowsCliShim,
   resolveCopilotCliEntry,
-} from '@/providers/copilot/runtime/CopilotCliEntry';
+} from '@/providers/copilot/runtime/CopilotCLIEntry';
 
 /**
  * The `@github/copilot` install npm actually produces: a `npm-loader.js` whose only job

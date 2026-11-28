@@ -11,8 +11,8 @@ them as pending here.
 
 ## Dependency Boundary
 
-- `sdk/CopilotSdkPort.ts` is the only description of `@microsoft/copilot-sdk` the rest of the
-  provider may depend on. `sdk/copilotSdkModule.ts` and `sdk/CopilotSdkRuntime.ts` are the
+- `sdk/CopilotSDKPort.ts` is the only description of `@microsoft/copilot-sdk` the rest of the
+  provider may depend on. `sdk/copilotSDKModule.ts` and `sdk/CopilotSDKRuntime.ts` are the
   only modules that import the SDK. Tests substitute a runtime through that port, so the
   SDK and the `copilot` CLI stay the only mocked boundary.
 - Provider settings, models, and SDK payloads stay provider-owned until normalized into
@@ -22,18 +22,18 @@ them as pending here.
 
 | Component | Owns |
 | --- | --- |
-| `sdk/CopilotSdkRuntime` | SDK construction, the SDK defaulting mode and what it leaves Claudian to state, the start, session-opening, and shutdown bounds, and every capability switched off for Claudian |
+| `sdk/CopilotSDKRuntime` | SDK construction, the SDK defaulting mode and what it leaves Claudian to state, the start, session-opening, and shutdown bounds, and every capability switched off for Claudian |
 | `sdk/CopilotNativeBudget` | How long a cold start and any one native acquisition or release may take, and what silence means |
 | `sdk/CopilotClientFactory` | CLI resolution, runtime environment, client identity, and the auth gate |
 | `sdk/CopilotRuntimeError` | Failure categorization onto `ProviderExecutionErrorCategory`, and what each category leaves unusable |
-| `runtime/CopilotCliResolver` | Discovering the user-installed `copilot` binary from settings and the host |
+| `runtime/CopilotCLIResolver` | Discovering the user-installed `copilot` binary from settings and the host |
 | `runtime/CopilotBrowserLogin` | Supervised browser OAuth, secure-storage policy, and login cancellation |
 | `app/CopilotConnectionCoordinator` | Connect/check/login/discover/confirm state and explicit model publication |
 | `ui/CopilotConnectionModal` | In-app sign-in progress, cancellation, and model confirmation |
 | `runtime/CopilotAbsolutePath` | What counts as an absolute path for a CLI spawned in the vault, the canonical form of one, and whether one path lies inside another by spelling |
 | `runtime/CopilotCanonicalPath` | What the host filesystem calls a path that may not exist yet, and whether one path lies inside another through the links both are reached by |
-| `runtime/CopilotCliEntry` | Narrowing a discovered path to the executable the SDK is handed, and requiring it to be absolute |
-| `runtime/CopilotNativeCliBinary` | Where an npm install's native platform binary lives |
+| `runtime/CopilotCLIEntry` | Narrowing a discovered path to the executable the SDK is handed, and requiring it to be absolute |
+| `runtime/CopilotNativeCLIBinary` | Where an npm install's native platform binary lives |
 | `runtime/CopilotRuntimeEnvironment` | `COPILOT_HOME` placement, the CLI process environment, and the canonical form of a configured environment |
 | `runtime/CopilotModelDiscoveryService` | Its own short-lived client and the discovered catalog |
 | `env/CopilotSettingsReconciler` | The runtime-input fingerprint and what a change to it invalidates |
@@ -65,7 +65,7 @@ them as pending here.
 
 - The `copilot` CLI is user-installed and mandatory. Never resolve, bundle, or distribute
   the CLI that ships inside the SDK: an unresolvable binary is a configuration failure.
-- A configured CLI path is an answer, not a preference. `runtime/CopilotCliResolver` tells
+- A configured CLI path is an answer, not a preference. `runtime/CopilotCLIResolver` tells
   an unset path apart from one that is set and does not resolve: where this host names a
   path — or, for a host that names none, where the legacy field does — that path is the
   only one considered, and it either resolves to an entry the SDK can be handed or
@@ -79,14 +79,14 @@ them as pending here.
   found on the host's PATH, or resolved out of an npm install. The SDK spawns the CLI with
   the vault as the working directory, so a relative path names a note, an attachment, or a
   synced folder rather than an install, and the same setting would mean a different program
-  in every vault. `runtime/CopilotCliEntry` gates that before it reads anything else from
+  in every vault. `runtime/CopilotCLIEntry` gates that before it reads anything else from
   the path; a configured path that is still relative after expansion fails closed like
   any other configured path that does not resolve, because the CLI that then ran would not
   be the one settings named. On Windows only a drive-qualified or UNC path counts, which is the
   same distinction a launcher's own references are read with: `\tools\copilot.exe` and
   `C:copilot.exe` resolve against the working directory's drive, which is the vault's.
 - The SDK spawns a CLI path that ends in a lowercase `.js` through `process.execPath`,
-  which under Obsidian is Electron, and anything else directly. `runtime/CopilotCliEntry`
+  which under Obsidian is Electron, and anything else directly. `runtime/CopilotCLIEntry`
   narrows a discovered path to one of those two shapes — resolving the npm `copilot.cmd`
   launcher to the package's JavaScript entry, rewriting a `.JS` suffix to the spelling the
   SDK recognises, and failing closed when it names nothing resolvable — and the
@@ -106,7 +106,7 @@ them as pending here.
 - Every supported npm install lands on `@github/copilot`'s `npm-loader.js`, which only
   `spawnSync`s the platform package's native binary. The SDK owns and force-stops the
   process it started, so handing it the loader would leave it stopping a Node process
-  whose native child keeps running. `runtime/CopilotNativeCliBinary` resolves
+  whose native child keeps running. `runtime/CopilotNativeCLIBinary` resolves
   `@github/copilot-<platform>-<arch>` the way the loader's own module resolution would —
   nested first, then outward through every `node_modules` above it — and that binary is
   what reaches the SDK. A POSIX install puts a symlink on PATH rather than the launcher,
@@ -122,7 +122,7 @@ them as pending here.
 - Only the stdio transport is supported. The in-process FFI transport, the BYOK request
   forwarder, the SQLite session store, and the SDK's `runtimeArtifacts` loader are replaced with fail-closed stubs at bundle
   time by `scripts/copilotSdkBundleEnvelope.js`, which also keeps the native `koffi`
-  addon out of the bundle. `sdk/CopilotSdkRuntime` is written against that envelope, so
+  addon out of the bundle. `sdk/CopilotSDKRuntime` is written against that envelope, so
   adding an SDK feature that reaches those modules requires revisiting it, not deleting
   it.
 - The v2 SDK dispatches even the `connect` reply through `AsyncLocalStorage.run`. Never use Node async hooks in its renderer bundle: Node and Blink share the V8 continuation slot. The bundle envelope tracks the SDK's initialization callback tokens per client until response or disposal and rejects ambiguous re-entry. Workflow execution contexts are unsupported. Check both SDK imports and callback lifetimes when upgrading; do not replace all renderer imports or use a synchronous context stack.
@@ -140,7 +140,7 @@ them as pending here.
   check at all, so an empty one silently leaves `COPILOT_HOME` unset — putting this
   vault's agent state in the user's shared `~/.copilot` and reading that install's plugins
   and configuration — and a relative one lands inside the notes.
-- Leaving empty mode gives up every default it supplied, so `sdk/CopilotSdkRuntime` states
+- Leaving empty mode gives up every default it supplied, so `sdk/CopilotSDKRuntime` states
   each of them on every session it creates or resumes, and never at a call site: session
   telemetry, the shared on-disk embedding cache and embedding retrieval,
   MCP apps, remote sessions and remote export, the built-in session
@@ -159,7 +159,7 @@ them as pending here.
   runtime's `COPILOT_HOME`, where both the registry in `config.json` and the plugin cache
   live, so a per-vault directory of Claudian's own is what makes the list empty. Never
   point that directory at a shared Copilot install.
-  `tests/integration/providers/copilot/copilotSdkKeychainMode.test.ts` pins all three SDK
+  `tests/integration/providers/copilot/copilotSDKKeychainMode.test.ts` pins all three SDK
   rules; check it when the SDK moves.
 - Before publishing a created or resumed session, disable remote export and steering with `session.rpc.remote.disable()` and set `tools.filterPrecedence` to `excluded`. Omitting a filter update on resume preserves the session's existing precedence; an `excludedTools` entry must always win over `availableTools`.
 - `availableTools` is required by the port rather than left to a later layer. Omitting it
@@ -208,7 +208,7 @@ them as pending here.
   was started.
 - No vault setting contributes to `PATH`, at either end. `resolveCopilotTrustedPath`
   builds the CLI process PATH from the host's own resolution and the CLI Claudian
-  resolved, and `runtime/CopilotCliResolver` discovers the binary through the configured
+  resolved, and `runtime/CopilotCLIResolver` discovers the binary through the configured
   CLI path or that same host resolution. The CLI resolves everything it runs against that
   PATH — the Node interpreter for a JavaScript entry, Git, a shell, the executables a
   turn's tools call — so a PATH typed into the vault would choose them for a CLI that is
@@ -287,7 +287,7 @@ them as pending here.
   which names each one. An empty map is not a replacement: the CLI still starts what its
   own `COPILOT_HOME` configuration and its plugins declare, and neither
   `enableConfigDiscovery: false` nor an empty tool list stops a server from being launched
-  and authenticated. `sdk/CopilotSdkRuntime` therefore enumerates the ambient servers
+  and authenticated. `sdk/CopilotSDKRuntime` therefore enumerates the ambient servers
   through `client.rpc.mcp.discover` before every create and resume and disables every one
   the caller did not name. An enumeration that fails opens no session, because a session
   without that list runs whatever the home holds.
@@ -336,11 +336,11 @@ them as pending here.
   clear the discovered model catalog and the conversation's native session on every
   toggle, neither of which a selection invalidates.
 - Remembered MCP sign-ins use the native cache by default on every host, including existing host selections without a saved choice; it may fall back to plaintext token files outside the vault. A later host-scoped off choice must persist as `false`, and malformed values fail closed. This is separate from GitHub login's plaintext-storage policy. Storage mode belongs in the resource digest so changing it cold-restarts the client.
-- `CopilotMcpSignInCoordinator` owns a temporary, tool-free session containing only the selected server. An authorization URL means waiting; success requires the native connected event or the documented cached-login result. Native OAuth owns token handling and reconnection; no token copying, global MCP edits, or model turns belong in this flow.
+- `CopilotMCPSignInCoordinator` owns a temporary, tool-free session containing only the selected server. An authorization URL means waiting; success requires the native connected event or the documented cached-login result. Native OAuth owns token handling and reconnection; no token copying, global MCP edits, or model turns belong in this flow.
 - Missing Entra host configuration is a non-retryable configuration failure, not token expiry. Match the captured native error only at `CopilotRuntimeError`; preserve its recovery classification through aggregated sign-in and cleanup failures so the modal offers Close instead of Try again. Do not copy a CLI client ID or imply that an SDK upgrade supplies CLI authentication delegation.
 - Sign-in has separate native-authentication and post-authentication runtime-publication lifetimes. Provider transition hooks may cancel and drain only native authentication; waiting for the encompassing sign-in flight would deadlock its own cache-refresh transition. Revalidate consent and provider generation before each native acquisition or OAuth initiation. Confirmed authentication survives cancellation and follow-up failures, but publication still waits for owned cleanup; cancellation and disposal must propagate teardown failures even after the dialog closes. A queued reopen belongs to its cancellation revision, not the cancelled flight.
 - Refresh/fencing warnings belong to one sign-in attempt. Closing captures that attempt's failure and authentication outcome rather than reading a newer attempt's state; disposal retains only actual owned-release failures, not historical refresh warnings. A later clean attempt must not erase unresolved teardown evidence or repeat unrelated warnings.
-- `CopilotMcpReadinessCoordinator`, retained by workspace services, runs at most three isolated checks of selected MCP servers, including their native cleanup. Refill idle workers when checks join an active run; the shared completion promise must include those workers. Drain every active probe before reporting cancellation or transition failure, even when another release fails. Readiness comes from the typed SDK boundary: explicit native connection plus successful tools/list, including an empty list; never parse diagnostics or infer readiness from cached credentials. Each probe has no skills or available tools and respects the existing native cache selection. Settings-view disposal only unsubscribes; workspace disposal owns cancellation. Filters/rerenders must not create probes, and selection, runtime generation, configuration, and client identity fence late results.
+- `CopilotMCPReadinessCoordinator`, retained by workspace services, runs at most three isolated checks of selected MCP servers, including their native cleanup. Refill idle workers when checks join an active run; the shared completion promise must include those workers. Drain every active probe before reporting cancellation or transition failure, even when another release fails. Readiness comes from the typed SDK boundary: explicit native connection plus successful tools/list, including an empty list; never parse diagnostics or infer readiness from cached credentials. Each probe has no skills or available tools and respects the existing native cache selection. Settings-view disposal only unsubscribes; workspace disposal owns cancellation. Filters/rerenders must not create probes, and selection, runtime generation, configuration, and client identity fence late results.
 - Completed readiness is a workspace-lifetime snapshot of MCP selection, cache choice, runtime configuration, provider enablement, and whether an enabled model is available, not model choice, skill settings, or generic execution generation. Transitions still quiesce active probes and generation-fence their results, while skill-only updates reuse completed checks. Explicit Check, Refresh, and completed OAuth force fresh probes; workspace services own sign-in follow-up even when settings are closed. Failed native quiescence remains a visible transition failure; do not restart background probes from a failed quiescence or bypass the registry's settings-commit gate.
 - `src/main.ts` starts the selected, enabled Copilot workspace after layout through `initializeCopilotMcpReadiness`; other providers remain lazy. Automatic checks require an enabled provider and model, run after relevant settings changes, and recheck on focus/visibility return after a 15-minute cooldown. Do not poll while idle or launch OAuth. Group newly auth-required servers in a notice, distinguish HTTP/SSE sign-in from local configuration, and suppress repeats until a successful connection; queued/checking/error states are not authentication recovery.
 - Queued/checking readiness entries and their queued requests remain generation-bound. Retire stale unfinished work in the after-transition hook even when a failed chat-lease release skipped the before-transition hook; completed snapshots retain their separate reuse identity. A late probe's configuration or client-identity mismatch may invalidate only its own generation, never a newer check's result.
@@ -382,7 +382,7 @@ them as pending here.
 - A client no caller will ever be handed is always force-stopped after the graceful
   attempt, and nothing that escalation hits may replace the failure the caller is already
   being given. `abandonCopilotClient` does that for a client the factory gave up on, and
-  `sdk/CopilotSdkRuntime` does it for a start that went silent; a discovery probe's own
+  `sdk/CopilotSDKRuntime` does it for a start that went silent; a discovery probe's own
   client is shut down for the same reason, so a failed discovery leaves no CLI running.
 - Each short native acquisition — the authentication gate, the model catalog, and opening a new session — is
   bounded by the release budget in `sdk/CopilotNativeBudget`, because an acquisition
@@ -392,7 +392,7 @@ them as pending here.
   act on. Silence acquiring is the same transport failure as silence releasing, from
   `copilotNativeSilenceError`, and it drops the runtime rather than reusing state whose
   condition the CLI never reported.
-- Opening a session is bounded inside `sdk/CopilotSdkRuntime` rather than by its caller,
+- Opening a session is bounded inside `sdk/CopilotSDKRuntime` rather than by its caller,
   and the CLI that went silent on one is stopped and force-stopped there before the
   failure is raised. Ending that process is something only the module holding the client
   can do, and a client whose next call would wait out the same silence is worth nothing to
@@ -406,7 +406,7 @@ them as pending here.
   past what a running runtime would ever take to answer, and `@microsoft/copilot-sdk` allows
   thirty seconds for its own half of it. Bounding a start on the release budget would
   abandon CLIs that were about to answer.
-- A shutdown is bounded inside `sdk/CopilotSdkRuntime` rather than by its caller: a client
+- A shutdown is bounded inside `sdk/CopilotSDKRuntime` rather than by its caller: a client
   being stopped is discarded either way, so the SDK boundary is both enough and the only
   place that covers every caller. Do not add a second bound at a call site. The start of a
   raw SDK client is bounded there for the same reason and one more: it is the only native

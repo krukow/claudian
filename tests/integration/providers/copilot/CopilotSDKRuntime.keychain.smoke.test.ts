@@ -2,13 +2,13 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
+import { CopilotCLIResolver } from '@/providers/copilot/runtime/CopilotCLIResolver';
 import {
   buildCopilotRuntimeEnvironment,
   resolveCopilotTrustedPath,
 } from '@/providers/copilot/runtime/CopilotRuntimeEnvironment';
-import type { CopilotSdkClient } from '@/providers/copilot/sdk/CopilotSdkPort';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+import type { CopilotSdkClient } from '@/providers/copilot/sdk/CopilotSDKPort';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 
 /**
  * A `COPILOT_HOME` the Copilot CLI has already been signed in to, which opts this in.
@@ -67,7 +67,7 @@ describeWhenSignedIn('Copilot keychain sign-in against the installed CLI', { tim
   });
 
   it('signs in from the CLI keychain with no gh on the path', async () => {
-    const cliPath = new CopilotCliResolver().resolve(undefined, '', '');
+    const cliPath = new CopilotCLIResolver().resolve(undefined, '', '');
     if (!cliPath) {
       throw new Error(
         'No `copilot` CLI was found on this host, so there is nothing to sign in with.',
@@ -83,7 +83,7 @@ describeWhenSignedIn('Copilot keychain sign-in against the installed CLI', { tim
 
     expect(ghDirectoriesOn(environment.PATH ?? '')).toEqual([]);
 
-    client = await copilotSdkRuntime.createClient({
+    client = await copilotSDKRuntime.createClient({
       baseDirectory: signedInHome as string,
       cliPath,
       environment,

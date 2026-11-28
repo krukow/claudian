@@ -1,5 +1,5 @@
 import { CopilotEventNormalizer } from '@/providers/copilot/execution/CopilotEventNormalizer';
-import type { CopilotSdkEvent } from '@/providers/copilot/sdk/CopilotSdkPort';
+import type { CopilotSdkEvent } from '@/providers/copilot/sdk/CopilotSDKPort';
 
 function createNormalizer(
   buildUsage: CopilotEventNormalizerOptionsUsage = () => null,

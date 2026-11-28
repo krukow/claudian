@@ -15,9 +15,9 @@ import { copilotNativeSilenceError, settleNativeWithin } from '../sdk/CopilotNat
 import { describeError } from '../sdk/CopilotRuntimeError';
 import type {
   CopilotMcpReadiness,
-  CopilotSdkRuntime,
+  CopilotSDKRuntime,
   CopilotSdkSession,
-} from '../sdk/CopilotSdkPort';
+} from '../sdk/CopilotSDKPort';
 
 export type CopilotMcpReadinessState = CopilotMcpReadiness
   | { readonly phase: 'unchecked' | 'queued' | 'checking' };
@@ -26,7 +26,7 @@ const MAX_CONCURRENT_CHECKS = 3;
 const BACKGROUND_CHECK_INTERVAL_MS = 15 * 60_000;
 
 /** A bounded queue, with an isolated native lease for each selected server. */
-export class CopilotMcpReadinessCoordinator {
+export class CopilotMCPReadinessCoordinator {
   private readonly runtimeHost: ProviderRuntimeHost;
   private readonly factory: CopilotClientFactory;
   private readonly states = new Map<string, {
@@ -51,7 +51,7 @@ export class CopilotMcpReadinessCoordinator {
   private started = false;
   private lastCheckedAt = -Infinity;
 
-  constructor(private readonly host: ProviderHost, options: { runtime?: CopilotSdkRuntime } = {}) {
+  constructor(private readonly host: ProviderHost, options: { runtime?: CopilotSDKRuntime } = {}) {
     this.runtimeHost = host.getRuntimeHost('copilot');
     this.factory = new CopilotClientFactory(this.runtimeHost, options);
     this.unregister = host.executionLifecycleRegistry.registerTransitionHook('copilot', {

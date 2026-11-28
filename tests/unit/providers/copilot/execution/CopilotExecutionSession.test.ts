@@ -27,7 +27,7 @@ import type {
   CopilotSdkPermissionRequest,
   CopilotSdkPermissionResult,
   CopilotSdkUserInputRequest,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
+} from '@/providers/copilot/sdk/CopilotSDKPort';
 import {
   type CopilotPermissionMode,
   setCopilotPermissionMode,
@@ -38,9 +38,9 @@ import {
   createDeferred,
   type Deferred,
   FakeCopilotSdkClient,
-  FakeCopilotSdkRuntime,
+  FakeCopilotSDKRuntime,
   type FakeCopilotSdkSession,
-} from '../sdk/FakeCopilotSdkRuntime';
+} from '../sdk/FakeCopilotSDKRuntime';
 
 const VAULT_PATH = '/vault';
 let mockHomeDirectory = '/synthetic-copilot-home';
@@ -137,8 +137,8 @@ function turnFlow(events: readonly ProviderExecutionEvent[]): ProviderExecutionE
 function createRuntime(
   onSessionCreated?: (session: FakeCopilotSdkSession) => void,
   authStatus?: { isAuthenticated: boolean; statusMessage?: string },
-): FakeCopilotSdkRuntime {
-  return new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+): FakeCopilotSDKRuntime {
+  return new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     ...(authStatus ? { authStatus } : {}),
     ...(onSessionCreated ? { onSessionCreated } : {}),
   }));
@@ -259,7 +259,7 @@ describe('CopilotExecutionSession permission profiles', () => {
     const entered = createDeferred();
     const release = createDeferred();
     setCopilotPermissionMode(settings, 'allow-all');
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       entered.resolve();
       await release.promise;
       return new FakeCopilotSdkClient();
@@ -331,7 +331,7 @@ describe('CopilotExecutionSession turn lifecycle', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({ resumeSeed: { providerSessionId: 'shared-native-session' } }),
     );
@@ -651,7 +651,7 @@ describe('CopilotExecutionSession turn lifecycle', () => {
   });
 
   it('reports the authentication failure when the gated client cannot be stopped', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatus: { isAuthenticated: false, statusMessage: 'Sign in with `copilot`.' },
       stopBehavior: async () => {
         throw new Error('the CLI process would not shut down');
@@ -887,7 +887,7 @@ describe('CopilotExecutionSession disposal', () => {
   });
 
   it('reports the same cleanup failure however often it is disposed', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       stopBehavior: async () => {
         throw new Error('the CLI process would not shut down');
       },
@@ -941,7 +941,7 @@ describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
@@ -995,7 +995,7 @@ describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
@@ -1094,9 +1094,9 @@ describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
 
 describe('CopilotExecutionSession failure recovery', () => {
   /** Rejects the first turn the way the SDK adapter maps that failure onto the port. */
-  function failingSendRuntime(message: string): FakeCopilotSdkRuntime {
+  function failingSendRuntime(message: string): FakeCopilotSDKRuntime {
     let sends = 0;
-    return new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    return new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.sendBehavior = async () => {
           sends += 1;
@@ -1158,7 +1158,7 @@ describe('CopilotExecutionSession failure recovery', () => {
 
   it('ignores events from a session a failed turn dropped', async () => {
     let dropped: FakeCopilotSdkSession | undefined;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.sendBehavior = async () => {
           if (created.prompts.length === 1 && !dropped) {
@@ -1207,7 +1207,7 @@ describe('CopilotExecutionSession failure recovery', () => {
 
 describe('CopilotExecutionSession cleanup outcomes', () => {
   it('reports what disposal could not release, after releasing the rest', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       stopBehavior: async () => {
         throw new Error('the CLI process would not shut down');
       },
@@ -1223,7 +1223,7 @@ describe('CopilotExecutionSession cleanup outcomes', () => {
   });
 
   it('reports every failed cleanup step in one disposal failure', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.disconnectBehavior = async () => {
           throw new Error('disconnect refused');
@@ -1247,7 +1247,7 @@ describe('CopilotExecutionSession cleanup outcomes', () => {
   });
 
   it('treats an already-deleted ephemeral session as clean', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       deleteSessionBehavior: async () => 'missing',
     }));
     const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
@@ -1266,7 +1266,7 @@ describe('CopilotExecutionSession cleanup outcomes', () => {
     let deletions = 0;
     let cliPath = '/usr/local/bin/copilot';
     Object.assign(testHost, { resolveCliPath: async () => cliPath });
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       deleteSessionBehavior: async () => {
         deletions += 1;
         if (deletions === 1) throw new Error('the session store was busy');
@@ -1290,7 +1290,7 @@ describe('CopilotExecutionSession cleanup outcomes', () => {
   });
 
   it('reports an ephemeral deletion that never succeeds', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       deleteSessionBehavior: async () => {
         throw new Error('the session store was busy');
       },
@@ -1313,7 +1313,7 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
     const starting = createDeferred();
     const release = createDeferred();
     const client = new FakeCopilotSdkClient();
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       starting.resolve();
       await release.promise;
       return client;
@@ -1343,7 +1343,7 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
         await release.promise;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
@@ -1370,7 +1370,7 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
         await release.promise;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
@@ -1394,7 +1394,7 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
     const starting = createDeferred();
     const release = createDeferred();
     const client = new FakeCopilotSdkClient();
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       starting.resolve();
       await release.promise;
       return client;
@@ -1422,7 +1422,7 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
     const release = createDeferred();
     const stopped = createDeferred();
     const client = new FakeCopilotSdkClient({ stopBehavior: async () => stopped.resolve() });
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       starting.resolve();
       await release.promise;
       return client;
@@ -1487,7 +1487,7 @@ describe('CopilotExecutionSession failure recovery cleanup', () => {
   });
 
   it('reports an ephemeral deletion left unresolved with no client to retry it', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       deleteSessionBehavior: async () => {
         throw new Error('the session store was busy');
       },
@@ -1526,7 +1526,7 @@ describe('CopilotExecutionSession late native cleanup', () => {
         await release.promise;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
@@ -1558,7 +1558,7 @@ describe('CopilotExecutionSession late native cleanup', () => {
         await release.promise;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
@@ -1582,7 +1582,7 @@ describe('CopilotExecutionSession late native cleanup', () => {
     const release = [createDeferred(), createDeferred()];
     const clients = [new FakeCopilotSdkClient(), new FakeCopilotSdkClient()];
     let creations = 0;
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       const index = creations++;
       started[index]?.resolve();
       await release[index]?.promise;
@@ -1655,7 +1655,7 @@ describe('CopilotExecutionSession terminal events', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
@@ -1716,7 +1716,7 @@ describe('CopilotExecutionSession cancellation outcomes', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
@@ -1749,7 +1749,7 @@ describe('CopilotExecutionSession cancellation outcomes', () => {
           created.abortBehavior = () => new Promise<void>(() => {});
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
+      const runtime = new FakeCopilotSDKRuntime(() => client);
       const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
@@ -1781,7 +1781,7 @@ describe('CopilotExecutionSession cancellation outcomes', () => {
         created.sendBehavior = holdFirstTurn;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
@@ -1843,7 +1843,7 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
           wedgeShutdown(created);
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client.stopped ? new FakeCopilotSdkClient() : client);
+      const runtime = new FakeCopilotSDKRuntime(() => client.stopped ? new FakeCopilotSdkClient() : client);
       const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
@@ -1914,7 +1914,7 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
           await release.promise;
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
+      const runtime = new FakeCopilotSDKRuntime(() => client);
       const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
         createSessionConfig({
           lifecycle: 'ephemeral',
@@ -1977,7 +1977,7 @@ describe('CopilotExecutionSession session-scoped interactions', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const approvals: ProviderApprovalInteractionRequest[] = [];
     const questions: ProviderQuestionInteractionRequest[] = [];
     const config = createSessionConfig();
@@ -2033,7 +2033,7 @@ describe('CopilotExecutionSession session-scoped interactions', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const config = createSessionConfig();
     const session = new CopilotExecutionBackend(testHost, { runtime }).createSession({
       ...config,
@@ -2073,7 +2073,7 @@ describe('CopilotExecutionSession session-scoped interactions', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const config = createSessionConfig();
     const session = new CopilotExecutionBackend(testHost, { runtime }).createSession({
       ...config,
@@ -2155,7 +2155,7 @@ describe('CopilotExecutionSession late native answers', () => {
             });
           },
         });
-        const runtime = new FakeCopilotSdkRuntime(() => client);
+        const runtime = new FakeCopilotSDKRuntime(() => client);
         const session = new CopilotExecutionBackend(testHost, { runtime })
           .createSession(createSessionConfig());
 
@@ -2236,7 +2236,7 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
             return neverAnswers();
           },
         });
-        const runtime = new FakeCopilotSdkRuntime(() => client);
+        const runtime = new FakeCopilotSDKRuntime(() => client);
         const session = new CopilotExecutionBackend(testHost, { runtime })
           .createSession(createSessionConfig());
 
@@ -2270,7 +2270,7 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
           return new Promise<void>(() => {});
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
+      const runtime = new FakeCopilotSDKRuntime(() => client);
       const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
@@ -2295,7 +2295,7 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
   it('cancels and disposes a turn after the SDK completes failed-start cleanup', async () => {
     const starting = createDeferred();
     const failedStartup = createDeferred<FakeCopilotSdkClient>();
-    const runtime = new FakeCopilotSdkRuntime(() => {
+    const runtime = new FakeCopilotSDKRuntime(() => {
       starting.resolve();
       return failedStartup.promise;
     });
@@ -2332,7 +2332,7 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
         );
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
@@ -2362,7 +2362,7 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
         );
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({ resumeSeed: { providerSessionId: 'copilot-session-kept' } }),
     );
@@ -2395,7 +2395,7 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
       },
     });
     const fresh = new FakeCopilotSdkClient();
-    const runtime = new FakeCopilotSdkRuntime(() => stalled.stopped ? fresh : stalled);
+    const runtime = new FakeCopilotSDKRuntime(() => stalled.stopped ? fresh : stalled);
     const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({ resumeSeed: { providerSessionId: 'saved-session' } }),
     );
@@ -2436,7 +2436,7 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
             return arriving.promise;
           },
         });
-        const runtime = new FakeCopilotSdkRuntime(() => client);
+        const runtime = new FakeCopilotSDKRuntime(() => client);
         const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
           createSessionConfig({
             lifecycle: 'ephemeral',
@@ -2478,7 +2478,7 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
           };
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
+      const runtime = new FakeCopilotSDKRuntime(() => client);
       const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
@@ -2514,7 +2514,7 @@ describe('CopilotExecutionSession bounded ephemeral deletion', () => {
   it('stops the CLI and reports the lease when the deletion never answers', async () => {
     await withFakeTimers(async () => {
       const client = new FakeCopilotSdkClient({ deleteSessionBehavior: neverAnswers });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
+      const runtime = new FakeCopilotSDKRuntime(() => client);
       const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
         createSessionConfig({
           lifecycle: 'ephemeral',
@@ -2539,7 +2539,7 @@ describe('CopilotExecutionSession bounded ephemeral deletion', () => {
       let cliPath = '/usr/local/bin/copilot';
       Object.assign(testHost, { resolveCliPath: async () => cliPath });
       let clients = 0;
-      const runtime = new FakeCopilotSdkRuntime(() => {
+      const runtime = new FakeCopilotSDKRuntime(() => {
         clients += 1;
         return new FakeCopilotSdkClient(
           clients === 1 ? { deleteSessionBehavior: neverAnswers } : {},
@@ -2582,7 +2582,7 @@ describe('CopilotExecutionSession bounded ephemeral deletion', () => {
           await release.promise;
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
+      const runtime = new FakeCopilotSDKRuntime(() => client);
       const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
         createSessionConfig({
           lifecycle: 'ephemeral',

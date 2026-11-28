@@ -19,8 +19,8 @@ import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 import {
   createDeferred,
   FakeCopilotSdkClient,
-  FakeCopilotSdkRuntime,
-} from '../../../unit/providers/copilot/sdk/FakeCopilotSdkRuntime';
+  FakeCopilotSDKRuntime,
+} from '../../../unit/providers/copilot/sdk/FakeCopilotSDKRuntime';
 
 const manifest: PluginManifest = {
   author: 'Claudian',
@@ -77,7 +77,7 @@ describe('Copilot connection through the application lifecycle boundary', () => 
     await plugin.onload();
     const started = createDeferred();
     const finish = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       models: [
         {
           capabilities: {

@@ -10,7 +10,7 @@ import type {
   CopilotSdkPermissionResult,
   CopilotSdkUserInputRequest,
   CopilotSdkUserInputResponse,
-} from '../sdk/CopilotSdkPort';
+} from '../sdk/CopilotSDKPort';
 import { COPILOT_READ_ONLY_PERMISSION_KINDS } from './CopilotBuiltinTools';
 
 export interface CopilotInteractionHandlerOptions {

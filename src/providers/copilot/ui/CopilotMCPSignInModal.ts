@@ -3,19 +3,19 @@ import { type App, Notice } from 'obsidian';
 import { AccessibleModal } from '@/shared/modals/AccessibleModal';
 
 import {
-  type CopilotMcpSignInCoordinator,
+  type CopilotMCPSignInCoordinator,
   CopilotMcpSignInFollowUpError,
   type CopilotMcpSignInState,
-} from '../app/CopilotMcpSignInCoordinator';
+} from '../app/CopilotMCPSignInCoordinator';
 import type { CopilotMcpServerReference } from '../resources/CopilotResourceSettings';
 import { describeError } from '../sdk/CopilotRuntimeError';
 
-export class CopilotMcpSignInModal extends AccessibleModal {
+export class CopilotMCPSignInModal extends AccessibleModal {
   private unsubscribe: (() => void) | null = null;
 
   constructor(
     app: App,
-    private readonly service: CopilotMcpSignInCoordinator,
+    private readonly service: CopilotMCPSignInCoordinator,
     private readonly reference: CopilotMcpServerReference,
   ) {
     super(app);

@@ -13,7 +13,7 @@ import { copilotProviderRegistration } from '@/providers/copilot/registration';
 import { getCopilotProviderSettings } from '@/providers/copilot/settings';
 import { CopilotConnectionModal } from '@/providers/copilot/ui/CopilotConnectionModal';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 const checkAccessibility = configureAxe({ rules: { region: { enabled: false } } });
 
@@ -32,7 +32,7 @@ it.each([false, true])('publishes a chosen model even if dismissed during save=%
   });
   const connection = new CopilotConnectionCoordinator(host, {
     login: { signIn: async () => { throw new Error('Already authenticated.'); } },
-    runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       models: [{
         capabilities: {
           limits: { max_context_window_tokens: 128_000 },

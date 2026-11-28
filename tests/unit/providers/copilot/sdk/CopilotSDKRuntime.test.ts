@@ -23,11 +23,11 @@ import type {
   CopilotSdkPermissionResult,
   CopilotSdkSession,
   CopilotSdkSessionConfig,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+} from '@/providers/copilot/sdk/CopilotSDKPort';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 import type { CopilotPermissionMode } from '@/providers/copilot/settings';
 
-import { createDeferred, type Deferred } from './FakeCopilotSdkRuntime';
+import { createDeferred, type Deferred } from './FakeCopilotSDKRuntime';
 
 type NativePermissionMode = 'off' | 'on' | 'auto';
 const fixtureStateDirectory = path.resolve('synthetic-state', 'copilot');
@@ -298,7 +298,7 @@ class FakeSdkCopilotClient {
   }
 }
 
-vi.mock('@/providers/copilot/sdk/copilotSdkModule', () => ({
+vi.mock('@/providers/copilot/sdk/copilotSDKModule', () => ({
   CopilotClient: FakeSdkCopilotClient,
   RuntimeConnection: { forSpawnedStdio: (options: object) => ({ kind: 'spawned-stdio', ...options }) },
 }));
@@ -319,7 +319,7 @@ async function withFakeTimers(body: () => Promise<void>): Promise<void> {
 }
 
 async function createClient(): Promise<CopilotSdkClient> {
-  return copilotSdkRuntime.createClient({
+  return copilotSDKRuntime.createClient({
     baseDirectory: fixtureStateDirectory,
     cliPath: '/usr/local/bin/copilot',
     environment: {},
@@ -382,7 +382,7 @@ it('holds factory startup ownership until the timed-out SDK client finishes clea
       return [];
     };
     const { host } = await createProviderHostFixture();
-    const factory = new CopilotClientFactory(host.getRuntimeHost('copilot'), { runtime: copilotSdkRuntime });
+    const factory = new CopilotClientFactory(host.getRuntimeHost('copilot'), { runtime: copilotSDKRuntime });
     let settled = false;
     const opening = factory.createClient({
       baseDirectory: fixtureStateDirectory,
@@ -406,7 +406,7 @@ it('holds factory startup ownership until the timed-out SDK client finishes clea
   });
 });
 
-describe('copilotSdkRuntime MCP sign-in primitive', () => {
+describe('copilotSDKRuntime MCP sign-in primitive', () => {
   const resources = {
     mcpServers: { notes: { type: 'http' as const, url: 'https://mcp.example.test' } },
     skillDirectories: [],
@@ -499,7 +499,7 @@ describe('copilotSdkRuntime MCP sign-in primitive', () => {
   });
 });
 
-describe('copilotSdkRuntime native permission modes', () => {
+describe('copilotSDKRuntime native permission modes', () => {
   it.each<[CopilotPermissionMode | undefined, NativePermissionMode]>([
     [undefined, 'off'],
     ['ask', 'off'],
@@ -683,7 +683,7 @@ function judgeHandler() {
   return { approvals, handle: handler.handlePermissionRequest };
 }
 
-describe('copilotSdkRuntime judge event ownership', () => {
+describe('copilotSDKRuntime judge event ownership', () => {
   it.each(['assistedApproval', 'autoApproval'])('responds once using %s despite SDK callback ordering', async field => {
     const judge = judgeHandler();
     const handled: Array<{ request: CopilotSdkPermissionRequest; prompt?: CopilotSdkPermissionPrompt }> = [];
@@ -1003,9 +1003,9 @@ describe('copilotSdkRuntime judge event ownership', () => {
  * Claudian's own, checked in `createClient`, and an explicit tool list, required by the
  * port.
  */
-describe('copilotSdkRuntime client construction', () => {
+describe('copilotSDKRuntime client construction', () => {
   it('constructs a keychain-capable client against the CLI it was handed', async () => {
-    await copilotSdkRuntime.createClient({
+    await copilotSDKRuntime.createClient({
       baseDirectory: fixtureStateDirectory,
       cliPath: '/usr/local/bin/copilot',
       environment: { COPILOT_HOME: fixtureStateDirectory },
@@ -1048,7 +1048,7 @@ describe('copilotSdkRuntime client construction', () => {
    * one there is.
    */
   it('refuses a client with no data directory of its own', async () => {
-    await expect(copilotSdkRuntime.createClient({
+    await expect(copilotSDKRuntime.createClient({
       baseDirectory: '',
       cliPath: '/usr/local/bin/copilot',
       environment: {},
@@ -1067,7 +1067,7 @@ describe('copilotSdkRuntime client construction', () => {
   it.each(['state/copilot', './state/copilot', '../state', 'copilot'])(
     'refuses the relative data directory %j',
     async (baseDirectory) => {
-      await expect(copilotSdkRuntime.createClient({
+      await expect(copilotSDKRuntime.createClient({
         baseDirectory,
         cliPath: '/usr/local/bin/copilot',
         environment: {},
@@ -1134,7 +1134,7 @@ const COPILOT_SESSION_FLOOR = {
   tools: { manageScheduleEnabled: false },
 } satisfies SessionOptionsBase;
 
-describe('copilotSdkRuntime session floor', () => {
+describe('copilotSDKRuntime session floor', () => {
   it.each([
     ['a created session', async (client: CopilotSdkClient) => {
       await client.createSession(sessionConfig());
@@ -1220,7 +1220,7 @@ type MandatoryKey<T> = {
   [K in keyof T]-?: undefined extends T[K] ? never : K;
 }[keyof T];
 
-describe('copilotSdkRuntime client shutdown', () => {
+describe('copilotSDKRuntime client shutdown', () => {
   it('reports a clean shutdown without forcing the process down', async () => {
     const client = await createClient();
 
@@ -1309,7 +1309,7 @@ describe('copilotSdkRuntime client shutdown', () => {
  * or the model-discovery probe open for as long as the CLI stays silent, so it runs under
  * the same budget every other release does.
  */
-describe('copilotSdkRuntime shutdown budget', () => {
+describe('copilotSDKRuntime shutdown budget', () => {
   it('forces the process down when the graceful stop never answers', async () => {
     await withFakeTimers(async () => {
       FakeSdkCopilotClient.behavior.stop = () => neverAnswers<Error[]>();
@@ -1472,7 +1472,7 @@ describe('copilotSdkRuntime shutdown budget', () => {
  * wait as letting go of a runtime that is already running, and `@microsoft/copilot-sdk`
  * allows thirty seconds for its own half of it.
  */
-describe('copilotSdkRuntime startup budget', () => {
+describe('copilotSDKRuntime startup budget', () => {
   /**
    * A cold CLI on a slow disk routinely takes longer than any release is allowed to. The
    * budget that ends a start has to outlast that, or the first launch of the day is
@@ -1603,7 +1603,7 @@ describe('copilotSdkRuntime startup budget', () => {
  * anything else, so the runtime ends it rather than handing back a client whose next call
  * would wait out the same silence.
  */
-describe('copilotSdkRuntime session budget', () => {
+describe('copilotSDKRuntime session budget', () => {
   it('lets a cold resume restore the same session beyond the release deadline', async () => {
     await withFakeTimers(async () => {
       const restored = createDeferred<FakeSdkCopilotSession>();
@@ -1778,7 +1778,7 @@ async function withoutUnhandledRejections(body: () => Promise<void>): Promise<vo
   expect(unhandled).toEqual([]);
 }
 
-describe('copilotSdkRuntime turn aborts', () => {
+describe('copilotSDKRuntime turn aborts', () => {
   /**
    * The SDK resolves an abort once the runtime acknowledges it, and rejects when the
    * session is disconnected or the connection failed. That difference decides whether the
@@ -1842,7 +1842,7 @@ describe('copilotSdkRuntime turn aborts', () => {
  * pointing the runtime at a package directory loads that package, and everything else the
  * runtime would load is disabled before a turn can reach it.
  */
-describe('copilotSdkRuntime session resources', () => {
+describe('copilotSDKRuntime session resources', () => {
   const notesServer = { command: '/usr/bin/notes-mcp' } as const;
 
   it.each([0, 2])('checks connected MCP readiness with %s tools without granting tool use', async count => {
@@ -2175,7 +2175,7 @@ describe('copilotSdkRuntime session resources', () => {
  * connecting one is cold work like starting the CLI, and a server the runtime has already
  * given up on is reported rather than waited out.
  */
-describe('copilotSdkRuntime selected server connections', () => {
+describe('copilotSDKRuntime selected server connections', () => {
   function connectingConfig(): CopilotSdkSessionConfig {
     return sessionConfig({
       availableTools: ['builtin:read'],
@@ -2341,7 +2341,7 @@ describe('copilotSdkRuntime selected server connections', () => {
  * runtime that has not reported a server leaves the tool listing as the authority, which answers
  * for a connected server and fails loudly for one that is not.
  */
-describe('copilotSdkRuntime unreported server state', () => {
+describe('copilotSDKRuntime unreported server state', () => {
   it('still asks a selected server for its tools', async () => {
     FakeSdkCopilotClient.behavior.listServers = async () => ({ servers: [] });
     FakeSdkCopilotClient.behavior.listTools = async () => ({ tools: [{ name: 'search' }] });
@@ -2368,7 +2368,7 @@ describe('copilotSdkRuntime unreported server state', () => {
  * it: the metadata probe and any other tool-free caller connect their selected servers
  * and are granted none of their tools.
  */
-describe('copilotSdkRuntime deny-all sessions with resources', () => {
+describe('copilotSDKRuntime deny-all sessions with resources', () => {
   it('grants no MCP tool to a session that allows no tool', async () => {
     FakeSdkCopilotClient.behavior.listTools = async () => ({ tools: [{ name: 'search' }] });
     const client = await createClient();
@@ -2414,7 +2414,7 @@ describe('copilotSdkRuntime deny-all sessions with resources', () => {
  * `/private/var`, and a vault on an external disk or a synced folder is commonly a link
  * itself. Comparing spellings alone would disable the very skill that was selected.
  */
-describe('copilotSdkRuntime skills reached through a link', () => {
+describe('copilotSDKRuntime skills reached through a link', () => {
   let root = '';
 
   beforeEach(() => {

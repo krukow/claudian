@@ -7,7 +7,7 @@ import type {
   CopilotSdkPermissionPrompt,
   CopilotSdkPermissionRequest,
   CopilotSdkPermissionResult,
-  CopilotSdkRuntime,
+  CopilotSDKRuntime,
   CopilotSdkSession,
   CopilotSdkSessionConfig,
   CopilotSdkSessionDeletion,
@@ -15,7 +15,7 @@ import type {
   CopilotSdkSkillInvocation,
   CopilotSdkUserInputRequest,
   CopilotSdkUserInputResponse,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
+} from '@/providers/copilot/sdk/CopilotSDKPort';
 
 /**
  * A fake SDK runtime. Production modules only ever see the SDK port,
@@ -219,7 +219,7 @@ export class FakeCopilotSdkClient implements CopilotSdkClient {
   }
 }
 
-export class FakeCopilotSdkRuntime implements CopilotSdkRuntime {
+export class FakeCopilotSDKRuntime implements CopilotSDKRuntime {
   readonly clients: FakeCopilotSdkClient[] = [];
   readonly clientOptions: CopilotSdkClientOptions[] = [];
 

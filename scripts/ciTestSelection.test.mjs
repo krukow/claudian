@@ -137,7 +137,7 @@ test('real dependency discovery retains native launch checks for shared process 
     'tests/integration/providers/pi/runtime/PiCLIInstallation.test.ts',
     'tests/unit/providers/copilot/runtime/CopilotModelDiscoveryService.test.ts',
     'tests/unit/providers/copilot/sdk/CopilotClientFactory.test.ts',
-    'tests/unit/providers/copilot/sdk/CopilotSdkRuntime.test.ts',
+    'tests/unit/providers/copilot/sdk/CopilotSDKRuntime.test.ts',
   ]);
   assert.equal(result.piWindows, true);
   assert.ok(result.testFiles.includes('tests/unit/core/process/windowsCmdShim.test.ts'));

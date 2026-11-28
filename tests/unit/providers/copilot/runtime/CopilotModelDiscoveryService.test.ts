@@ -2,13 +2,13 @@
 import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 
 import { CopilotModelDiscoveryService } from '@/providers/copilot/runtime/CopilotModelDiscoveryService';
-import type { CopilotSdkModel } from '@/providers/copilot/sdk/CopilotSdkPort';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+import type { CopilotSdkModel } from '@/providers/copilot/sdk/CopilotSDKPort';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 
 import {
   FakeCopilotSdkClient,
-  FakeCopilotSdkRuntime,
-} from '../sdk/FakeCopilotSdkRuntime';
+  FakeCopilotSDKRuntime,
+} from '../sdk/FakeCopilotSDKRuntime';
 
 /**
  * The real `@microsoft/copilot-sdk` client, restated with only the surface the probe drives.
@@ -46,7 +46,7 @@ class WedgedSdkCopilotClient {
   }
 }
 
-vi.mock('@/providers/copilot/sdk/copilotSdkModule', () => ({
+vi.mock('@/providers/copilot/sdk/copilotSDKModule', () => ({
   CopilotClient: WedgedSdkCopilotClient,
   RuntimeConnection: { forSpawnedStdio: (options: unknown) => options },
 }));
@@ -72,8 +72,8 @@ function sdkModel(overrides: Partial<CopilotSdkModel> = {}): CopilotSdkModel {
   };
 }
 
-function createRuntime(models: readonly CopilotSdkModel[]): FakeCopilotSdkRuntime {
-  return new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({ models }));
+function createRuntime(models: readonly CopilotSdkModel[]): FakeCopilotSDKRuntime {
+  return new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models }));
 }
 
 describe('CopilotModelDiscoveryService', () => {
@@ -150,7 +150,7 @@ describe('CopilotModelDiscoveryService', () => {
    * account already answered with is not lost because shutting that client down failed.
    */
   it('keeps the discovered catalog when the probe client will not stop', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       models: [sdkModel()],
       stopBehavior: async () => {
         throw new Error('the CLI process would not shut down');
@@ -177,7 +177,7 @@ describe('CopilotModelDiscoveryService', () => {
   });
 
   it('fails with a diagnostic when the CLI is not signed in', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatus: { isAuthenticated: false, statusMessage: 'Token expired.' },
     }));
 
@@ -195,7 +195,7 @@ describe('CopilotModelDiscoveryService', () => {
     client.listModels = async () => {
       throw new Error('read ECONNRESET');
     };
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
 
     const result = await new CopilotModelDiscoveryService(await createHost(), { runtime })
       .discoverModels();
@@ -215,7 +215,7 @@ describe('CopilotModelDiscoveryService', () => {
     try {
       const client = new FakeCopilotSdkClient();
       client.listModels = () => new Promise<readonly CopilotSdkModel[]>(() => {});
-      const runtime = new FakeCopilotSdkRuntime(() => client);
+      const runtime = new FakeCopilotSDKRuntime(() => client);
 
       const discovering = new CopilotModelDiscoveryService(await createHost(), { runtime })
         .discoverModels();
@@ -244,7 +244,7 @@ describe('CopilotModelDiscoveryService under a shutdown that never answers', () 
     try {
       WedgedSdkCopilotClient.instances.length = 0;
       const discovering = new CopilotModelDiscoveryService(await createHost(), {
-        runtime: copilotSdkRuntime,
+        runtime: copilotSDKRuntime,
       }).discoverModels();
       await vi.advanceTimersByTimeAsync(30_000);
 

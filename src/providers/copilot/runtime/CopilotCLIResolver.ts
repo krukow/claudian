@@ -4,7 +4,7 @@ import { getProviderConfig } from '@/core/providers/providerConfig';
 import { getRuntimeEnvironmentText } from '@/core/providers/providerEnvironment';
 
 import { readCopilotConfig } from '../config';
-import { resolveCopilotCliEntry } from './CopilotCliEntry';
+import { resolveCopilotCliEntry } from './CopilotCLIEntry';
 
 const COPILOT_BINARY_NAME = 'copilot';
 
@@ -30,7 +30,7 @@ const COPILOT_BINARY_NAME = 'copilot';
  * JavaScript entry is resolved from it, and a launcher that names nothing resolvable
  * fails closed instead of resolving to a path that only breaks at spawn time.
  */
-export class CopilotCliResolver {
+export class CopilotCLIResolver {
   private readonly resolver = new CachedProviderCLIResolver({
     binaryName: COPILOT_BINARY_NAME,
     getSettingsProjection: (settings) => {

@@ -10,13 +10,13 @@ import type {
   ProviderInteractionPort,
 } from '@/core/execution';
 import { CopilotExecutionBackend } from '@/providers/copilot/execution/CopilotExecutionBackend';
-import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
+import { CopilotCLIResolver } from '@/providers/copilot/runtime/CopilotCLIResolver';
 import type {
   CopilotSdkClient,
   CopilotSdkClientOptions,
-  CopilotSdkRuntime,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+  CopilotSDKRuntime,
+} from '@/providers/copilot/sdk/CopilotSDKPort';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
 /**
@@ -107,7 +107,7 @@ describeWhenSignedIn('Copilot turn against the installed CLI', () => {
   });
 
   it('streams an answer and releases the runtime', async () => {
-    const cliPath = new CopilotCliResolver().resolve(undefined, '', '');
+    const cliPath = new CopilotCLIResolver().resolve(undefined, '', '');
     if (!cliPath) {
       throw new Error(
         'No `copilot` CLI was found on this host, so there is no runtime to send a turn to.',
@@ -165,7 +165,7 @@ describeWhenSignedIn('Copilot turn against the installed CLI', () => {
 });
 
 async function discoverSmokeModel(cliPath: string): Promise<string> {
-  const client = await copilotSdkRuntime.createClient({
+  const client = await copilotSDKRuntime.createClient({
     baseDirectory: signedInHome as string,
     cliPath,
     environment: { COPILOT_HOME: signedInHome as string, PATH: process.env.PATH ?? '' },
@@ -190,10 +190,10 @@ async function discoverSmokeModel(cliPath: string): Promise<string> {
 }
 
 /** The shipped runtime, with the CLI pointed at the home the operator signed in to. */
-function runtimeWithSignedInHome(): CopilotSdkRuntime {
+function runtimeWithSignedInHome(): CopilotSDKRuntime {
   return {
     createClient: (options: CopilotSdkClientOptions): Promise<CopilotSdkClient> => (
-      copilotSdkRuntime.createClient({
+      copilotSDKRuntime.createClient({
         ...options,
         baseDirectory: signedInHome as string,
         environment: { ...options.environment, COPILOT_HOME: signedInHome as string },

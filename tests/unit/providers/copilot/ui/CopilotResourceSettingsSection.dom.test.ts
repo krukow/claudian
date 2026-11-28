@@ -28,7 +28,7 @@ import type { CopilotResourceSettings } from '@/providers/copilot/resources/Copi
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 import { renderCopilotResourceSettings } from '@/providers/copilot/ui/CopilotResourceSettingsSection';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 const checkAccessibility = configureAxe({ rules: { region: { enabled: false } } });
 
@@ -61,7 +61,7 @@ async function renderSection(options: {
   resources?: Partial<CopilotResourceSettings>;
   settings?: Record<string, unknown>;
   vaultDirectory?: string;
-  runtime?: FakeCopilotSdkRuntime;
+  runtime?: FakeCopilotSDKRuntime;
 } = {}) {
   const settings = options.settings ?? { providerConfigs: {} };
   updateCopilotProviderSettings(settings, {
@@ -91,7 +91,7 @@ async function renderSection(options: {
     afterPublish: async value => { persistedSelections.push(readResources(value)); },
   });
 
-  const runtime = options.runtime ?? new FakeCopilotSdkRuntime();
+  const runtime = options.runtime ?? new FakeCopilotSDKRuntime();
   const services = createCopilotWorkspaceServices(host, { runtime });
   const { commandLoader, mcpReadiness, mcpSignIn } = services;
 
@@ -163,7 +163,7 @@ describe('Copilot resource settings', () => {
     const listings = new Map(names.map(name => [name, createDeferred()]));
     const stoppingSecond = createDeferred();
     const releaseSecond = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => {
+    const runtime = new FakeCopilotSDKRuntime(() => {
       let serverName = '';
       return new FakeCopilotSdkClient({
         onSessionCreated: session => {
@@ -220,7 +220,7 @@ describe('Copilot resource settings', () => {
       },
     }));
     const skillPath = write('home/.copilot/skills/review/SKILL.md', '---\nname: review\n---\n');
-    const runtime = new FakeCopilotSdkRuntime();
+    const runtime = new FakeCopilotSDKRuntime();
     const { container, settings } = await renderSection({
       runtime,
       resources: { selectedMcpServers: ['notes', 'wiki'].map(name => ({ configPath, name })) },
@@ -249,7 +249,7 @@ describe('Copilot resource settings', () => {
       mcpServers: { notes: { type: 'http', url: 'https://example.test/mcp' } },
     }));
     let authenticated = false;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => authenticated
           ? { phase: 'connected', toolCount: 1 } : { phase: 'needs-auth' };
@@ -280,7 +280,7 @@ describe('Copilot resource settings', () => {
     const entered = createDeferred();
     const listing = createDeferred();
     let failStop = true;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => {
           entered.resolve();
@@ -314,7 +314,7 @@ describe('Copilot resource settings', () => {
       mcpServers: { notes: { type: 'http', url: 'https://example.test/mcp' } },
     }));
     const commit = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => ({ phase: 'needs-auth' });
       },
@@ -346,7 +346,7 @@ describe('Copilot resource settings', () => {
     write('vault/.github/skills/review/SKILL.md', '---\nname: review\n---\n');
     const listing = createDeferred();
     const entered = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => {
           entered.resolve();
@@ -385,7 +385,7 @@ describe('Copilot resource settings', () => {
       mcpServers: { notes: { type: 'http', url: 'https://example.test/mcp' } },
     }));
     let ready = false;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => ready
           ? { phase: 'connected', toolCount: 2 } : { phase: 'needs-auth' };
@@ -408,7 +408,7 @@ describe('Copilot resource settings', () => {
         wiki: { type: 'http', url: 'https://wiki.example.test/mcp' },
       },
     }));
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => ({ phase: 'needs-auth' });
       },
@@ -442,7 +442,7 @@ describe('Copilot resource settings', () => {
     const configPath = write('home/.copilot/mcp-config.json', JSON.stringify({
       mcpServers: { local: { command: '/usr/bin/local-mcp' } },
     }));
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => ({ phase: 'needs-auth' });
       },
@@ -463,7 +463,7 @@ describe('Copilot resource settings', () => {
     const configPath = write('custom/mcp-config.json', JSON.stringify({
       mcpServers: { notes: { type: 'http', url: 'https://example.test/mcp' } },
     }));
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => ({ phase: 'needs-auth' });
       },
@@ -487,7 +487,7 @@ describe('Copilot resource settings', () => {
     const listing = createDeferred();
     const entered = createDeferred();
     let authenticated = false;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpSignInBehavior = async () => ({ authorizationUrl: 'https://example.test/authorize' });
         session.mcpReadinessBehavior = async () => {
@@ -525,7 +525,7 @@ describe('Copilot resource settings', () => {
     }));
     const entered = createDeferred();
     const listing = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => {
           entered.resolve();
@@ -567,7 +567,7 @@ describe('Copilot resource settings', () => {
     }));
     const reference = { configPath, name: 'notes' };
     let authenticated = false;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpSignInBehavior = async () => { authenticated = true; return {}; };
         session.mcpReadinessBehavior = async () => authenticated
@@ -592,7 +592,7 @@ describe('Copilot resource settings', () => {
       mcpServers: { notes: { type: 'http', url: 'https://notes.example.test/mcp' } },
     }));
     const reference = { configPath, name: 'notes' };
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => ({ phase: 'needs-auth' });
         session.mcpSignInBehavior = async () => ({ authorizationUrl: 'https://example.test/authorize' });
@@ -1288,7 +1288,7 @@ describe('Copilot resource settings', () => {
     write('home/.copilot/mcp-config.json', JSON.stringify({
       mcpServers: { notes: { type: 'http', url: 'https://example.test/mcp' } },
     }));
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => { session.mcpReadinessBehavior = async () => ({ phase: 'needs-auth' }); },
     }));
     const { container, settings } = await renderSection({ runtime });

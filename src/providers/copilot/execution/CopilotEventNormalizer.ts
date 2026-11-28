@@ -1,6 +1,6 @@
 import type { RequestedRunEvent } from '../../../core/execution';
 import type { UsageInfo } from '../../../core/types';
-import type { CopilotSdkEvent } from '../sdk/CopilotSdkPort';
+import type { CopilotSdkEvent } from '../sdk/CopilotSDKPort';
 
 export interface CopilotEventNormalizerOptions {
   readonly buildUsage: (data: CopilotUsageEventData) => UsageInfo | null;

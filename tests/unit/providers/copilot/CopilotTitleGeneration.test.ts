@@ -7,10 +7,10 @@ import { registerProviderModules } from '@/core/providers/registerProviderModule
 import type { TitleGenerationResult } from '@/core/providers/types';
 import { claudeProviderRegistration } from '@/providers/claude/registration';
 import { copilotProviderRegistration } from '@/providers/copilot/registration';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-import { FakeCopilotSdkClient } from './sdk/FakeCopilotSdkRuntime';
+import { FakeCopilotSdkClient } from './sdk/FakeCopilotSDKRuntime';
 
 registerProviderModules([claudeProviderRegistration, copilotProviderRegistration]);
 
@@ -46,7 +46,7 @@ it.each([
       });
     },
   });
-  const start = vi.spyOn(copilotSdkRuntime, 'createClient').mockResolvedValue(client);
+  const start = vi.spyOn(copilotSDKRuntime, 'createClient').mockResolvedValue(client);
   const outcomes: TitleGenerationResult[] = [];
   await ProviderRegistry.createTitleGenerationService(host).generateTitle('chat', 'Tidy up my vault', async (_id, result) => {
     outcomes.push(result);

@@ -31,7 +31,7 @@ function keychainSwitchGuards(): string[] {
  *
  * This pins the SDK's rule rather than Claudian's use of it. An SDK upgrade that disables
  * the keychain for another mode has to be read before it is taken, because the mode
- * `sdk/CopilotSdkRuntime` picks would no longer mean what it means here.
+ * `sdk/CopilotSDKRuntime` picks would no longer mean what it means here.
  */
 describe('@microsoft/copilot-sdk keychain mode', () => {
   it('disables the CLI keychain only in empty mode', () => {

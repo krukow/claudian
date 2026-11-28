@@ -10,7 +10,7 @@ MCP connection checks start temporary Copilot processes. Serial checks make larg
 
 ## Decision
 
-Keep scheduling, results, and authentication-notification deduplication in the existing provider-owned `CopilotMcpReadinessCoordinator`. Settings observes that workspace service rather than owning its lifetime. Both manual and automatic checks use the same queue, capped at three simultaneous probes including native cleanup. New work wakes the scheduler to refill idle slots; the shared completion promise drains every worker, including later arrivals.
+Keep scheduling, results, and authentication-notification deduplication in the existing provider-owned `CopilotMCPReadinessCoordinator`. Settings observes that workspace service rather than owning its lifetime. Both manual and automatic checks use the same queue, capped at three simultaneous probes including native cleanup. New work wakes the scheduler to refill idle slots; the shared completion promise drains every worker, including later arrivals.
 
 The SDK runtime owns the native startup deadline and failed-start cleanup. The client factory awaits that full operation instead of imposing another timeout, because a caller-side deadline cannot release a process the caller has not acquired.
 

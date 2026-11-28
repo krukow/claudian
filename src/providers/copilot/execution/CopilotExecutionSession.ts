@@ -39,7 +39,7 @@ import type {
   CopilotSdkSession,
   CopilotSdkSessionConfig,
   CopilotSdkSessionResources,
-} from '../sdk/CopilotSdkPort';
+} from '../sdk/CopilotSDKPort';
 import { CopilotEventNormalizer } from './CopilotEventNormalizer';
 import { CopilotInteractionHandler } from './CopilotInteractionHandler';
 import {

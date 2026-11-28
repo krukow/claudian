@@ -10,15 +10,15 @@ import { describeError, toCopilotRuntimeError } from '../sdk/CopilotRuntimeError
 import type {
   CopilotSdkClient,
   CopilotSdkModel,
-  CopilotSdkRuntime,
-} from '../sdk/CopilotSdkPort';
+  CopilotSDKRuntime,
+} from '../sdk/CopilotSDKPort';
 
 export type CopilotModelDiscoveryResult =
   | { readonly kind: 'loaded'; readonly models: CopilotDiscoveredModel[] }
   | { readonly kind: 'failed'; readonly message: string };
 
 export interface CopilotModelDiscoveryServiceOptions {
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 /**

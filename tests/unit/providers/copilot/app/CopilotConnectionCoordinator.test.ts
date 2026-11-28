@@ -11,7 +11,7 @@ import {
 } from '@/providers/copilot/app/CopilotConnectionCoordinator';
 import { getCopilotProviderSettings, updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 const MODEL = {
   capabilities: {
@@ -32,7 +32,7 @@ async function createHost(onSave: (settings: ClaudianSettings) => void = () => {
 describe('CopilotConnectionCoordinator', () => {
   it('uses existing sign-in, discovers models, and waits for model confirmation', async () => {
     const host = await createHost();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       models: [
         MODEL,
         {
@@ -75,7 +75,7 @@ describe('CopilotConnectionCoordinator', () => {
     await host.mutateSettings(settings => { settings.settingsProvider = 'claude'; settings.model = 'opus'; });
     const connection = new CopilotConnectionCoordinator(host, {
       login: { signIn: async () => {} },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
     });
     await connection.connect();
     await connection.confirmModel('gpt-5-mini');
@@ -95,7 +95,7 @@ describe('CopilotConnectionCoordinator', () => {
   it('signs in only when needed and verifies the resulting authentication before discovery', async () => {
     const host = await createHost();
     let authenticated = false;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatus: { isAuthenticated: authenticated },
       models: [MODEL],
     }));
@@ -121,7 +121,7 @@ describe('CopilotConnectionCoordinator', () => {
   it('does not treat login process success as authenticated without a fresh SDK check', async () => {
     const connection = new CopilotConnectionCoordinator(await createHost(), {
       login: { signIn: async () => {} },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
         authStatus: { isAuthenticated: false },
         models: [MODEL],
       })),
@@ -135,7 +135,7 @@ describe('CopilotConnectionCoordinator', () => {
   it('cancels browser sign-in and permits a later retry without losing existing settings', async () => {
     const host = await createHost();
     const loginStarted = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatus: { isAuthenticated: false }, models: [MODEL],
     }));
     const connection = new CopilotConnectionCoordinator(host, {
@@ -164,7 +164,7 @@ describe('CopilotConnectionCoordinator', () => {
     const host = await createHost();
     const connection = new CopilotConnectionCoordinator(host, {
       login: { signIn: async () => {} },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
     });
 
     await connection.connect();
@@ -189,7 +189,7 @@ describe('CopilotConnectionCoordinator', () => {
     const host = await createHost(async () => { entered.resolve(); await release.promise; });
     const connection = new CopilotConnectionCoordinator(host, {
       login: { signIn: async () => {} },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
     });
     await connection.connect();
     const confirmation = connection.confirmModel(MODEL.id);
@@ -215,7 +215,7 @@ describe('CopilotConnectionCoordinator', () => {
           await release.promise;
         },
       },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
         authStatus: { isAuthenticated: authenticated }, models: [MODEL],
       })),
     });
@@ -243,7 +243,7 @@ describe('CopilotConnectionCoordinator', () => {
           await release.promise;
         },
       },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
         authStatus: { isAuthenticated: false }, models: [MODEL],
       })),
     });
@@ -265,7 +265,7 @@ describe('CopilotConnectionCoordinator', () => {
     const release = createDeferred();
     let authenticated = false;
     let heldCatalog = false;
-    const runtime = new FakeCopilotSdkRuntime(() => {
+    const runtime = new FakeCopilotSDKRuntime(() => {
       const client = new FakeCopilotSdkClient({
         authStatus: { isAuthenticated: authenticated }, models: [MODEL],
       });

@@ -8,7 +8,7 @@ import { AccessibleSetting } from '@/shared/settings/AccessibleSetting';
 
 import type { ProviderSettingsTabRendererContext } from '../../../core/providers/types';
 import type { ClaudianSettings } from '../../../core/types';
-import type { CopilotMcpReadinessState } from '../app/CopilotMcpReadinessCoordinator';
+import type { CopilotMcpReadinessState } from '../app/CopilotMCPReadinessCoordinator';
 import type { CopilotWorkspaceServices } from '../app/CopilotWorkspaceServices';
 import {
   getCopilotHostResources,
@@ -27,7 +27,7 @@ import {
   getEnabledCopilotSkillPaths,
 } from '../resources/CopilotResourceSettings';
 import { updateCopilotProviderSettings } from '../settings';
-import { CopilotMcpSignInModal } from './CopilotMcpSignInModal';
+import { CopilotMCPSignInModal } from './CopilotMCPSignInModal';
 
 const COPILOT_PROVIDER_ID = 'copilot' as const;
 
@@ -83,7 +83,7 @@ export function renderCopilotResourceSettings(
   workspace: Pick<CopilotWorkspaceServices, 'commandLoader' | 'mcpReadiness' | 'mcpSignIn'>,
 ): () => void {
   let disposed = false;
-  let signInModal: CopilotMcpSignInModal | null = null;
+  let signInModal: CopilotMCPSignInModal | null = null;
   const scoped = context.plugin.getRuntimeHost(COPILOT_PROVIDER_ID);
   const readSelection = () => getCopilotHostResources(scoped.config, scoped.storage.installationKey);
   let inventory: CopilotResourceInventory | null = null;
@@ -454,7 +454,7 @@ export function renderCopilotResourceSettings(
           });
           rendered.signIn.addEventListener('click', () => {
             if (disposed || signInModal) return;
-            signInModal = new CopilotMcpSignInModal(context.plugin.app, workspace.mcpSignIn, reference);
+            signInModal = new CopilotMCPSignInModal(context.plugin.app, workspace.mcpSignIn, reference);
             signInModal.setCloseCallback(() => { signInModal = null; }).open();
           });
         }

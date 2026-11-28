@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { ProviderSessionLifecycle } from '@/core/execution';
-import type { CopilotSdkClient } from '@/providers/copilot/sdk/CopilotSdkPort';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+import type { CopilotSdkClient } from '@/providers/copilot/sdk/CopilotSDKPort';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 
-import { createDeferred } from '../../../unit/providers/copilot/sdk/FakeCopilotSdkRuntime';
+import { createDeferred } from '../../../unit/providers/copilot/sdk/FakeCopilotSDKRuntime';
 
 const cli = path.resolve(__dirname, '../../../fixtures/copilot/protocol4-cli.js');
 const auxiliaryTimeout = expect.objectContaining({ category: 'transport', message: expect.stringContaining('10 minutes') });
@@ -22,7 +22,7 @@ it.each<[ProviderSessionLifecycle, string, number, unknown]>([
   const answer = createDeferred();
   let client: CopilotSdkClient | undefined;
   try {
-    client = await copilotSdkRuntime.createClient({
+    client = await copilotSDKRuntime.createClient({
       baseDirectory: home, cliPath: cli, environment: { HOME: home }, workingDirectory: home,
     });
     const session = await client.createSession({

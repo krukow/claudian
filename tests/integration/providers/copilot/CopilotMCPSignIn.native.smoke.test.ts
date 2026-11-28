@@ -3,13 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
+import { CopilotCLIResolver } from '@/providers/copilot/runtime/CopilotCLIResolver';
 import { buildCopilotRuntimeEnvironment } from '@/providers/copilot/runtime/CopilotRuntimeEnvironment';
 import { describeError } from '@/providers/copilot/sdk/CopilotRuntimeError';
-import type { CopilotSdkClient, CopilotSdkSessionConfig } from '@/providers/copilot/sdk/CopilotSdkPort';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+import type { CopilotSdkClient, CopilotSdkSessionConfig } from '@/providers/copilot/sdk/CopilotSDKPort';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 
-import { type OAuthMcpFixture, startOAuthMcpServer } from './native-fixtures/OAuthMcpServer';
+import { type OAuthMcpFixture, startOAuthMcpServer } from './native-fixtures/OAuthMCPServer';
 
 const configuredCli = process.env.CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH?.trim() ?? '';
 const describeNative = configuredCli ? describe : describe.skip;
@@ -34,7 +34,7 @@ describeNative('Copilot native selected MCP sign-in', { timeout: 120_000 }, () =
     mkdirSync(home);
     mkdirSync(vault);
     fixture = await startOAuthMcpServer({ authorization });
-    const cliPath = new CopilotCliResolver().resolve(undefined, configuredCli, '');
+    const cliPath = new CopilotCLIResolver().resolve(undefined, configuredCli, '');
     if (!cliPath) throw new Error('Configured native CLI could not be resolved.');
     const clientOptions = {
       baseDirectory: home,
@@ -65,7 +65,7 @@ describeNative('Copilot native selected MCP sign-in', { timeout: 120_000 }, () =
       systemMessage: { mode: 'replace', content: 'Synthetic MCP authentication only.' },
       workingDirectory: vault,
     };
-    client = await copilotSdkRuntime.createClient(clientOptions);
+    client = await copilotSDKRuntime.createClient(clientOptions);
     return { clientOptions, config, client, fixture };
   }
 
@@ -97,7 +97,7 @@ describeNative('Copilot native selected MCP sign-in', { timeout: 120_000 }, () =
     await started.stop();
     client = undefined;
 
-    client = await copilotSdkRuntime.createClient(clientOptions);
+    client = await copilotSDKRuntime.createClient(clientOptions);
     const next = await client.createSession(config);
     expect(next.resourceDiagnostics).toEqual([]);
     expect(await next.checkMcpServer('protected-fixture')).toEqual({

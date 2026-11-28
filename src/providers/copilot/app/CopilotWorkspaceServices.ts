@@ -12,32 +12,32 @@ import { computeCopilotEnvironmentHash } from '../env/CopilotSettingsReconciler'
 import { sameCopilotDiscoveredModels } from '../models';
 import { getCopilotHostResources } from '../resources/CopilotHostResources';
 import { CopilotBrowserLogin } from '../runtime/CopilotBrowserLogin';
-import { CopilotCliResolver } from '../runtime/CopilotCliResolver';
+import { CopilotCLIResolver } from '../runtime/CopilotCLIResolver';
 import { CopilotModelDiscoveryService } from '../runtime/CopilotModelDiscoveryService';
 import { describeError } from '../sdk/CopilotRuntimeError';
-import type { CopilotSdkRuntime } from '../sdk/CopilotSdkPort';
+import type { CopilotSDKRuntime } from '../sdk/CopilotSDKPort';
 import { getCopilotProviderSettings, updateCopilotProviderSettings } from '../settings';
 import { createCopilotSettingsTabRenderer } from '../ui/CopilotSettingsTab';
 import { CopilotCommandLoader } from './CopilotCommandLoader';
 import { CopilotCommandMetadataProbe } from './CopilotCommandMetadataProbe';
 import { CopilotConnectionCoordinator } from './CopilotConnectionCoordinator';
-import { CopilotMcpReadinessCoordinator } from './CopilotMcpReadinessCoordinator';
-import { CopilotMcpSignInCoordinator } from './CopilotMcpSignInCoordinator';
+import { CopilotMCPReadinessCoordinator } from './CopilotMCPReadinessCoordinator';
+import { CopilotMCPSignInCoordinator } from './CopilotMCPSignInCoordinator';
 
 export interface CopilotWorkspaceServices extends ProviderWorkspaceServices {
-  cliResolver: CopilotCliResolver;
+  cliResolver: CopilotCLIResolver;
   commandCatalog: ProviderCommandCatalog;
   commandLoader: CopilotCommandLoader;
   connection: CopilotConnectionCoordinator;
-  mcpSignIn: CopilotMcpSignInCoordinator;
-  mcpReadiness: CopilotMcpReadinessCoordinator;
+  mcpSignIn: CopilotMCPSignInCoordinator;
+  mcpReadiness: CopilotMCPReadinessCoordinator;
   modelCatalog: ProviderModelCatalog;
 }
 
 export interface CopilotWorkspaceServicesOptions {
   readonly commandMetadataProbe?: CopilotCommandMetadataProbe;
   readonly modelDiscoveryService?: Pick<CopilotModelDiscoveryService, 'discoverModels'>;
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 export function createCopilotWorkspaceServices(
@@ -49,8 +49,8 @@ export function createCopilotWorkspaceServices(
   const discovery = options.modelDiscoveryService ?? new CopilotModelDiscoveryService(host, runtimeOptions);
   const probe = options.commandMetadataProbe ?? new CopilotCommandMetadataProbe(host, runtimeOptions);
   const connection = new CopilotConnectionCoordinator(plugin, { ...runtimeOptions, login: new CopilotBrowserLogin() });
-  const mcpSignIn = new CopilotMcpSignInCoordinator(plugin, runtimeOptions);
-  const mcpReadiness = new CopilotMcpReadinessCoordinator(plugin, runtimeOptions);
+  const mcpSignIn = new CopilotMCPSignInCoordinator(plugin, runtimeOptions);
+  const mcpReadiness = new CopilotMCPReadinessCoordinator(plugin, runtimeOptions);
   const checkReadiness = () => { void mcpReadiness.ensureChecked().catch(reportReadinessFailure); };
   const selectedServers = () => getCopilotHostResources(host.config, host.storage.installationKey).selectedMcpServers;
   const signInPhases = new Map(selectedServers().map(reference => [
@@ -123,7 +123,7 @@ export function createCopilotWorkspaceServices(
   });
 
   const services = {
-    cliResolver: new CopilotCliResolver(),
+    cliResolver: new CopilotCLIResolver(),
     commandLoader: new CopilotCommandLoader(probe),
     connection, mcpSignIn, mcpReadiness, modelCatalog,
   };

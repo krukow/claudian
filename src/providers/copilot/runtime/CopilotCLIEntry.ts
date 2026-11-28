@@ -8,7 +8,7 @@ import {
   isCopilotNpmLoaderPath,
   isCopilotNpmPackageLoader,
   resolveCopilotNativeBinary,
-} from './CopilotNativeCliBinary';
+} from './CopilotNativeCLIBinary';
 
 /**
  * Windows launcher scripts that `child_process.spawn` cannot start without a shell. Node

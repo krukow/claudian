@@ -7,18 +7,18 @@ import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { getInstallationKey } from '@/core/device/InstallationKey';
 import type { ProviderExecutionEvent, ProviderInteractionPort } from '@/core/execution';
 import { getProviderConfig } from '@/core/providers/providerConfig';
-import { CopilotMcpReadinessCoordinator } from '@/providers/copilot/app/CopilotMcpReadinessCoordinator';
+import { CopilotMCPReadinessCoordinator } from '@/providers/copilot/app/CopilotMCPReadinessCoordinator';
 import { CopilotExecutionBackend } from '@/providers/copilot/execution/CopilotExecutionBackend';
 import { getCopilotHostResources, updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 let root = '';
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), 'claudian-mcp-ready-')); });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-async function setup(runtime: FakeCopilotSdkRuntime) {
+async function setup(runtime: FakeCopilotSDKRuntime) {
   const configPath = path.join(root, 'mcp.json');
   const servers = {
     first: { type: 'http', url: 'https://first.example.test/mcp' },
@@ -43,14 +43,14 @@ async function setup(runtime: FakeCopilotSdkRuntime) {
   const { host, lifecycle: registry, settings } = await createProviderHostFixture({
     settings: initial, overrides: { workingDirectory: root, getResolvedProviderCliPath: async () => cliPath },
   });
-  const service = new CopilotMcpReadinessCoordinator(host, { runtime });
+  const service = new CopilotMCPReadinessCoordinator(host, { runtime });
   return { configPath, host, references, registry, service, settings, setCliPath: (value: string) => { cliPath = value; } };
 }
 
 it('reports each isolated server, including empty tools, without starting disabled servers or granting tools', async () => {
   const entered = createDeferred();
   const listing = createDeferred();
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async name => {
         if (name === 'first') {
@@ -97,7 +97,7 @@ it.each(['unselect', 'config', 'config-failure', 'runtime', 'cancel', 'dispose',
   async change => {
     const entered = createDeferred();
     const listing = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => {
         session.mcpReadinessBehavior = async () => {
           entered.resolve();
@@ -136,7 +136,7 @@ it.each(['unselect', 'config', 'config-failure', 'runtime', 'cancel', 'dispose',
 
 it('reports needs-auth without using cached-token presence as readiness, and permits explicit recheck', async () => {
   let ready = false;
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => ready
         ? { phase: 'connected', toolCount: 2 }
@@ -153,7 +153,7 @@ it('reports needs-auth without using cached-token presence as readiness, and per
 });
 
 it('surfaces cleanup failure instead of publishing ready', async () => {
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     stopBehavior: async () => { throw new Error('runtime stop failed'); },
   }));
   const { references, service } = await setup(runtime);
@@ -167,7 +167,7 @@ it('surfaces cleanup failure instead of publishing ready', async () => {
 it('does not restart a deferred recheck after a subsequent cancellation', async () => {
   const entered = createDeferred();
   const listing = createDeferred();
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => {
         entered.resolve();
@@ -193,7 +193,7 @@ it('does not restart a deferred recheck after a subsequent cancellation', async 
 it('surfaces cleanup failure during cancellation without publishing stale readiness', async () => {
   const entered = createDeferred();
   const listing = createDeferred();
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => {
         entered.resolve();
@@ -220,7 +220,7 @@ it('surfaces cleanup failure during cancellation without publishing stale readin
 it.each(['cache', 'selection', 'runtime'] as const)(
   'invalidates completed checks after %s changes without resurrecting them when settings revert',
   async change => {
-    const runtime = new FakeCopilotSdkRuntime();
+    const runtime = new FakeCopilotSDKRuntime();
     const { references, registry, service, settings } = await setup(runtime);
     await service.check();
     expect(service.getState(references[0])).toEqual({ phase: 'connected', toolCount: 0 });
@@ -286,7 +286,7 @@ it.each([
       },
     });
     const { references, registry, service, settings } = await setup(
-      new FakeCopilotSdkRuntime(() => client),
+      new FakeCopilotSDKRuntime(() => client),
     );
     const checking = service.check(references[0]);
     await entered.promise;
@@ -330,7 +330,7 @@ it.each(['metadata', 'create-session'])(
         session.mcpReadinessBehavior = async () => { throw new Error('Metadata failed.'); };
       },
     });
-    const { references, service } = await setup(new FakeCopilotSdkRuntime(() => client));
+    const { references, service } = await setup(new FakeCopilotSDKRuntime(() => client));
     await service.check(references[0]);
 
     expect(service.getState(references[0])).toEqual({
@@ -348,7 +348,7 @@ it('fences old probes when a failed chat lease skips quiescence and fresh checks
   const refreshed = createDeferred();
   let started = 0;
   let firstChecks = 0;
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async name => {
         started += 1;
@@ -373,7 +373,7 @@ it('fences old probes when a failed chat lease skips quiescence and fresh checks
     stopBehavior: async () => { throw new Error('Chat runtime stop failed.'); },
   });
   const lease = registry.acquire(
-    new CopilotExecutionBackend(host.getRuntimeHost('copilot'), { runtime: new FakeCopilotSdkRuntime(() => chatClient) }),
+    new CopilotExecutionBackend(host.getRuntimeHost('copilot'), { runtime: new FakeCopilotSDKRuntime(() => chatClient) }),
     { interactionPort, lifecycle: 'persistent', nativePersistence: 'provider-default', workingDirectory: root },
     'chat',
   );

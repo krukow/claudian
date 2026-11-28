@@ -12,10 +12,10 @@ import type {
   CopilotSdkPermissionPrompt,
   CopilotSdkPermissionRequest,
   CopilotSdkUserInputRequest,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
+} from '@/providers/copilot/sdk/CopilotSDKPort';
 import type { CopilotPermissionMode } from '@/providers/copilot/settings';
 
-import { createDeferred } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred } from '../sdk/FakeCopilotSDKRuntime';
 
 interface HandlerHarness {
   readonly approvalRequests: ProviderApprovalInteractionRequest[];

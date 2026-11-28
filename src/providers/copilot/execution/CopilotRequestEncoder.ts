@@ -11,7 +11,7 @@ import type { CopilotReasoningEffort } from '../models';
 import type {
   CopilotSdkSessionResources,
   CopilotSdkSystemMessage,
-} from '../sdk/CopilotSdkPort';
+} from '../sdk/CopilotSDKPort';
 import {
   COPILOT_READ_ONLY_TOOL_FILTERS,
   COPILOT_UNSUPPORTED_TOOL_FILTERS,

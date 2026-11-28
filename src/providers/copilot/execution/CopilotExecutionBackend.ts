@@ -5,12 +5,12 @@ import type {
 } from '../../../core/execution';
 import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
 import { CopilotClientFactory } from '../sdk/CopilotClientFactory';
-import type { CopilotSdkRuntime } from '../sdk/CopilotSdkPort';
+import type { CopilotSDKRuntime } from '../sdk/CopilotSDKPort';
 import { CopilotExecutionSession } from './CopilotExecutionSession';
 
 export interface CopilotExecutionBackendOptions {
   /** Injected in tests so the SDK and the `copilot` CLI stay the only mocked boundary. */
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 export class CopilotExecutionBackend implements ProviderExecutionBackend {

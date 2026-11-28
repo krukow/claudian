@@ -17,10 +17,10 @@ import { claudeProviderRegistration } from '@/providers/claude/registration';
 import { type CopilotWorkspaceServices, createCopilotWorkspaceServices } from '@/providers/copilot/app/CopilotWorkspaceServices';
 import { copilotProviderRegistration } from '@/providers/copilot/registration';
 import { updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
-import type { CopilotMcpReadiness } from '@/providers/copilot/sdk/CopilotSdkPort';
+import type { CopilotMcpReadiness } from '@/providers/copilot/sdk/CopilotSDKPort';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 let root = '';
 const services: CopilotWorkspaceServices[] = [];
@@ -41,7 +41,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-async function setup(runtime: FakeCopilotSdkRuntime, openWindows: readonly Window[] = []) {
+async function setup(runtime: FakeCopilotSDKRuntime, openWindows: readonly Window[] = []) {
   const configPath = path.join(root, 'mcp.json');
   await writeFile(configPath, JSON.stringify({
     mcpServers: { notes: { type: 'http', url: 'https://notes.example.test/mcp' } },
@@ -74,7 +74,7 @@ async function setup(runtime: FakeCopilotSdkRuntime, openWindows: readonly Windo
 }
 
 it('checks on startup without a settings view and notifies when MCP sign-in is needed', async () => {
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => ({ phase: 'needs-auth' });
     },
@@ -99,7 +99,7 @@ it.each(['individual', 'batch'] as const)('fills idle slots when %s checks join 
   const entered = new Set<string>();
   const release = createDeferred();
   let hold = false;
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async name => {
         if (hold) {
@@ -145,7 +145,7 @@ it('rechecks on return to Obsidian only after fifteen minutes and never while hi
   let toolCount = 1;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => ({ phase: 'connected', toolCount });
     },
@@ -179,7 +179,7 @@ it('rechecks on return to Obsidian only after fifteen minutes and never while hi
 
 it('checks changed MCP settings automatically, preserves skill-only results, and stops while disabled', async () => {
   let toolCount = 1;
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => ({ phase: 'connected', toolCount });
     },
@@ -221,7 +221,7 @@ it('checks changed MCP settings automatically, preserves skill-only results, and
 });
 
 it.each(['connection', 'model-refresh'] as const)('starts pending checks after Copilot %s makes a model available', async source => {
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     models: [{
       id: 'gpt-5-mini',
       name: 'GPT-5 mini',
@@ -250,7 +250,7 @@ it.each(['connection', 'model-refresh'] as const)('starts pending checks after C
 
 it('notifies once per authentication failure until a successful connection rearms it', async () => {
   let readiness: CopilotMcpReadiness = { phase: 'needs-auth' };
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => { session.mcpReadinessBehavior = async () => readiness; },
   }));
   const { service } = await setup(runtime);
@@ -284,7 +284,7 @@ it.each([
     expected: 'Copilot MCP authentication required: notes. Check each server\'s source configuration; local servers do not support browser sign-in.',
   },
 ])('uses authentication guidance appropriate to $server', async ({ server, expected }) => {
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => { session.mcpReadinessBehavior = async () => ({ phase: 'needs-auth' }); },
   }));
   const { configPath, service, settings } = await setup(runtime);
@@ -304,7 +304,7 @@ it('drains every parallel probe before reporting a failed transition and never s
   const started = new Set<string>();
   const stopping = new Set<string>();
   const released = new Set<string>();
-  const runtime = new FakeCopilotSdkRuntime(() => {
+  const runtime = new FakeCopilotSDKRuntime(() => {
     let serverName = '';
     return new FakeCopilotSdkClient({
       onSessionCreated: session => {
@@ -368,7 +368,7 @@ it('drains every parallel probe before reporting a failed transition and never s
 it('disposes active probes without notifying or restarting on later focus events', async () => {
   const entered = createDeferred();
   const listing = createDeferred();
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => {
         entered.resolve();
@@ -402,7 +402,7 @@ it.each(['existing', 'new'] as const)('checks on return to a popout (%s) and sto
   let now = 0;
   let toolCount = 1;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
-  const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     onSessionCreated: session => {
       session.mcpReadinessBehavior = async () => ({ phase: 'connected', toolCount });
     },

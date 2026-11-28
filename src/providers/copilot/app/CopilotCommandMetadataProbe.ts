@@ -7,11 +7,11 @@ import { resolveCopilotSelectedResources } from '../resources/CopilotResourceRes
 import { CopilotClientFactory } from '../sdk/CopilotClientFactory';
 import { copilotNativeSilenceError, settleNativeWithin } from '../sdk/CopilotNativeBudget';
 import { copilotConfigurationError } from '../sdk/CopilotRuntimeError';
-import type { CopilotSdkClient, CopilotSdkRuntime } from '../sdk/CopilotSdkPort';
+import type { CopilotSdkClient, CopilotSDKRuntime } from '../sdk/CopilotSDKPort';
 
 export interface CopilotCommandMetadataProbeOptions {
   readonly clientFactory?: CopilotClientFactory;
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 /**

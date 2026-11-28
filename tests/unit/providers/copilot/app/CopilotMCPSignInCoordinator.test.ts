@@ -7,11 +7,11 @@ import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { getInstallationKey } from '@/core/device/InstallationKey';
 import { getProviderConfig } from '@/core/providers/providerConfig';
 import type { ProviderHost } from '@/core/providers/ProviderHost';
-import { CopilotMcpSignInCoordinator } from '@/providers/copilot/app/CopilotMcpSignInCoordinator';
+import { CopilotMCPSignInCoordinator } from '@/providers/copilot/app/CopilotMCPSignInCoordinator';
 import { updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 let root = '';
 
@@ -53,8 +53,8 @@ it('authenticates only the chosen server using native credential caching and no 
       Object.assign(session, { signInMcpServer: async () => ({}) });
     },
   });
-  const service = new CopilotMcpSignInCoordinator(await host(configPath), {
-    runtime: new FakeCopilotSdkRuntime(() => client),
+  const service = new CopilotMCPSignInCoordinator(await host(configPath), {
+    runtime: new FakeCopilotSDKRuntime(() => client),
   });
   const reference = { configPath, name: 'notes' };
   await service.signIn(reference);
@@ -83,8 +83,8 @@ it('waits for the chosen server to connect rather than treating an OAuth URL as 
       }) });
     },
   });
-  const service = new CopilotMcpSignInCoordinator(await host(configPath), {
-    runtime: new FakeCopilotSdkRuntime(() => client),
+  const service = new CopilotMCPSignInCoordinator(await host(configPath), {
+    runtime: new FakeCopilotSDKRuntime(() => client),
   });
   const reference = { configPath, name: 'notes' };
   const waiting = createDeferred();
@@ -121,8 +121,8 @@ it.each([
       }) });
     },
   });
-  const service = new CopilotMcpSignInCoordinator(await host(configPath), {
-    runtime: new FakeCopilotSdkRuntime(() => client),
+  const service = new CopilotMCPSignInCoordinator(await host(configPath), {
+    runtime: new FakeCopilotSDKRuntime(() => client),
   });
   const reference = { configPath, name: 'notes' };
   const waiting = createDeferred();
@@ -145,8 +145,8 @@ it.each([
 
 it('refuses authentication for a source that was not selected', async () => {
   const configPath = path.join(root, 'mcp.json');
-  const runtime = new FakeCopilotSdkRuntime();
-  const service = new CopilotMcpSignInCoordinator(await host(configPath), { runtime });
+  const runtime = new FakeCopilotSDKRuntime();
+  const service = new CopilotMCPSignInCoordinator(await host(configPath), { runtime });
   const reference = { configPath, name: 'not-selected' };
   await service.signIn(reference);
 
@@ -178,11 +178,11 @@ it.each(['identity', 'client', 'session'] as const)(
     providerHost.executionLifecycleRegistry.registerTransitionHook('copilot', {
       beforeTransition: () => { transitioning.resolve(); },
     });
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       if (acquisition === 'client') await gate();
       return client;
     });
-    const service = new CopilotMcpSignInCoordinator(providerHost, { runtime });
+    const service = new CopilotMCPSignInCoordinator(providerHost, { runtime });
     const reference = { configPath, name: 'notes' };
     const signingIn = service.signIn(reference);
     try {
@@ -224,9 +224,9 @@ it.each(['reopen', 'cancel', 'dispose', 'transition'] as const)(
       stopBehavior: async () => { stopping.resolve(); await release.promise; },
     });
     const second = new FakeCopilotSdkClient();
-    const runtime: FakeCopilotSdkRuntime = new FakeCopilotSdkRuntime(() => runtime.clients.length === 0 ? first : second);
+    const runtime: FakeCopilotSDKRuntime = new FakeCopilotSDKRuntime(() => runtime.clients.length === 0 ? first : second);
     const providerHost = await host(configPath);
-    const service = new CopilotMcpSignInCoordinator(providerHost, { runtime });
+    const service = new CopilotMCPSignInCoordinator(providerHost, { runtime });
     const reference = { configPath, name: 'notes' };
     service.subscribe(() => { if (service.getState(reference).phase === 'waiting') waiting.resolve(); });
     const signingIn = service.signIn(reference);
@@ -265,8 +265,8 @@ it('preserves a native OAuth failure alongside cleanup failure when cancellation
     },
     stopBehavior: async () => { throw new Error('Native sign-in shutdown failed.'); },
   });
-  const service = new CopilotMcpSignInCoordinator(await host(configPath), {
-    runtime: new FakeCopilotSdkRuntime(() => client),
+  const service = new CopilotMCPSignInCoordinator(await host(configPath), {
+    runtime: new FakeCopilotSDKRuntime(() => client),
   });
   const reference = { configPath, name: 'notes' };
   const signingIn = service.signIn(reference);
@@ -311,8 +311,8 @@ it.each(['refresh-failure', 'cancel-during-refresh', 'cancel-during-cleanup'] as
         },
       });
     }
-    const service = new CopilotMcpSignInCoordinator(providerHost, {
-      runtime: new FakeCopilotSdkRuntime(() => client),
+    const service = new CopilotMCPSignInCoordinator(providerHost, {
+      runtime: new FakeCopilotSDKRuntime(() => client),
     });
     const reference = { configPath, name: 'notes' };
     const signingIn = service.signIn(reference);
@@ -342,8 +342,8 @@ it('cancels browser authorization before a selection-removal transition commits'
     },
   });
   const providerHost = await host(configPath);
-  const service = new CopilotMcpSignInCoordinator(providerHost, {
-    runtime: new FakeCopilotSdkRuntime(() => client),
+  const service = new CopilotMCPSignInCoordinator(providerHost, {
+    runtime: new FakeCopilotSDKRuntime(() => client),
   });
   const reference = { configPath, name: 'notes' };
   service.subscribe(() => { if (service.getState(reference).phase === 'waiting') waiting.resolve(); });
@@ -367,8 +367,8 @@ it('cancels browser authorization before a selection-removal transition commits'
 it('refuses new authorization while runtime settings are committing', async () => {
   const configPath = path.join(root, 'mcp.json');
   const providerHost = await host(configPath);
-  const runtime = new FakeCopilotSdkRuntime();
-  const service = new CopilotMcpSignInCoordinator(providerHost, { runtime });
+  const runtime = new FakeCopilotSDKRuntime();
+  const service = new CopilotMCPSignInCoordinator(providerHost, { runtime });
   const entered = createDeferred();
   const release = createDeferred();
   const transition = providerHost.runProviderExecutionTransition(['copilot'], async () => {
@@ -398,8 +398,8 @@ it.each(['https://user:secret@login.example.test/authorize', 'http://login.examp
     const client = new FakeCopilotSdkClient({
       onSessionCreated: session => { session.mcpSignInBehavior = async () => ({ authorizationUrl }); },
     });
-    const service = new CopilotMcpSignInCoordinator(await host(configPath), {
-      runtime: new FakeCopilotSdkRuntime(() => client),
+    const service = new CopilotMCPSignInCoordinator(await host(configPath), {
+      runtime: new FakeCopilotSDKRuntime(() => client),
     });
     const reference = { configPath, name: 'notes' };
     await service.signIn(reference);
@@ -423,8 +423,8 @@ it('times out browser waiting without treating the authorization URL as authenti
       session.mcpSignInBehavior = async () => ({ authorizationUrl: 'http://127.0.0.1:1234/authorize' });
     },
   });
-  const service = new CopilotMcpSignInCoordinator(await host(configPath), {
-    runtime: new FakeCopilotSdkRuntime(() => client),
+  const service = new CopilotMCPSignInCoordinator(await host(configPath), {
+    runtime: new FakeCopilotSDKRuntime(() => client),
   });
   const reference = { configPath, name: 'notes' };
   service.subscribe(() => { if (service.getState(reference).phase === 'waiting') waiting.resolve(); });

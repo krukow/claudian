@@ -6,10 +6,10 @@ import type { CopilotClientIdentity } from '@/providers/copilot/sdk/CopilotClien
 import { CopilotClientFactory } from '@/providers/copilot/sdk/CopilotClientFactory';
 import type {
   CopilotSdkClient,
-  CopilotSdkRuntime,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
+  CopilotSDKRuntime,
+} from '@/providers/copilot/sdk/CopilotSDKPort';
 
-import { FakeCopilotSdkClient, FakeCopilotSdkRuntime } from './FakeCopilotSdkRuntime';
+import { FakeCopilotSdkClient, FakeCopilotSDKRuntime } from './FakeCopilotSDKRuntime';
 
 const VAULT_PATH = '/vault';
 
@@ -131,7 +131,7 @@ describe('CopilotClientFactory authentication gate', () => {
   it('preserves the authentication diagnostic when shutting down the probe also fails', async () => {
     const authFailure = new Error('Organization sign-in requires approval.');
     const stopFailure = new Error('The probe did not shut down cleanly.');
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatusBehavior: async () => { throw authFailure; },
       stopBehavior: async () => { throw stopFailure; },
     }));
@@ -150,7 +150,7 @@ describe('CopilotClientFactory authentication gate', () => {
 
   it('reports failed shutdown even when the authentication probe succeeded', async () => {
     const stopFailure = new Error('The probe did not shut down cleanly.');
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       stopBehavior: async () => { throw stopFailure; },
     }));
     const factory = new CopilotClientFactory(await createHost(NATIVE_CLI, {}), { runtime });
@@ -177,7 +177,7 @@ describe('CopilotClientFactory authentication gate', () => {
       isAuthenticated: false,
       ...(statusMessage ? { statusMessage } : {}),
     } });
-    const runtime: CopilotSdkRuntime = {
+    const runtime: CopilotSDKRuntime = {
       createClient: async () => client,
     };
     const error = await new CopilotClientFactory(await createHost(NATIVE_CLI, {}), { runtime })
@@ -222,7 +222,7 @@ describe('CopilotClientFactory startup ownership', () => {
     try {
       const client = new FakeCopilotSdkClient();
       let finishStart!: () => void;
-      const runtime: CopilotSdkRuntime = {
+      const runtime: CopilotSDKRuntime = {
         createClient: () => new Promise<CopilotSdkClient>(resolve => {
           finishStart = () => { resolve(client); };
         }),

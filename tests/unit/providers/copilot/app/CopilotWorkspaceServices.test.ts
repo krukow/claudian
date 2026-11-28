@@ -8,7 +8,7 @@ import type { CopilotDiscoveredModel } from '@/providers/copilot/models';
 import type { CopilotModelDiscoveryResult } from '@/providers/copilot/runtime/CopilotModelDiscoveryService';
 import { getCopilotProviderSettings, updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-import { createDeferred } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred } from '../sdk/FakeCopilotSDKRuntime';
 
 const MODEL: CopilotDiscoveredModel = {
   rawId: 'gpt-5', displayName: 'GPT-5', contextWindow: 200_000,

@@ -22,12 +22,12 @@ import {
   toCopilotRuntimeError,
   toCopilotSendError,
 } from './CopilotRuntimeError';
-import type * as copilotSdkModule from './copilotSdkModule';
+import type * as copilotSDKModule from './copilotSDKModule';
 import type {
   CopilotClientOptions,
   CopilotSession,
   SessionOptionsBase,
-} from './copilotSdkModule';
+} from './copilotSDKModule';
 import type {
   CopilotMcpReadiness,
   CopilotSdkClient,
@@ -35,7 +35,7 @@ import type {
   CopilotSdkEvent,
   CopilotSdkPermissionPrompt,
   CopilotSdkPermissionResult,
-  CopilotSdkRuntime,
+  CopilotSDKRuntime,
   CopilotSdkSession,
   CopilotSdkSessionConfig,
   CopilotSdkSessionDeletion,
@@ -43,9 +43,9 @@ import type {
   CopilotSdkSkillCommand,
   CopilotSdkSkillInvocation,
   CopilotSdkSystemMessage,
-} from './CopilotSdkPort';
+} from './CopilotSDKPort';
 
-type CopilotSdkModule = typeof copilotSdkModule;
+type CopilotSdkModule = typeof copilotSDKModule;
 
 let sdkModulePromise: Promise<CopilotSdkModule> | null = null;
 
@@ -54,7 +54,7 @@ let sdkModulePromise: Promise<CopilotSdkModule> | null = null;
  * process-spawn graph into plugin startup. The first client creation pays for it.
  */
 function loadCopilotSdk(): Promise<CopilotSdkModule> {
-  sdkModulePromise ??= import('./copilotSdkModule');
+  sdkModulePromise ??= import('./copilotSDKModule');
   return sdkModulePromise;
 }
 
@@ -98,7 +98,7 @@ function loadCopilotSdk(): Promise<CopilotSdkModule> {
  * Resuming can replay a long transcript on a fresh CLI. It gets the startup budget,
  * independently of the shorter deadline for creating an empty session or releasing one.
  */
-export const copilotSdkRuntime: CopilotSdkRuntime = {
+export const copilotSDKRuntime: CopilotSDKRuntime = {
   async createClient(options: CopilotSdkClientOptions): Promise<CopilotSdkClient> {
     if (!isAbsoluteCopilotPath(options.baseDirectory)) {
       throw copilotConfigurationError(

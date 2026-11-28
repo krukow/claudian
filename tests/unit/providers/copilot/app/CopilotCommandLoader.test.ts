@@ -19,8 +19,8 @@ import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 import {
   createDeferred,
   FakeCopilotSdkClient,
-  FakeCopilotSdkRuntime,
-} from '../sdk/FakeCopilotSdkRuntime';
+  FakeCopilotSDKRuntime,
+} from '../sdk/FakeCopilotSDKRuntime';
 
 const VAULT_PATH = '/vault';
 
@@ -110,7 +110,7 @@ describe('CopilotCommandLoader', () => {
     });
     const host = await createHost([], vault);
     const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), {
-      runtime: new FakeCopilotSdkRuntime(() => client),
+      runtime: new FakeCopilotSDKRuntime(() => client),
     }));
 
     const result = await loader.loadCommands(loaderContext());
@@ -178,7 +178,7 @@ describe('CopilotCommandLoader', () => {
         session.skillCommands = [{ description: 'Review a note', name: 'review' }];
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const probe = new CopilotCommandMetadataProbe((await createHost([skillPath])).getRuntimeHost('copilot'), { runtime });
 
     const result = await new CopilotCommandLoader(probe).loadCommands(loaderContext());
@@ -221,7 +221,7 @@ describe('CopilotCommandLoader', () => {
         },
       });
       const probe = new CopilotCommandMetadataProbe((await createHost([skillPath])).getRuntimeHost('copilot'), {
-        runtime: new FakeCopilotSdkRuntime(() => client),
+        runtime: new FakeCopilotSDKRuntime(() => client),
       });
 
       const result = await new CopilotCommandLoader(probe).loadCommands(loaderContext());
@@ -232,7 +232,7 @@ describe('CopilotCommandLoader', () => {
   );
 
   it('reports an unreadable selected skill instead of caching an empty listing', async () => {
-    const runtime = new FakeCopilotSdkRuntime();
+    const runtime = new FakeCopilotSDKRuntime();
     const probe = new CopilotCommandMetadataProbe(
       (await createHost([path.join(skillRoot, 'missing', 'SKILL.md')])).getRuntimeHost('copilot'), { runtime },
     );
@@ -260,7 +260,7 @@ describe('CopilotCommandLoader', () => {
       onSessionCreated: session => { session.skillCommands = [{ name: 'healthy' }]; },
     });
     const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), {
-      runtime: new FakeCopilotSdkRuntime(() => client),
+      runtime: new FakeCopilotSDKRuntime(() => client),
     }));
 
     const result = await loader.loadCommands(loaderContext());
@@ -288,7 +288,7 @@ describe('CopilotCommandLoader', () => {
     await mkdir(vault);
     await mkdir(path.join(skillRoot, '.git'));
     await mkdir(broken, { recursive: true });
-    const runtime = new FakeCopilotSdkRuntime();
+    const runtime = new FakeCopilotSDKRuntime();
     const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(
       (await createHost([await writeSkill('healthy')], vault)).getRuntimeHost('copilot'), { runtime },
     ));
@@ -309,7 +309,7 @@ describe('CopilotCommandLoader', () => {
       await writeFile(skillPath, '---\nname: repo-review\n---\nReview notes.\n');
     }
     const host = await createHost([], vault);
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => { session.skillCommands = [{ name: 'repo-review' }]; },
     }));
     const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), { runtime }));
@@ -336,7 +336,7 @@ describe('CopilotCommandLoader', () => {
   });
 
   it('starts no runtime when nothing is selected', async () => {
-    const runtime = new FakeCopilotSdkRuntime();
+    const runtime = new FakeCopilotSDKRuntime();
     const probe = new CopilotCommandMetadataProbe((await createHost()).getRuntimeHost('copilot'), { runtime });
 
     const result = await new CopilotCommandLoader(probe).loadCommands(loaderContext());
@@ -357,7 +357,7 @@ describe('CopilotCommandLoader', () => {
     });
     const host = await createHost([skillPath]);
     const probe = new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), {
-      runtime: new FakeCopilotSdkRuntime(() => client),
+      runtime: new FakeCopilotSDKRuntime(() => client),
     });
     const workspace = createCopilotWorkspaceServices(host, { commandMetadataProbe: probe });
     const listing = probe.load();

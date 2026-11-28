@@ -8,7 +8,7 @@ import type {
   PermissionRequestResult,
   SessionEvent,
   SessionOptionsBase,
-} from './copilotSdkModule';
+} from './copilotSDKModule';
 
 type UserInputHandler = NonNullable<NonNullable<SessionOptionsBase['interaction']>['onUserInputRequest']>;
 
@@ -17,7 +17,7 @@ type UserInputHandler = NonNullable<NonNullable<SessionOptionsBase['interaction'
  *
  * Every production module depends on these types instead of the SDK classes, so tests
  * substitute a fake runtime and the SDK plus the `copilot` CLI stay the only mocked
- * boundary. The real implementation lives in `CopilotSdkRuntime`.
+ * boundary. The real implementation lives in `CopilotSDKRuntime`.
  */
 
 export type CopilotSdkEvent = SessionEvent;
@@ -69,7 +69,7 @@ export interface CopilotSdkClientOptions {
  * Ambient configuration and integrations are deliberately absent: plugin and instruction directories, file
  * hooks, host git operations, the cross-session store, memory, remote export, telemetry,
  * persistent embedding storage, and runtime configuration discovery are stated
- * by `CopilotSdkRuntime` on every create and resume, and cannot be reached — or weakened —
+ * by `CopilotSDKRuntime` on every create and resume, and cannot be reached — or weakened —
  * from here. MCP servers and skills reach a session only through {@link resources}, which
  * names each one; a session without it starts none, including the ones the CLI's own home
  * would otherwise supply.
@@ -136,7 +136,7 @@ export interface CopilotSdkSessionResources {
  *
  * `replace` supplies the whole message and keeps nothing the runtime would have built.
  * `append` keeps the runtime's own sections and adds to them — except its account of the
- * host the CLI is running on, which `CopilotSdkRuntime` always removes.
+ * host the CLI is running on, which `CopilotSDKRuntime` always removes.
  */
 export type CopilotSdkSystemMessage =
   | { readonly mode: 'replace'; readonly content: string }
@@ -252,7 +252,7 @@ export interface CopilotSdkClient {
   forceStop(): Promise<void>;
 }
 
-export interface CopilotSdkRuntime {
+export interface CopilotSDKRuntime {
   /**
    * Bounds native startup with the startup budget, then completes any failed-start
    * cleanup within the release budgets before rejecting. Callers retain ownership until

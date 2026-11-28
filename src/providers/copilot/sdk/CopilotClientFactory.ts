@@ -19,9 +19,9 @@ import {
 import type {
   CopilotSdkAuthStatus,
   CopilotSdkClient,
-  CopilotSdkRuntime,
-} from './CopilotSdkPort';
-import { assertAuthenticated, copilotSdkRuntime } from './CopilotSdkRuntime';
+  CopilotSDKRuntime,
+} from './CopilotSDKPort';
+import { assertAuthenticated, copilotSDKRuntime } from './CopilotSDKRuntime';
 
 /**
  * Everything that decides which CLI process a client binds to. Two clients created from
@@ -35,17 +35,17 @@ export interface CopilotClientIdentity {
 }
 
 export interface CopilotClientFactoryOptions {
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 export class CopilotClientFactory {
-  private readonly runtime: CopilotSdkRuntime;
+  private readonly runtime: CopilotSDKRuntime;
 
   constructor(
     private readonly host: ProviderRuntimeHost,
     options: CopilotClientFactoryOptions = {},
   ) {
-    this.runtime = options.runtime ?? copilotSdkRuntime;
+    this.runtime = options.runtime ?? copilotSDKRuntime;
   }
 
   /**

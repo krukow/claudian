@@ -10,7 +10,7 @@ import { CopilotInteractionHandler } from '@/providers/copilot/execution/Copilot
 import { encodeToolSelection } from '@/providers/copilot/execution/CopilotRequestEncoder';
 import { resolveCopilotSelectedResources } from '@/providers/copilot/resources/CopilotResourceResolver';
 import { normalizeCopilotResourceSettings } from '@/providers/copilot/resources/CopilotResourceSettings';
-import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
+import { CopilotCLIResolver } from '@/providers/copilot/runtime/CopilotCLIResolver';
 import { buildCopilotRuntimeEnvironment } from '@/providers/copilot/runtime/CopilotRuntimeEnvironment';
 import type {
   CopilotSdkClient,
@@ -18,8 +18,8 @@ import type {
   CopilotSdkPermissionRequest,
   CopilotSdkPermissionResult,
   CopilotSdkSessionConfig,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+} from '@/providers/copilot/sdk/CopilotSDKPort';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 
 import { type LocalModelServer, startLocalModelServer } from './native-fixtures/LocalModelServer';
 
@@ -76,7 +76,7 @@ describeWithCli('Copilot native resource isolation', { timeout: 90_000 }, () => 
   let modelServer: LocalModelServer | undefined;
 
   beforeEach(() => {
-    const cliPath = new CopilotCliResolver().resolve(undefined, configuredCliPath, '');
+    const cliPath = new CopilotCLIResolver().resolve(undefined, configuredCliPath, '');
     if (!cliPath) {
       throw new Error('The configured Copilot smoke CLI could not be resolved.');
     }
@@ -90,7 +90,7 @@ describeWithCli('Copilot native resource isolation', { timeout: 90_000 }, () => 
   });
 
   async function startClient(): Promise<CopilotSdkClient> {
-    client = await copilotSdkRuntime.createClient({
+    client = await copilotSDKRuntime.createClient({
       baseDirectory: home,
       cliPath: nativeCliPath,
       environment: {

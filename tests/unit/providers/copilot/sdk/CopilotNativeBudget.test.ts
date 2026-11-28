@@ -3,7 +3,7 @@ import {
   NATIVE_OPERATION_TIMEOUT_MS,
 } from '@/providers/copilot/sdk/CopilotNativeBudget';
 
-import { createDeferred } from './FakeCopilotSdkRuntime';
+import { createDeferred } from './FakeCopilotSDKRuntime';
 
 /** Runs the body with fake timers, restoring real ones however it ends. */
 async function withFakeTimers(body: () => Promise<void>): Promise<void> {

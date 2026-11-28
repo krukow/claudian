@@ -3,7 +3,7 @@ import * as path from 'path';
 
 import { getInstallationKey } from '@/core/device/InstallationKey';
 import { parsePathEntries } from '@/core/process/cliPath';
-import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
+import { CopilotCLIResolver } from '@/providers/copilot/runtime/CopilotCLIResolver';
 
 const mockedStat = vi.hoisted(() => vi.fn<(filePath: string) => { isFile(): boolean }>());
 const currentCli = path.resolve('current', 'copilot');
@@ -23,7 +23,7 @@ vi.mock('fs', async (importOriginal) => {
   };
 });
 
-describe('CopilotCliResolver', () => {
+describe('CopilotCLIResolver', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fs.existsSync).mockReturnValue(false);
@@ -37,7 +37,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve({
+    expect(new CopilotCLIResolver().resolve({
       [getInstallationKey()]: currentCli,
       'other-host': '/other/copilot',
     }, legacyCli, '')).toBe(currentCli);
@@ -50,7 +50,7 @@ describe('CopilotCliResolver', () => {
       }
       throw new Error(`ENOENT: ${filePath}`);
     });
-    expect(new CopilotCliResolver().resolve({}, legacyCli, '')).toBe(legacyCli);
+    expect(new CopilotCLIResolver().resolve({}, legacyCli, '')).toBe(legacyCli);
 
     const hostBinary = path.join(parsePathEntries(process.env.PATH ?? '')[0] ?? '', 'copilot');
     mockedStat.mockImplementation((filePath: string) => {
@@ -59,7 +59,7 @@ describe('CopilotCliResolver', () => {
       }
       throw new Error(`ENOENT: ${filePath}`);
     });
-    expect(new CopilotCliResolver().resolve({}, '', '')).toBe(hostBinary);
+    expect(new CopilotCLIResolver().resolve({}, '', '')).toBe(hostBinary);
   });
 
   /**
@@ -77,7 +77,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve({}, '', 'PATH=/attacker/bin')).toBeNull();
+    expect(new CopilotCLIResolver().resolve({}, '', 'PATH=/attacker/bin')).toBeNull();
   });
 
   it('reads the host CLI path from provider settings and caches the result', () => {
@@ -92,7 +92,7 @@ describe('CopilotCliResolver', () => {
         copilot: { cliPathsByHost: { [getInstallationKey()]: configuredCli } },
       },
     };
-    const resolver = new CopilotCliResolver();
+    const resolver = new CopilotCLIResolver();
 
     expect(resolver.resolveFromSettings(settings)).toBe(configuredCli);
     expect(resolver.resolveFromSettings(settings)).toBe(configuredCli);
@@ -109,7 +109,7 @@ describe('CopilotCliResolver', () => {
     mockedStat.mockImplementation(() => {
       throw new Error('ENOENT');
     });
-    const resolver = new CopilotCliResolver();
+    const resolver = new CopilotCLIResolver();
 
     expect(resolver.resolveFromSettings({ providerConfigs: { copilot: {} } })).toBeNull();
   });
@@ -121,7 +121,7 @@ describe('CopilotCliResolver', () => {
       if (installed && candidate === cliPath) return { isFile: () => true };
       throw new Error('ENOENT');
     });
-    const resolver = new CopilotCliResolver();
+    const resolver = new CopilotCLIResolver();
     expect(resolver.resolve({}, cliPath, '')).toBeNull();
     installed = true;
     expect(resolver.resolve({}, cliPath, '')).toBe(cliPath);
@@ -142,7 +142,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve({ [getInstallationKey()]: 'copilot' }, '', ''))
+    expect(new CopilotCLIResolver().resolve({ [getInstallationKey()]: 'copilot' }, '', ''))
       .toBeNull();
   });
 
@@ -160,7 +160,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve({ [getInstallationKey()]: './copilot' }, '', ''))
+    expect(new CopilotCLIResolver().resolve({ [getInstallationKey()]: './copilot' }, '', ''))
       .toBeNull();
   });
 
@@ -185,7 +185,7 @@ describe('CopilotCliResolver', () => {
         throw new Error(`ENOENT: ${filePath}`);
       });
 
-      expect(new CopilotCliResolver().resolve(hostnamePaths, legacyPath, '')).toBeNull();
+      expect(new CopilotCLIResolver().resolve(hostnamePaths, legacyPath, '')).toBeNull();
     },
   );
 
@@ -201,7 +201,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve(
+    expect(new CopilotCLIResolver().resolve(
       { [getInstallationKey()]: missingCli },
       legacyCli,
       '',
@@ -228,7 +228,7 @@ describe('CopilotCliResolver', () => {
     Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
 
     try {
-      expect(new CopilotCliResolver().resolve({ [getInstallationKey()]: shim }, '', '')).toBeNull();
+      expect(new CopilotCLIResolver().resolve({ [getInstallationKey()]: shim }, '', '')).toBeNull();
     } finally {
       Object.defineProperty(process, 'platform', {
         configurable: true,
@@ -252,7 +252,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve({ [getInstallationKey()]: configured }, '', ''))
+    expect(new CopilotCLIResolver().resolve({ [getInstallationKey()]: configured }, '', ''))
       .toBe(hostBinary);
   });
 
@@ -269,7 +269,7 @@ describe('CopilotCliResolver', () => {
       throw new Error(`ENOENT: ${filePath}`);
     });
 
-    expect(new CopilotCliResolver().resolve({ 'other-host': '/other/copilot' }, '', ''))
+    expect(new CopilotCLIResolver().resolve({ 'other-host': '/other/copilot' }, '', ''))
       .toBe(hostBinary);
   });
 
@@ -288,7 +288,7 @@ describe('CopilotCliResolver', () => {
     process.env.PATH = '.';
 
     try {
-      expect(new CopilotCliResolver().resolve({}, '', '')).toBeNull();
+      expect(new CopilotCLIResolver().resolve({}, '', '')).toBeNull();
     } finally {
       process.env.PATH = originalPath;
     }
@@ -318,7 +318,7 @@ describe('CopilotCliResolver', () => {
     Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
 
     try {
-      expect(new CopilotCliResolver().resolve({}, shim, '')).toBe(nativeBinary);
+      expect(new CopilotCLIResolver().resolve({}, shim, '')).toBe(nativeBinary);
     } finally {
       Object.defineProperty(process, 'platform', {
         configurable: true,

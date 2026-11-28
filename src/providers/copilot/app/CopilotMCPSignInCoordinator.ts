@@ -8,7 +8,7 @@ import type { CopilotMcpServerReference, CopilotResourceSettings } from '../reso
 import { CopilotClientFactory } from '../sdk/CopilotClientFactory';
 import { copilotNativeSilenceError, settleNativeWithin } from '../sdk/CopilotNativeBudget';
 import { CopilotRuntimeError, describeError } from '../sdk/CopilotRuntimeError';
-import type { CopilotSdkRuntime, CopilotSdkSession } from '../sdk/CopilotSdkPort';
+import type { CopilotSDKRuntime, CopilotSdkSession } from '../sdk/CopilotSDKPort';
 
 export type CopilotMcpSignInState =
   | { readonly phase: 'idle' | 'starting' }
@@ -29,7 +29,7 @@ interface CopilotMcpSignInAttempt {
   failure?: { readonly error: unknown };
 }
 
-export class CopilotMcpSignInCoordinator {
+export class CopilotMCPSignInCoordinator {
   private readonly runtimeHost: ProviderRuntimeHost;
   private readonly factory: CopilotClientFactory;
   private readonly states = new Map<string, CopilotMcpSignInState>();
@@ -49,7 +49,7 @@ export class CopilotMcpSignInCoordinator {
 
   constructor(
     private readonly host: ProviderHost,
-    options: { readonly runtime?: CopilotSdkRuntime } = {},
+    options: { readonly runtime?: CopilotSDKRuntime } = {},
   ) {
     this.runtimeHost = host.getRuntimeHost('copilot');
     this.factory = new CopilotClientFactory(this.runtimeHost, options);

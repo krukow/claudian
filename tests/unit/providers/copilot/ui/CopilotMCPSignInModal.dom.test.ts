@@ -14,16 +14,16 @@ import { type App, Notice } from 'obsidian';
 
 import { getInstallationKey } from '@/core/device/InstallationKey';
 import type { ProviderExecutionLifecycleRegistry } from '@/core/execution/ProviderExecutionLifecycleRegistry';
-import { CopilotMcpSignInCoordinator } from '@/providers/copilot/app/CopilotMcpSignInCoordinator';
+import { CopilotMCPSignInCoordinator } from '@/providers/copilot/app/CopilotMCPSignInCoordinator';
 import { CopilotRuntimeError } from '@/providers/copilot/sdk/CopilotRuntimeError';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
-import { CopilotMcpSignInModal } from '@/providers/copilot/ui/CopilotMcpSignInModal';
+import { CopilotMCPSignInModal } from '@/providers/copilot/ui/CopilotMCPSignInModal';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 const checkAccessibility = configureAxe({ rules: { region: { enabled: false } } });
 let root = '';
-let service: CopilotMcpSignInCoordinator;
+let service: CopilotMCPSignInCoordinator;
 let app: App;
 let client: FakeCopilotSdkClient;
 let reference: { configPath: string; name: string };
@@ -64,8 +64,8 @@ beforeEach(async () => {
   const { host } = await createProviderHostFixture({ settings, overrides: { workingDirectory: root, getResolvedProviderCliPath: async () => '/usr/bin/copilot' } });
   registry = host.executionLifecycleRegistry;
   app = host.app;
-  service = new CopilotMcpSignInCoordinator(host, {
-    runtime: new FakeCopilotSdkRuntime(() => client),
+  service = new CopilotMCPSignInCoordinator(host, {
+    runtime: new FakeCopilotSDKRuntime(() => client),
   });
 });
 
@@ -83,7 +83,7 @@ afterEach(async () => {
 });
 
 it('shows a named browser handoff and reports success only after the server connects', async () => {
-  const modal = new CopilotMcpSignInModal(app, service, reference);
+  const modal = new CopilotMCPSignInModal(app, service, reference);
   modal.open();
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   const link = await waitFor(() => within(dialog).getByRole('link', { name: 'Continue on login.example.test' }));
@@ -106,7 +106,7 @@ it('shows a named browser handoff and reports success only after the server conn
 });
 
 it('cancels browser waiting and releases the temporary native session', async () => {
-  const modal = new CopilotMcpSignInModal(app, service, reference);
+  const modal = new CopilotMCPSignInModal(app, service, reference);
   modal.open();
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   await waitFor(() => within(dialog).getByRole('link'));
@@ -126,7 +126,7 @@ it('shows native failure and lets the user retry without enabling another server
       });
     },
   });
-  const modal = new CopilotMcpSignInModal(app, service, reference);
+  const modal = new CopilotMCPSignInModal(app, service, reference);
   modal.open();
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   const retry = await waitFor(() => within(dialog).getByRole('button', { name: 'Try again' }));
@@ -162,7 +162,7 @@ it.each([false, true])(
         if (cleanupFails) throw new Error(cleanupMessage);
       },
     });
-    const modal = new CopilotMcpSignInModal(app, service, reference);
+    const modal = new CopilotMCPSignInModal(app, service, reference);
     modal.open();
     const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
     const close = await waitFor(() => within(dialog).getByRole('button', { name: 'Close' }));
@@ -194,7 +194,7 @@ it('reopens browser sign-in after the cancelled modal finishes releasing its cli
     },
     stopBehavior: async () => { stopping.resolve(); await release.promise; },
   });
-  const first = new CopilotMcpSignInModal(app, service, reference);
+  const first = new CopilotMCPSignInModal(app, service, reference);
   first.open();
   const firstDialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   await waitFor(() => within(firstDialog).getByRole('link'));
@@ -205,7 +205,7 @@ it('reopens browser sign-in after the cancelled modal finishes releasing its cli
       session.mcpSignInBehavior = async () => ({ authorizationUrl: 'https://login.example.test/new-authorization' });
     },
   });
-  const reopened = new CopilotMcpSignInModal(app, service, reference);
+  const reopened = new CopilotMCPSignInModal(app, service, reference);
   reopened.open();
   release.resolve();
   try {
@@ -225,7 +225,7 @@ it('reports failed cancellation cleanup after the sign-in dialog has closed', as
     },
     stopBehavior: async () => { throw new Error('Native MCP shutdown failed.'); },
   });
-  const modal = new CopilotMcpSignInModal(app, service, reference);
+  const modal = new CopilotMCPSignInModal(app, service, reference);
   modal.open();
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
   await waitFor(() => within(dialog).getByRole('link'));
@@ -249,7 +249,7 @@ it.each([false, true])('keeps confirmed sign-in distinct from failed chat refres
     },
   });
   client = new FakeCopilotSdkClient();
-  const modal = new CopilotMcpSignInModal(app, service, reference);
+  const modal = new CopilotMCPSignInModal(app, service, reference);
   modal.open();
   await entered.promise;
   const dialog = within(document.body).getByRole('dialog', { name: 'Sign in to notes' });
@@ -287,7 +287,7 @@ it.each(['refresh', 'fence', 'cleanup'] as const)(
       },
     });
     expectedDisposalFailure = failureKind === 'cleanup' ? 'Old native cleanup failed.' : undefined;
-    const first = new CopilotMcpSignInModal(app, service, reference);
+    const first = new CopilotMCPSignInModal(app, service, reference);
     first.open();
     if (failureKind === 'fence') {
       await entered.promise;
@@ -305,7 +305,7 @@ it.each(['refresh', 'fence', 'cleanup'] as const)(
     unregister();
 
     client = new FakeCopilotSdkClient();
-    const second = new CopilotMcpSignInModal(app, service, reference);
+    const second = new CopilotMCPSignInModal(app, service, reference);
     second.open();
     const message = {
       refresh: 'Old runtime refresh failed.',

@@ -6,7 +6,7 @@ import { type CopilotDiscoveredModel, encodeCopilotModelId } from '../models';
 import { CopilotModelDiscoveryService } from '../runtime/CopilotModelDiscoveryService';
 import { CopilotClientFactory, type CopilotClientIdentity } from '../sdk/CopilotClientFactory';
 import { copilotConfigurationError, describeError } from '../sdk/CopilotRuntimeError';
-import type { CopilotSdkRuntime } from '../sdk/CopilotSdkPort';
+import type { CopilotSDKRuntime } from '../sdk/CopilotSDKPort';
 import { getCopilotProviderSettings, getEnabledCopilotModels, updateCopilotProviderSettings } from '../settings';
 
 export type CopilotConnectionState =
@@ -29,7 +29,7 @@ export interface CopilotConnectionOptions {
       onAuthorizationUrl?: (url: string) => void,
     ): Promise<void>;
   };
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 export class CopilotConnectionCoordinator {

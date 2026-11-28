@@ -26,7 +26,7 @@ import { copilotProviderRegistration } from '@/providers/copilot/registration';
 import { updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
 import { getCopilotProviderSettings, updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 const checkAccessibility = configureAxe({ rules: { region: { enabled: false } } });
 let workspace = '';
@@ -40,7 +40,7 @@ const accountModel = {
 
 async function renderSettingsTab(
   settingsOverrides: Record<string, unknown> = {},
-  runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({ models: [accountModel] })),
+  runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [accountModel] })),
 ) {
   const { host, settings } = await createProviderHostFixture({
     settings: settingsOverrides,
@@ -134,7 +134,7 @@ describe('Copilot settings tab', () => {
   it('shows discovery progress and announces empty and failed results without selecting a model', async () => {
     const gate = createDeferred();
     let fail = false;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatusBehavior: async () => {
         await gate.promise;
         if (fail) throw new Error('Account unavailable');
@@ -157,7 +157,7 @@ describe('Copilot settings tab', () => {
   it('closes an unfinished account connection with the settings view without enabling Copilot', async () => {
     const entered = createDeferred();
     const gate = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatusBehavior: async () => { entered.resolve(); await gate.promise; }, models: [accountModel],
     }));
     const { ui, settings, dispose } = await renderSettingsTab({}, runtime);
