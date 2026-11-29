@@ -1,10 +1,9 @@
-jest.mock('@/utils/date', () => ({
-  getTodayDate: () => 'Mocked Date',
-}));
+import { testDate } from '@test/helpers/testClock';
 
 import {
   buildInlineEditPrompt,
   getInlineEditSystemPrompt,
+  parseInlineEditResponse,
 } from '@/core/prompt/inlineEdit';
 
 describe('buildInlineEditPrompt', () => {
@@ -45,12 +44,20 @@ describe('buildInlineEditPrompt', () => {
 
 describe('getInlineEditSystemPrompt', () => {
   it('injects the current date and Vault absolute path into runtime context', () => {
-    const prompt = getInlineEditSystemPrompt('/vault');
+    vi.useFakeTimers({ now: testDate() });
+    try {
+      const prompt = getInlineEditSystemPrompt('/vault');
 
-    expect(prompt).toContain('## Runtime Context');
-    expect(prompt).toContain('Current date: Mocked Date.');
-    expect(prompt).toContain('Vault absolute path: /vault');
-    expect(prompt).toContain('current working directory is the Vault root');
+      expect(prompt).toContain('## Runtime Context');
+      const date = testDate();
+      const readable = date.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+      const iso = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+      expect(prompt).toContain(`Current date: ${readable} (${iso}).`);
+      expect(prompt).toContain('Vault absolute path: /vault');
+      expect(prompt).toContain('current working directory is the Vault root');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('uses provider-neutral read-only tool guidance with one path-resolution rule', () => {
@@ -72,6 +79,9 @@ describe('getInlineEditSystemPrompt', () => {
     expect(prompt).toContain('<insertion>inserted text</insertion>');
     expect(prompt).toContain('respond with plain text');
     expect(prompt).toContain('ask one concise, specific question');
+    // Nothing is applied until the user accepts, so a revision restates the whole result.
+    expect(prompt).toContain('return the complete revised result for that original selection or cursor position');
+    expect(prompt).toContain('your last proposal stays pending');
     expect(prompt).toContain('Inspect additional content only when needed');
     expect(prompt).not.toContain('## Thinking Process');
     expect(prompt).not.toContain('ABSOLUTE RULE');
@@ -91,5 +101,24 @@ describe('getInlineEditSystemPrompt', () => {
     expect(prompt.indexOf('## Editing Principles')).toBeLessThan(
       prompt.indexOf('## Output Contract'),
     );
+  });
+});
+
+
+describe('parseInlineEditResponse framing compatibility', () => {
+  it.each([
+    ['<replacement>new</replacement>', { success: true, editedText: 'new' }],
+    [' \n<insertion> new\n</insertion>\n ', { success: true, insertedText: ' new\n' }],
+    ['<replacement></replacement>', { success: true, editedText: '' }],
+    ['<insertion></insertion>', { success: true, insertedText: '' }],
+    ['<replacement>unclosed', { success: true, clarification: '<replacement>unclosed' }],
+    ['</replacement>', { success: true, clarification: '</replacement>' }],
+    ['Before <replacement>new</replacement> after', { success: true, editedText: 'new' }],
+    ['<insertion>first</insertion><insertion>second</insertion>', {
+      success: true, insertedText: 'first</insertion><insertion>second',
+    }],
+    ['   ', { success: false, error: 'Empty response' }],
+  ])('handles reply %j', (reply, expected) => {
+    expect(parseInlineEditResponse(reply as string)).toEqual(expected);
   });
 });

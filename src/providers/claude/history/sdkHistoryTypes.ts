@@ -1,3 +1,5 @@
+import type { SDKAssistantMessage } from '@anthropic-ai/claude-agent-sdk';
+
 import type { AsyncSubagentStatus, ChatMessage } from '../../../core/types';
 
 export interface SDKSessionReadResult {
@@ -8,17 +10,30 @@ export interface SDKSessionReadResult {
 
 /** Stored in session JSONL files. Based on Claude Agent SDK internal format. */
 export interface SDKNativeMessage {
-  type: 'user' | 'assistant' | 'system' | 'result' | 'file-history-snapshot' | 'queue-operation';
+  type: 'user' | 'assistant' | 'system' | 'result' | 'file-history-snapshot' | 'queue-operation' | 'attachment' | 'progress';
+  attachment?: {
+    type?: string;
+    prompt?: string | SDKNativeContentBlock[];
+    source_uuid?: string;
+    commandMode?: string;
+  };
   parentUuid?: string | null;
+  /** Set on `compact_boundary`, whose `parentUuid` restarts the chain, to the pre-compaction parent. */
+  logicalParentUuid?: string | null;
   sessionId?: string;
   uuid?: string;
   timestamp?: string;
   requestId?: string;
   message?: {
+    id?: string;
+    /** Persisted transcripts are untrusted; readers validate the count. */
+    usage?: { output_tokens?: unknown };
     role?: string;
     content?: string | SDKNativeContentBlock[];
     model?: string;
+    stop_reason?: SDKAssistantMessage['message']['stop_reason'];
   };
+  /** Includes transcript-only subtypes such as `turn_duration` that the SDK message types omit. */
   subtype?: string;
   durationMs?: number;
   duration_ms?: number;
@@ -27,6 +42,9 @@ export interface SDKNativeMessage {
   sourceToolAssistantUUID?: string;
   sourceToolUseID?: string;
   isMeta?: boolean;
+  /** Native turn of a user-type record (Claude Code 2.1.274+). */
+  promptId?: string;
+  isSidechain?: boolean;
   operation?: string;
   content?: string;
 }
@@ -57,6 +75,8 @@ export interface SDKSessionLoadResult {
 export interface AsyncSubagentResult {
   result: string;
   status: string;
+  /** The notice carried only a summary; the full report lives in the sidecar. */
+  summaryOnly: boolean;
 }
 
 export type ResolvedAsyncStatus = Exclude<AsyncSubagentStatus, 'pending'>;

@@ -3,15 +3,15 @@ import {
   NATIVE_OPERATION_TIMEOUT_MS,
 } from '@/providers/copilot/sdk/CopilotNativeBudget';
 
-import { createDeferred } from './FakeCopilotSdkRuntime';
+import { createDeferred } from './FakeCopilotSDKRuntime';
 
 /** Runs the body with fake timers, restoring real ones however it ends. */
 async function withFakeTimers(body: () => Promise<void>): Promise<void> {
-  jest.useFakeTimers();
+  vi.useFakeTimers();
   try {
     await body();
   } finally {
-    jest.useRealTimers();
+    vi.useRealTimers();
   }
 }
 
@@ -67,13 +67,13 @@ describe('acquireNativeWithin', () => {
         arriving.promise,
         async (value: string) => { released.push(value); },
       );
-      await jest.advanceTimersByTimeAsync(NATIVE_OPERATION_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(NATIVE_OPERATION_TIMEOUT_MS);
 
       expect(await settling).toEqual({ kind: 'timed-out' });
       expect(released).toEqual([]);
 
       arriving.resolve('client-1');
-      await jest.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(released).toEqual(['client-1']);
     });
@@ -84,12 +84,12 @@ describe('acquireNativeWithin', () => {
       await withFakeTimers(async () => {
         const arriving = createDeferred<string>();
         const settling = acquireNativeWithin(arriving.promise, async () => {});
-        await jest.advanceTimersByTimeAsync(NATIVE_OPERATION_TIMEOUT_MS);
+        await vi.advanceTimersByTimeAsync(NATIVE_OPERATION_TIMEOUT_MS);
 
         expect(await settling).toEqual({ kind: 'timed-out' });
 
         arriving.reject(new Error('the CLI gave up on the acquisition'));
-        await jest.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(0);
       });
     });
   });
@@ -105,12 +105,12 @@ describe('acquireNativeWithin', () => {
         const settling = acquireNativeWithin(arriving.promise, async () => {
           throw new Error('the late release failed too');
         });
-        await jest.advanceTimersByTimeAsync(NATIVE_OPERATION_TIMEOUT_MS);
+        await vi.advanceTimersByTimeAsync(NATIVE_OPERATION_TIMEOUT_MS);
 
         expect(await settling).toEqual({ kind: 'timed-out' });
 
         arriving.resolve('client-1');
-        await jest.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(0);
       });
     });
   });
@@ -119,12 +119,12 @@ describe('acquireNativeWithin', () => {
     await withFakeTimers(async () => {
       const arriving = createDeferred<{ isAuthenticated: boolean }>();
       const settling = acquireNativeWithin(arriving.promise);
-      await jest.advanceTimersByTimeAsync(NATIVE_OPERATION_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(NATIVE_OPERATION_TIMEOUT_MS);
 
       expect(await settling).toEqual({ kind: 'timed-out' });
 
       arriving.resolve({ isAuthenticated: true });
-      await jest.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
     });
   });
 });

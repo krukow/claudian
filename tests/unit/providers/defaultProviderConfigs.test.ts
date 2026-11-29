@@ -7,7 +7,7 @@ describe('getBuiltInProviderDefaultConfigs', () => {
 
     expect(first).toHaveProperty('claude');
     expect(first).toHaveProperty('codex');
-    expect(first).toHaveProperty('copilot');
+    expect(first.copilot?.enabled).toBe(false);
     expect(first).toHaveProperty('grok');
     expect(first).toHaveProperty('opencode');
     expect(first).toHaveProperty('pi');

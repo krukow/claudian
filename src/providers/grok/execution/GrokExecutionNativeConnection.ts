@@ -1,9 +1,10 @@
 import {
-  AcpClientConnection,
-  AcpJsonRpcTransport,
-  AcpSubprocess,
-  normalizeAcpAvailableCommands,
-} from '../../acp';
+  type ACPClientConnection,
+  type ACPJSONRPCTransport,
+  ACPNativeProcess,
+} from '@/providers/acp';
+
+import { normalizeGrokCommands } from '../normalization/grokCommandNormalization';
 import {
   requestGrokInterjection,
   requestGrokRewind,
@@ -39,37 +40,29 @@ const GROK_MODEL_UPDATE_NOTIFICATION_METHODS = [
 
 export class GrokExecutionNativeConnectionImpl
 implements GrokExecutionNativeConnection {
-  private readonly connection: AcpClientConnection;
+  private readonly native: ACPNativeProcess;
   private readonly listeners = new Set<Parameters<GrokExecutionNativeConnection['onNotification']>[0]>();
+  private readonly interjectionListeners = new Set<Parameters<NonNullable<GrokExecutionNativeConnection['onInterjection']>>[0]>();
   private readonly modeListeners = new Set<(mode: 'normal' | 'yolo') => void>();
   private readonly modelListeners = new Set<
     Parameters<NonNullable<GrokExecutionNativeConnection['onModelsChanged']>>[0]
   >();
-  private readonly process: AcpSubprocess;
-  private readonly transport: AcpJsonRpcTransport;
   private readonly unsubscribers: Array<() => void> = [];
 
   constructor(options: GrokExecutionNativeCreateOptions) {
-    this.process = new AcpSubprocess({
-      args: ['agent', '--no-leader', 'stdio'],
-      command: options.command,
-      cwd: options.cwd,
-      env: options.env,
-    });
-    this.process.start();
-    this.transport = new AcpJsonRpcTransport({
-      input: this.process.stdout,
-      onClose: listener => this.process.onClose(listener),
-      output: this.process.stdin,
-    });
-    this.connection = new AcpClientConnection({
-      clientInfo: { name: 'claudian', version: options.version },
+    this.native = new ACPNativeProcess({
+      launch: {
+        args: options.args ?? ['agent', '--no-leader', 'stdio'],
+        windowsVerbatimArguments: options.windowsVerbatimArguments,
+        command: options.command,
+        cwd: options.cwd,
+        env: options.env,
+      },
+      version: options.version,
       delegate: {
         onSessionNotification: notification => this.notify(notification, 'standard'),
         requestPermission: request => options.requestPermission(request),
       },
-      methodOverrides: { cancel: 'session/cancel' },
-      transport: this.transport,
     });
     for (const method of [
       ...GROK_SESSION_UPDATE_NOTIFICATION_METHODS,
@@ -80,11 +73,29 @@ implements GrokExecutionNativeConnection {
         if (notification) this.notify(notification, 'extension');
       }));
     }
+    for (const method of ['x.ai/session/interjection', '_x.ai/session/interjection']) {
+      this.unsubscribers.push(this.transport.onNotification(method, params => {
+        if (!isRecord(params) || typeof params.sessionId !== 'string') return;
+        const notification = {
+          sessionId: params.sessionId,
+          ...(typeof params.interjectionId === 'string' ? { interjectionId: params.interjectionId } : {}),
+        };
+        for (const listener of this.interjectionListeners) listener(notification);
+      }));
+    }
     for (const method of GROK_EXTENSION_REQUEST_METHODS) {
       this.unsubscribers.push(this.transport.onRequest(
         method,
         params => options.requestExtension(method, params),
       ));
+    }
+    for (const method of ['x.ai/hooks/run', '_x.ai/hooks/run']) {
+      // This client registers only plan-mode hooks. Always return a denial:
+      // Grok fails open on callback errors, even during cancellation.
+      this.unsubscribers.push(this.transport.onRequest(method, () => ({
+        decision: 'deny',
+        systemMessage: 'Plan mode is unavailable in Claudian. Continue in normal mode.',
+      })));
     }
     for (const method of GROK_EXTENSION_NOTIFICATION_METHODS) {
       this.unsubscribers.push(this.transport.onNotification(method, params => {
@@ -106,8 +117,16 @@ implements GrokExecutionNativeConnection {
     this.connection.cancel({ sessionId });
   }
 
+  private get connection(): ACPClientConnection {
+    return this.native.client;
+  }
+
+  private get transport(): ACPJSONRPCTransport {
+    return this.native.transport;
+  }
+
   flush(): Promise<void> {
-    return this.transport.flush();
+    return this.native.flush();
   }
 
   fork: NonNullable<GrokExecutionNativeConnection['fork']> = request => (
@@ -115,11 +134,26 @@ implements GrokExecutionNativeConnection {
   );
 
   async initialize(): Promise<void> {
-    await this.connection.initialize();
+    const response = await this.connection.initialize();
+    const meta = isRecord(response.agentCapabilities) ? response.agentCapabilities._meta : undefined;
+    const hooks = isRecord(meta) ? meta['x.ai/hooks'] : undefined;
+    if (
+      !isRecord(hooks)
+      || !Array.isArray(hooks.blockingEvents)
+      || !hooks.blockingEvents.includes('pre_tool_use')
+      || !Array.isArray(hooks.decisions)
+      || !hooks.decisions.includes('deny')
+    ) {
+      throw new Error('Grok Build does not support blocking tool hooks. Update Grok Build to the latest version.');
+    }
   }
 
   isAlive(): boolean {
-    return this.process.isAlive();
+    return this.native.isAlive();
+  }
+
+  onClose(listener: (error?: Error) => void): () => void {
+    return this.native.onClose(listener);
   }
 
   interject(
@@ -130,7 +164,7 @@ implements GrokExecutionNativeConnection {
   }
 
   loadSession: GrokExecutionNativeConnection['loadSession'] = request => (
-    this.connection.loadSession(request)
+    this.connection.loadSession({ ...request, _meta: withPlanModeHooks(request._meta) })
   );
 
   async listCommands(
@@ -143,13 +177,13 @@ implements GrokExecutionNativeConnection {
       { signal, timeoutMs: 5_000 },
     );
     if (!Array.isArray(response.commands)) {
-      throw new Error('Grok returned malformed command metadata.');
+      throw new Error('Grok Build returned malformed command metadata.');
     }
-    return normalizeAcpAvailableCommands(response.commands);
+    return normalizeGrokCommands(response.commands);
   }
 
   newSession: GrokExecutionNativeConnection['newSession'] = request => (
-    this.connection.newSession(request)
+    this.connection.newSession({ ...request, _meta: withPlanModeHooks(request._meta) })
   );
 
   onNotification(
@@ -157,6 +191,11 @@ implements GrokExecutionNativeConnection {
   ): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  onInterjection(listener: Parameters<NonNullable<GrokExecutionNativeConnection['onInterjection']>>[0]): () => void {
+    this.interjectionListeners.add(listener);
+    return () => { this.interjectionListeners.delete(listener); };
   }
 
   onModeChanged(listener: (mode: 'normal' | 'yolo') => void): () => void {
@@ -187,14 +226,14 @@ implements GrokExecutionNativeConnection {
     this.connection.setModel(request)
   );
 
-  async shutdown(): Promise<void> {
-    while (this.unsubscribers.length > 0) this.unsubscribers.pop()?.();
-    this.listeners.clear();
-    this.modeListeners.clear();
-    this.modelListeners.clear();
-    this.connection.dispose();
-    this.transport.dispose();
-    await this.process.shutdown();
+  shutdown(): Promise<void> {
+    return this.native.shutdown(() => {
+      while (this.unsubscribers.length > 0) this.unsubscribers.pop()?.();
+      this.listeners.clear();
+      this.modeListeners.clear();
+      this.interjectionListeners.clear();
+      this.modelListeners.clear();
+    });
   }
 
   private notify(
@@ -203,6 +242,18 @@ implements GrokExecutionNativeConnection {
   ): void {
     for (const listener of this.listeners) listener(notification, source);
   }
+}
+
+function withPlanModeHooks(meta: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  return {
+    ...meta,
+    'x.ai/hooks': {
+      PreToolUse: [{
+        matcher: '^(enter_plan_mode|exit_plan_mode)$',
+        hookCallbackIds: ['claudian-block-plan'],
+      }],
+    },
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

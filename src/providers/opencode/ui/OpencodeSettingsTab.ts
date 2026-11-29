@@ -1,324 +1,189 @@
 import * as fs from 'fs';
-import { Setting } from 'obsidian';
 
+import { normalizeConfiguredCLIPath } from '@/core/process/cliPath';
+import { resolveExecutionTargetAsync } from '@/core/process/execution-target/ExecutionTargetResolver';
+import { probeTargetCLIInstallation } from '@/core/providers/cli/TargetCLIInstallationProbe';
+import { getRuntimeEnvironmentText } from '@/core/providers/providerEnvironment';
+import type { ProviderCLIResolver } from '@/core/providers/types';
+import { OPENCODE_PROVIDER_ICON } from '@/shared/icons';
+import { AccessibleSetting } from '@/shared/settings/AccessibleSetting';
+import { renderCLIInstallationSetting } from '@/shared/settings/CLIInstallationSetting';
+import { renderExecutionTargetSettings, validateExecutionTargetCLIPath } from '@/shared/settings/ExecutionTargetSettings';
+
+import type { ProviderModelCatalog } from '../../../core/providers/models/ProviderModelCatalog';
 import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
 import type {
-  ProviderSettingsTabRenderer,
-  ProviderSettingsTabRendererContext,
+  ProviderSettingsTabRenderer
 } from '../../../core/providers/types';
 import { t } from '../../../i18n/i18n';
 import { renderEnvironmentSettingsSection } from '../../../shared/settings/EnvironmentSettingsSection';
-import { renderHostnameCliPathSetting } from '../../../shared/settings/HostnameCliPathSetting';
-import { renderNativeMcpSettingsSection } from '../../../shared/settings/NativeMcpSettingsSection';
-import { renderProviderEnablementSetting } from '../../../shared/settings/ProviderEnablementSetting';
+import type { ProviderEnablementSettingOptions } from '../../../shared/settings/ProviderEnablementSetting';
 import {
   renderLastEnabledProviderWarning,
   renderProviderModelEnablementWarning,
 } from '../../../shared/settings/ProviderModelEnablementWarning';
-import {
-  type ProviderModelPickerModel,
-  type ProviderModelPickerState,
-  renderProviderModelPicker,
-} from '../../../shared/settings/ProviderModelPicker';
-import { getHostnameKey } from '../../../utils/env';
-import { normalizeConfiguredCliPath } from '../../../utils/path';
-import { maybeGetOpencodeWorkspaceServices } from '../app/OpencodeWorkspaceServices';
-import { clearOpencodeDiscoveryState } from '../discoveryState';
-import { sameStringList } from '../internal/compareCollections';
-import { OpencodeMetadataService } from '../metadata/OpencodeMetadataService';
-import {
-  buildOpencodeBaseModels,
-  encodeOpencodeModelId,
-  type OpencodeDiscoveredModel,
-  splitOpencodeModelLabel,
-} from '../models';
+import { renderProviderModelsSection } from '../../../shared/settings/ProviderModelsSection';
+import type { OpencodeMetadataService } from '../metadata/OpencodeMetadataService';
+import { resolveOpencodeWSLCLIPath } from '../runtime/opencodeCLIReference';
+import { getOpencodeWSLForwardedEnvironment, opencodeEnvironment } from '../runtime/OpencodeExecutionTarget';
+import { buildOpencodeRuntimeEnv } from '../runtime/OpencodeRuntimeEnvironment';
 import {
   getOpencodeProviderSettings,
-  normalizeOpencodeVisibleModels,
-  OPENCODE_DEFAULT_ENVIRONMENT_VARIABLES,
-  updateOpencodeProviderSettings,
+  updateOpencodeProviderSettings
 } from '../settings';
-import { OpencodeAgentSettings } from './OpencodeAgentSettings';
+import { renderOpencodeMigrationNotice } from './OpencodeMigrationNotice';
 
-export const opencodeSettingsTabRenderer: ProviderSettingsTabRenderer = {
-  render(container, context) {
-    const opencodeWorkspace = maybeGetOpencodeWorkspaceServices();
-    const settingsBag = context.plugin.settings as unknown as Record<string, unknown>;
-    const hostnameKey = getHostnameKey();
+export function createOpencodeSettingsTabRenderer(
+  opencodeWorkspace: { cliResolver: Pick<ProviderCLIResolver, 'reset'>; metadataService: Pick<OpencodeMetadataService, 'loadCatalog' | 'warmModelMetadata'>; modelCatalog: ProviderModelCatalog; },
+): ProviderSettingsTabRenderer {
+  return {
+    render(container, context) {
+      const settingsBag = context.plugin.settings as unknown as Record<string, unknown>;
+      const hostnameKey = context.plugin.storage.installationKey;
 
-    new Setting(container).setName('Setup').setHeading();
+      const enablement: Omit<ProviderEnablementSettingOptions, 'container' | 'description'> = {
+        getValue: () => getOpencodeProviderSettings(settingsBag).enabled,
+        name: t('settings.providerEnablement.name', { provider: 'OpenCode' }),
+        onChange: async (value) => {
+          if (!ProviderSettingsCoordinator.canApplyProviderEnablement(
+            settingsBag,
+            'opencode',
+            value,
+          )) {
+            lastProviderWarning.showFor();
+            return;
+          }
 
-    renderProviderEnablementSetting({
-      container,
-      description: t('settings.providerEnablement.desc', { provider: 'OpenCode' }),
-      getValue: () => getOpencodeProviderSettings(settingsBag).enabled,
-      name: t('settings.providerEnablement.name', { provider: 'OpenCode' }),
-      onChange: async (value) => {
-        if (!ProviderSettingsCoordinator.canApplyProviderEnablement(
-          settingsBag,
-          'opencode',
-          value,
-        )) {
-          lastProviderWarning.showFor();
-          return;
-        }
-
-        let accepted = true;
-        await context.plugin.runProviderExecutionTransition(['opencode'], async () => {
-          await context.plugin.mutateSettings((settings) => {
-            accepted = ProviderSettingsCoordinator.applyProviderEnablement(
-              settings,
-              'opencode',
-              value,
-            );
-          });
-        });
-        if (accepted) {
-          lastProviderWarning.hide();
-        } else {
-          lastProviderWarning.showFor();
-        }
-        modelWarning.context.notifyProviderModelOptionsChanged('opencode');
-      },
-    });
-
-    const lastProviderWarning = renderLastEnabledProviderWarning(container);
-
-    const modelWarning = renderProviderModelEnablementWarning(container, context, {
-      getHasEnabledModels: () => getOpencodeProviderSettings(settingsBag).visibleModels.length > 0,
-      getIsEnabled: () => getOpencodeProviderSettings(settingsBag).enabled,
-      providerId: 'opencode',
-      providerName: 'OpenCode',
-    });
-
-    renderHostnameCliPathSetting({
-      container,
-      description: 'Optional absolute path to the OpenCode CLI for this computer. Leave empty to use `opencode` from PATH.',
-      getValue: () => getOpencodeProviderSettings(settingsBag).cliPathsByHost[hostnameKey] || '',
-      name: 'CLI path',
-      onChange: async (value) => {
-        const cliPathsByHost = {
-          ...getOpencodeProviderSettings(settingsBag).cliPathsByHost,
-        };
-        if (value) {
-          cliPathsByHost[hostnameKey] = value;
-        } else {
-          delete cliPathsByHost[hostnameKey];
-        }
-
-        await context.plugin.applyProviderRuntimeSettings(
-          ['opencode'],
-          (settings) => {
-            updateOpencodeProviderSettings(settings, { cliPathsByHost });
-            clearOpencodeDiscoveryState(settings);
-          },
-          () => opencodeWorkspace?.cliResolver?.reset(),
-        );
-      },
-      placeholder: process.platform === 'win32'
-        ? 'C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.cmd'
-        : '/usr/local/bin/opencode',
-      validate: validateCliPath,
-    });
-
-    new Setting(container).setName('Models').setHeading();
-    renderOpencodeModelPicker(container, modelWarning.context, settingsBag);
-
-    new Setting(container).setName(t('settings.agentSkills.sectionTitle')).setHeading();
-    context.renderAgentSkillSettings(container, 'opencode');
-
-    new Setting(container).setName('Commands').setHeading();
-    context.renderHiddenProviderCommandSetting(container, 'opencode', {
-      name: 'Hidden Commands and Skills',
-      desc: 'Hide specific OpenCode commands and skills from the dropdown. Enter names without the leading slash, one per line.',
-      placeholder: 'compact\nreview\nfix',
-    });
-
-    if (opencodeWorkspace?.agentStorage) {
-      new Setting(container).setName('Subagents').setHeading();
-
-      const subagentsDesc = container.createDiv({ cls: 'claudian-sp-settings-desc' });
-      subagentsDesc.createEl('p', {
-        cls: 'setting-item-description',
-        text: 'Manage vault-level OpenCode subagents from .opencode/agent/ and legacy .opencode/agents/. New entries are saved as subagent-only files and appear in the @mention menu.',
-      });
-
-      const subagentsContainer = container.createDiv({ cls: 'claudian-slash-commands-container' });
-      new OpencodeAgentSettings(
-        subagentsContainer,
-        opencodeWorkspace.agentStorage,
-        context.plugin.app,
-        async () => {
+          let accepted = true;
           await context.plugin.runProviderExecutionTransition(['opencode'], async () => {
-            await opencodeWorkspace.refreshAgentMentions?.();
+            await context.plugin.mutateSettings((settings) => {
+              accepted = ProviderSettingsCoordinator.applyProviderEnablement(
+                settings,
+                'opencode',
+                value,
+              );
+            });
           });
+          if (accepted) {
+            lastProviderWarning.hide();
+          } else {
+            lastProviderWarning.showFor();
+          }
+          modelWarning.context.notifyProviderModelOptionsChanged('opencode');
         },
+      };
+
+      const installationContainer = container.createDiv();
+      const updateMigrationNotice = renderOpencodeMigrationNotice(container);
+      const lastProviderWarning = renderLastEnabledProviderWarning(container);
+
+      const modelWarning = renderProviderModelEnablementWarning(container, context, {
+        getHasEnabledModels: () => getOpencodeProviderSettings(settingsBag).visibleModels.length > 0,
+        getIsEnabled: () => getOpencodeProviderSettings(settingsBag).enabled,
+        providerId: 'opencode',
+        providerName: 'OpenCode',
+      });
+
+      const cliPathControl = renderCLIInstallationSetting({
+        cliName: 'OpenCode',
+        icon: OPENCODE_PROVIDER_ICON,
+        inspect: async () => {
+          const settings = context.plugin.settings as unknown as Record<string, unknown>;
+          const config = getOpencodeProviderSettings(settings);
+          const hostCwd = context.plugin.workingDirectory ?? process.cwd();
+          const target = await resolveExecutionTargetAsync({ settings: config, hostVaultPath: hostCwd });
+          const command = target.method === 'wsl' ? resolveOpencodeWSLCLIPath(config) : await context.plugin.getResolvedProviderCliPath('opencode');
+          const environmentText = getRuntimeEnvironmentText(settings, 'opencode');
+          const env = opencodeEnvironment(buildOpencodeRuntimeEnv(environmentText, command ?? '', undefined, undefined, target));
+          const installation = await probeTargetCLIInstallation({
+            target, hostCwd, command,
+            forwardEnvironment: getOpencodeWSLForwardedEnvironment(env, environmentText),
+            configuredPath: config.cliPathsByHost[hostnameKey] || config.cliPath,
+            args: ['--version'],
+            env,
+          });
+          updateMigrationNotice(installation.version);
+          return installation;
+        },
+        container: installationContainer,
+        enablement,
+        getValue: () => {
+          const config = getOpencodeProviderSettings(settingsBag);
+          return config.cliPathsByHost[hostnameKey] || config.cliPath;
+        },
+        name: t('settings.cliPath.genericName'),
+        onChange: async (value) => {
+          const cliPathsByHost = {
+            ...getOpencodeProviderSettings(settingsBag).cliPathsByHost,
+          };
+          if (value) {
+            cliPathsByHost[hostnameKey] = value;
+          } else {
+            delete cliPathsByHost[hostnameKey];
+          }
+
+          await context.plugin.applyProviderRuntimeSettings(
+            ['opencode'],
+            (settings) => {
+              updateOpencodeProviderSettings(settings, { cliPathsByHost });
+            },
+            () => opencodeWorkspace?.cliResolver?.reset(),
+          );
+        },
+        placeholder: process.platform === 'win32' && getOpencodeProviderSettings(settingsBag).installationMethod === 'wsl' ? 'opencode' : process.platform === 'win32'
+          ? 'C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.cmd'
+          : '/usr/local/bin/opencode',
+        validate: value => process.platform === 'win32' && getOpencodeProviderSettings(settingsBag).installationMethod === 'wsl'
+          ? validateExecutionTargetCLIPath(value, getOpencodeProviderSettings(settingsBag)) : validateCLIPath(value),
+      });
+
+      renderExecutionTargetSettings({
+        container, providerName: 'OpenCode',
+        getValue: () => getOpencodeProviderSettings(settingsBag),
+        onChange: async updates => {
+          await context.plugin.applyProviderRuntimeSettings(['opencode'],
+            settings => { updateOpencodeProviderSettings(settings, updates); },
+            () => opencodeWorkspace.cliResolver.reset());
+        },
+        onRefresh: () => {
+          cliPathControl.setPlaceholder(getOpencodeProviderSettings(settingsBag).installationMethod === 'wsl' ? 'opencode' : 'C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.cmd');
+          cliPathControl.revalidate();
+          void cliPathControl.refresh();
+        },
+      });
+
+      new AccessibleSetting(container).setName('Models').setHeading();
+      const modelPicker = renderProviderModelsSection(
+        container, 'opencode', 'OpenCode', opencodeWorkspace.modelCatalog, () => modelWarning.refresh(),
+        t('settings.opencode.emptyModels'),
       );
-    }
 
-    renderNativeMcpSettingsSection(container, {
-      descriptionAfterCommand: ' and they will be available in Claudian. ',
-      descriptionBeforeCommand: 'OpenCode manages MCP servers through its own CLI. Configure them with ',
-      documentationLabel: 'Learn more',
-      documentationUrl: 'https://opencode.ai/docs/mcp-servers/',
-      heading: t('settings.mcpServers.name'),
-      setupCommand: 'opencode mcp add',
-    });
-
-    renderEnvironmentSettingsSection({
-      container,
-      plugin: context.plugin,
-      scope: 'provider:opencode',
-      heading: 'Environment',
-      name: 'Environment Variables',
-      desc: 'Extra environment variables passed to OpenCode. `OPENCODE_ENABLE_EXA=1` is enabled by default.',
-      placeholder: `${OPENCODE_DEFAULT_ENVIRONMENT_VARIABLES}\nOPENCODE_DB=/path/to/opencode.db`,
-      renderCustomContextLimits: (target) => context.renderCustomContextLimits(target, 'opencode'),
-    });
-  },
-};
-
-function renderOpencodeModelPicker(
-  container: HTMLElement,
-  context: ProviderSettingsTabRendererContext,
-  settingsBag: Record<string, unknown>,
-): void {
-  const getState = (): ProviderModelPickerState => {
-    const current = getOpencodeProviderSettings(settingsBag);
-    return {
-      aliases: current.modelAliases,
-      discoveredCount: current.discoveredModels.length,
-      models: buildOpencodePickerModels(current.discoveredModels, current.visibleModels),
-      selectedIds: current.visibleModels,
-    };
-  };
-
-  const warmModelMetadata = async (rawId: string): Promise<void> => {
-    const workspaceService = maybeGetOpencodeWorkspaceServices()?.metadataService;
-    const metadataService = workspaceService
-      ?? new OpencodeMetadataService(context.plugin);
-    try {
-      if (
-        await metadataService.warmModelMetadata(encodeOpencodeModelId(rawId))
-      ) {
-        context.notifyProviderModelOptionsChanged('opencode');
-      }
-    } catch {
-      // Metadata warmup is opportunistic; the first chat turn can still discover it.
-    } finally {
-      if (!workspaceService) await metadataService.dispose();
-    }
-  };
-
-  renderProviderModelPicker({
-    container,
-    emptyCatalogText: 'Start OpenCode once to load its model catalog. Claudian will then let you pick visible models.',
-    failedCatalogText: 'Could not load the OpenCode model catalog. Check the CLI path and login state, then try again.',
-    getState,
-    async loadCatalog() {
-      const workspaceService = maybeGetOpencodeWorkspaceServices()?.metadataService;
-      const metadataService = workspaceService
-        ?? new OpencodeMetadataService(context.plugin);
-      try {
-        const loaded = await metadataService.loadCatalog();
-        const discoveredCount = getOpencodeProviderSettings(settingsBag).discoveredModels.length;
-        if (!loaded) {
-          return 'failed';
-        }
-        if (discoveredCount > 0) {
-          context.notifyProviderModelOptionsChanged('opencode');
-          return 'loaded';
-        }
-        return 'empty';
-      } catch {
-        return 'failed';
-      } finally {
-        if (!workspaceService) await metadataService.dispose();
-      }
-    },
-    loadCatalogOnRender: true,
-    loadingCatalogText: 'Loading OpenCode model catalog...',
-    modifier: 'opencode',
-    async onAliasesChange(modelAliases) {
-      await context.plugin.mutateSettings((settings) => {
-        updateOpencodeProviderSettings(settings, { modelAliases });
+      renderEnvironmentSettingsSection({
+        container,
+        plugin: context.plugin,
+        scope: 'provider:opencode',
+        heading: t('settings.environment'),
+        name: t('settings.opencode.environment.name'),
+        desc: t('settings.opencode.environment.desc'),
+        placeholder: 'OPENCODE_DB=/path/to/opencode.db',
       });
-      context.notifyProviderModelOptionsChanged('opencode');
+      return modelPicker;
     },
-    onModelSelected: async (model) => warmModelMetadata(model.id),
-    async onSelectedIdsChange(visibleModels) {
-      const current = getOpencodeProviderSettings(settingsBag);
-      const normalized = normalizeOpencodeVisibleModels(visibleModels, current.discoveredModels);
-      if (sameStringList(current.visibleModels, normalized)) {
-        return;
-      }
-
-      await context.plugin.mutateSettings((settings) => {
-        updateOpencodeProviderSettings(settings, { visibleModels: normalized });
-      });
-      context.notifyProviderModelOptionsChanged('opencode');
-    },
-    providerName: 'OpenCode',
-  });
+  };
 }
 
-function validateCliPath(value: string): string | null {
+function validateCLIPath(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed) {
     return null;
   }
 
-  const expandedPath = normalizeConfiguredCliPath(trimmed);
+  const expandedPath = normalizeConfiguredCLIPath(trimmed);
   if (!fs.existsSync(expandedPath)) {
-    return 'Path does not exist';
+    return t('settings.cliPath.validation.notExist');
   }
   if (!fs.statSync(expandedPath).isFile()) {
-    return 'Path must point to a file';
+    return t('settings.cliPath.validation.notFile');
   }
   return null;
-}
-
-function buildOpencodePickerModels(
-  discoveredModels: OpencodeDiscoveredModel[],
-  visibleModels: string[],
-): ProviderModelPickerModel[] {
-  const models: ProviderModelPickerModel[] = [];
-  const discoveredIds = new Set<string>();
-
-  for (const model of buildOpencodeBaseModels(discoveredModels)) {
-    const { modelLabel, providerLabel } = splitOpencodeModelLabel(model.label || model.rawId);
-    discoveredIds.add(model.rawId);
-    models.push({
-      description: model.description ?? '',
-      id: model.rawId,
-      isAvailable: true,
-      name: modelLabel,
-      providerKey: providerLabel.toLowerCase(),
-      providerLabel,
-    });
-  }
-
-  for (const rawId of visibleModels) {
-    if (discoveredIds.has(rawId)) {
-      continue;
-    }
-
-    const { modelLabel, providerLabel } = splitOpencodeModelLabel(rawId);
-    models.push({
-      id: rawId,
-      isAvailable: false,
-      name: modelLabel,
-      providerKey: providerLabel.toLowerCase(),
-      providerLabel,
-      unavailableMessage: 'Not currently reported by OpenCode',
-    });
-  }
-
-  return models.sort((left, right) => {
-    const providerCmp = (left.providerLabel ?? '').localeCompare(right.providerLabel ?? '');
-    if (providerCmp !== 0) {
-      return providerCmp;
-    }
-    return left.name.localeCompare(right.name);
-  });
 }

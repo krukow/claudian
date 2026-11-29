@@ -1,8 +1,12 @@
+import '@/providers';
+
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { ProviderExecutionLifecycleRegistry } from '@/core/execution/ProviderExecutionLifecycleRegistry';
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
+
+import { getInstallationKey } from '@/core/device/InstallationKey';
 import type { ProviderHost } from '@/core/providers/ProviderHost';
 import type { ProviderCommandLoaderContext } from '@/core/providers/types';
 import { CopilotCommandLoader } from '@/providers/copilot/app/CopilotCommandLoader';
@@ -11,20 +15,19 @@ import { createCopilotWorkspaceServices } from '@/providers/copilot/app/CopilotW
 import { updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
 import { discoverCopilotResources } from '@/providers/copilot/resources/CopilotResourceInventory';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
-import { getHostnameKey } from '@/utils/env';
 
 import {
   createDeferred,
   FakeCopilotSdkClient,
-  FakeCopilotSdkRuntime,
-} from '../sdk/FakeCopilotSdkRuntime';
+  FakeCopilotSDKRuntime,
+} from '../sdk/FakeCopilotSDKRuntime';
 
 const VAULT_PATH = '/vault';
 
 let skillRoot = '';
 
-jest.mock('node:os', () => ({
-  ...jest.requireActual<typeof os>('node:os'),
+vi.mock(import('node:os'), async importOriginal => ({
+  ...await importOriginal(),
   homedir: () => path.join(skillRoot, 'home'),
 }));
 
@@ -43,7 +46,7 @@ async function writeSkill(name: string): Promise<string> {
   return skillPath;
 }
 
-function createHost(selectedSkillPaths: string[] = [], vaultDirectory = VAULT_PATH): ProviderHost {
+async function createHost(selectedSkillPaths: string[] = [], vaultDirectory = VAULT_PATH): Promise<ProviderHost> {
   const settings: Record<string, unknown> = {};
   updateCopilotProviderSettings(settings, {
     discoveredModels: [{
@@ -56,7 +59,7 @@ function createHost(selectedSkillPaths: string[] = [], vaultDirectory = VAULT_PA
     }],
     enabled: true,
     resourcesByHost: {
-      [getHostnameKey()]: {
+      [getInstallationKey()]: {
         additionalMcpConfigPaths: [],
         additionalSkillRoots: [],
         rememberMcpSignIns: true,
@@ -67,19 +70,17 @@ function createHost(selectedSkillPaths: string[] = [], vaultDirectory = VAULT_PA
     visibleModels: ['gpt-5'],
   });
 
-  return {
-    app: { vault: { adapter: { basePath: vaultDirectory } } },
-    executionLifecycleRegistry: new ProviderExecutionLifecycleRegistry(),
+  const { host } = await createProviderHostFixture({ settings, overrides: {
+    workingDirectory: vaultDirectory,
     getResolvedProviderCliPath: async () => '/usr/local/bin/copilot',
-    settings,
-  } as unknown as ProviderHost;
+  } });
+  return host;
 }
 
 function loaderContext(): ProviderCommandLoaderContext {
   return {
     allowIsolatedMetadataCreation: true,
     conversation: null,
-    externalContextPaths: [],
     plugin: {} as ProviderHost,
   };
 }
@@ -87,13 +88,13 @@ function loaderContext(): ProviderCommandLoaderContext {
 describe('CopilotCommandLoader', () => {
   it('can discover repository commands without an explicit skill selection', async () => {
     const skillPath = await writeSkill('review');
-    const probe = new CopilotCommandMetadataProbe(createHost());
+    const probe = new CopilotCommandMetadataProbe((await createHost()).getRuntimeHost('copilot'));
 
     expect(new CopilotCommandLoader(probe).isAvailable(
-      createHost().settings as unknown as Record<string, unknown>,
+      (await createHost()).settings as unknown as Record<string, unknown>,
     )).toBe(true);
     expect(new CopilotCommandLoader(probe).isAvailable(
-      createHost([skillPath]).settings as unknown as Record<string, unknown>,
+      (await createHost([skillPath])).settings as unknown as Record<string, unknown>,
     )).toBe(true);
   });
 
@@ -107,9 +108,9 @@ describe('CopilotCommandLoader', () => {
     const client = new FakeCopilotSdkClient({
       onSessionCreated: session => { session.skillCommands = [{ name: 'repo-review' }]; },
     });
-    const host = createHost([], vault);
-    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host, {
-      runtime: new FakeCopilotSdkRuntime(() => client),
+    const host = await createHost([], vault);
+    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), {
+      runtime: new FakeCopilotSDKRuntime(() => client),
     }));
 
     const result = await loader.loadCommands(loaderContext());
@@ -134,27 +135,27 @@ describe('CopilotCommandLoader', () => {
    */
   it('names the selection without carrying the paths it names', async () => {
     const skillPath = await writeSkill('review');
-    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(createHost()));
-    const settings = createHost([skillPath]).settings as unknown as Record<string, unknown>;
+    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe((await createHost()).getRuntimeHost('copilot')));
+    const settings = (await createHost([skillPath])).settings as unknown as Record<string, unknown>;
 
     const fingerprint = loader.getCacheFingerprint(settings);
 
     expect(fingerprint).not.toContain(skillPath);
     expect(fingerprint).not.toEqual(loader.getCacheFingerprint(
-      createHost().settings as unknown as Record<string, unknown>,
+      (await createHost()).settings as unknown as Record<string, unknown>,
     ));
     loader.requestRefresh();
     expect(loader.getCacheFingerprint(settings)).not.toEqual(fingerprint);
   });
 
-  it('invalidates command metadata when a repository skill is disabled', () => {
-    const host = createHost();
-    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host));
+  it('invalidates command metadata when a repository skill is disabled', async () => {
+    const host = await createHost();
+    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot')));
     const before = loader.getCacheFingerprint(host.settings);
     const skillPath = '/repo/.github/skills/review/SKILL.md';
     updateCopilotProviderSettings(host.settings, {
       resourcesByHost: {
-        [getHostnameKey()]: {
+        [getInstallationKey()]: {
           additionalMcpConfigPaths: [], additionalSkillRoots: [], selectedMcpServers: [],
           rememberMcpSignIns: true, selectedSkillPaths: [], disabledRepositorySkillPaths: [skillPath],
         },
@@ -177,8 +178,8 @@ describe('CopilotCommandLoader', () => {
         session.skillCommands = [{ description: 'Review a note', name: 'review' }];
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const probe = new CopilotCommandMetadataProbe(createHost([skillPath]), { runtime });
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const probe = new CopilotCommandMetadataProbe((await createHost([skillPath])).getRuntimeHost('copilot'), { runtime });
 
     const result = await new CopilotCommandLoader(probe).loadCommands(loaderContext());
 
@@ -219,8 +220,8 @@ describe('CopilotCommandLoader', () => {
           }
         },
       });
-      const probe = new CopilotCommandMetadataProbe(createHost([skillPath]), {
-        runtime: new FakeCopilotSdkRuntime(() => client),
+      const probe = new CopilotCommandMetadataProbe((await createHost([skillPath])).getRuntimeHost('copilot'), {
+        runtime: new FakeCopilotSDKRuntime(() => client),
       });
 
       const result = await new CopilotCommandLoader(probe).loadCommands(loaderContext());
@@ -231,15 +232,16 @@ describe('CopilotCommandLoader', () => {
   );
 
   it('reports an unreadable selected skill instead of caching an empty listing', async () => {
-    const runtime = new FakeCopilotSdkRuntime();
+    const runtime = new FakeCopilotSDKRuntime();
     const probe = new CopilotCommandMetadataProbe(
-      createHost([path.join(skillRoot, 'missing', 'SKILL.md')]), { runtime },
+      (await createHost([path.join(skillRoot, 'missing', 'SKILL.md')])).getRuntimeHost('copilot'), { runtime },
     );
 
     const result = await new CopilotCommandLoader(probe).loadCommands(loaderContext());
 
     expect(result.status).toBe('error');
     expect(runtime.clients).toEqual([]);
+    await expect(probe.dispose()).resolves.toBeUndefined();
   });
 
   it.each([false, true])('ignores an opted-out unreadable repository package without hiding its inventory diagnostic (explicit: %s)', async (explicit) => {
@@ -249,17 +251,17 @@ describe('CopilotCommandLoader', () => {
     await mkdir(path.join(skillRoot, '.git'));
     await mkdir(broken, { recursive: true });
     const healthy = await writeSkill('healthy');
-    const host = createHost(explicit ? [healthy, broken] : [healthy], vault);
+    const host = await createHost(explicit ? [healthy, broken] : [healthy], vault);
     updateCopilotProviderSettings(host.settings, {
-      resourcesByHost: updateCopilotHostResources(host.settings, {
+      resourcesByHost: updateCopilotHostResources(host.getRuntimeHost('copilot').config, getInstallationKey(), {
         disabledRepositorySkillPaths: [broken],
       }),
     });
     const client = new FakeCopilotSdkClient({
       onSessionCreated: session => { session.skillCommands = [{ name: 'healthy' }]; },
     });
-    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host, {
-      runtime: new FakeCopilotSdkRuntime(() => client),
+    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), {
+      runtime: new FakeCopilotSDKRuntime(() => client),
     }));
 
     const result = await loader.loadCommands(loaderContext());
@@ -287,9 +289,9 @@ describe('CopilotCommandLoader', () => {
     await mkdir(vault);
     await mkdir(path.join(skillRoot, '.git'));
     await mkdir(broken, { recursive: true });
-    const runtime = new FakeCopilotSdkRuntime();
+    const runtime = new FakeCopilotSDKRuntime();
     const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(
-      createHost([await writeSkill('healthy')], vault), { runtime },
+      (await createHost([await writeSkill('healthy')], vault)).getRuntimeHost('copilot'), { runtime },
     ));
 
     const result = await loader.loadCommands(loaderContext());
@@ -307,16 +309,16 @@ describe('CopilotCommandLoader', () => {
       await mkdir(path.dirname(skillPath), { recursive: true });
       await writeFile(skillPath, '---\nname: repo-review\n---\nReview notes.\n');
     }
-    const host = createHost([], vault);
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const host = await createHost([], vault);
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: session => { session.skillCommands = [{ name: 'repo-review' }]; },
     }));
-    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host, { runtime }));
+    const loader = new CopilotCommandLoader(new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), { runtime }));
 
     expect((await loader.loadCommands(loaderContext())).status).toBe('error');
     expect(runtime.clients).toEqual([]);
     updateCopilotProviderSettings(host.settings, {
-      resourcesByHost: updateCopilotHostResources(host.settings, {
+      resourcesByHost: updateCopilotHostResources(host.getRuntimeHost('copilot').config, getInstallationKey(), {
         disabledRepositorySkillPaths: [second],
       }),
     });
@@ -335,8 +337,8 @@ describe('CopilotCommandLoader', () => {
   });
 
   it('starts no runtime when nothing is selected', async () => {
-    const runtime = new FakeCopilotSdkRuntime();
-    const probe = new CopilotCommandMetadataProbe(createHost(), { runtime });
+    const runtime = new FakeCopilotSDKRuntime();
+    const probe = new CopilotCommandMetadataProbe((await createHost()).getRuntimeHost('copilot'), { runtime });
 
     const result = await new CopilotCommandLoader(probe).loadCommands(loaderContext());
 
@@ -354,13 +356,13 @@ describe('CopilotCommandLoader', () => {
         await release.promise;
       },
     });
-    const host = createHost([skillPath]);
-    const probe = new CopilotCommandMetadataProbe(host, {
-      runtime: new FakeCopilotSdkRuntime(() => client),
-    });
+    const host = await createHost([skillPath]);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const probe = new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), { runtime });
     const workspace = createCopilotWorkspaceServices(host, { commandMetadataProbe: probe });
     const listing = probe.load();
     await entered.promise;
+    const queued = Promise.allSettled([probe.load()]);
     let disposed = false;
     const disposal = Promise.resolve(workspace.dispose?.()).then(() => { disposed = true; });
     await Promise.resolve();
@@ -370,7 +372,59 @@ describe('CopilotCommandLoader', () => {
     await Promise.all([listing, disposal]);
 
     expect(disposedWhileOpening).toBe(false);
+    expect(await queued).toEqual([{ status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining('disposed') }) }]);
+    expect(runtime.clients).toHaveLength(1);
     expect(client.deletedSessions).toEqual([client.lastSession?.sessionId]);
     expect(client.stopped).toBe(1);
+  });
+
+  it('reports a native stop failure while shutdown drains a command listing', async () => {
+    const enteredStop = createDeferred();
+    const release = createDeferred();
+    const error = new Error('Native stop failed');
+    const client = new FakeCopilotSdkClient({ stopBehavior: async () => {
+      enteredStop.resolve();
+      await release.promise;
+      throw error;
+    } });
+    const host = await createHost([await writeSkill('review')]);
+    const probe = new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), { runtime: new FakeCopilotSDKRuntime(() => client) });
+    const listing = probe.load();
+    await enteredStop.promise;
+    const settled = Promise.allSettled([listing, probe.dispose()]);
+    release.resolve();
+    expect(await settled).toMatchObject([
+      { status: 'rejected', reason: error },
+      { status: 'rejected', reason: { errors: [error] } },
+    ]);
+  });
+
+  it('does not commit a runtime change until the old skill probe releases its client', async () => {
+    const enteredStop = createDeferred();
+    const release = createDeferred();
+    let stopped = false;
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ stopBehavior: async () => {
+      enteredStop.resolve();
+      await release.promise;
+      stopped = true;
+    } }));
+    const host = await createHost([await writeSkill('review')]);
+    const probe = new CopilotCommandMetadataProbe(host.getRuntimeHost('copilot'), { runtime });
+    const workspace = createCopilotWorkspaceServices(host, { commandMetadataProbe: probe });
+    const listing = probe.load();
+    try {
+      await enteredStop.promise;
+      const observed = createDeferred<boolean>();
+      const transition = host.runProviderExecutionTransition(['copilot'], async () => { observed.resolve(stopped); });
+      const atCommit = Promise.race([observed.promise, new Promise<boolean>(resolve => setImmediate(() => resolve(true)))]);
+      const didNotCommitEarly = await atCommit;
+      release.resolve();
+      await Promise.all([listing, transition]);
+      expect(didNotCommitEarly).toBe(true);
+      expect(await observed.promise).toBe(true);
+    } finally {
+      release.resolve();
+      await workspace.dispose?.();
+    }
   });
 });

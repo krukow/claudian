@@ -1,8 +1,10 @@
 import { CODEX_SPARK_MODEL, TEST_CODEX_MODEL } from '@test/helpers/codexModels';
 
+import { setLocale, t } from '@/i18n/i18n';
+import type { CodexDiscoveredModel } from '@/providers/codex/models';
 import { codexChatUIConfig } from '@/providers/codex/ui/CodexChatUIConfig';
 
-const DISCOVERED_MODELS = [
+const DISCOVERED_MODELS: CodexDiscoveredModel[] = [
   {
     model: 'gpt-5.4-mini',
     displayName: 'GPT-5.4 Mini',
@@ -31,7 +33,7 @@ const DISCOVERED_MODELS = [
   },
 ];
 
-function withDiscoveredModels(settings: Record<string, unknown> = {}): Record<string, unknown> {
+function withDiscoveredModels(settings: Record<string, unknown> = {}) {
   const providerConfigs = settings.providerConfigs as Record<string, Record<string, unknown>> | undefined;
   return {
     ...settings,
@@ -52,7 +54,7 @@ function withDiscoveredModels(settings: Record<string, unknown> = {}): Record<st
 
 describe('CodexChatUIConfig', () => {
   describe('getModelOptions', () => {
-    it('returns models in reverse app-server catalog order', () => {
+    it('returns models in app-server catalog order', () => {
       const options = codexChatUIConfig.getModelOptions({
         providerConfigs: {
           codex: {
@@ -90,14 +92,14 @@ describe('CodexChatUIConfig', () => {
 
       expect(options).toEqual([
         {
-          value: 'gpt-5.6-luna',
-          label: 'GPT-5.6-Luna',
-          description: 'Fast and affordable agentic coding model.',
+          value: 'openai-codex/gpt-5.6-sol',
+          label: 'GPT-5.6 Sol',
+          description: 'Latest frontier agentic coding model.',
         },
         {
-          value: 'gpt-5.6-sol',
-          label: 'GPT-5.6-Sol',
-          description: 'Latest frontier agentic coding model.',
+          value: 'openai-codex/gpt-5.6-luna',
+          label: 'GPT-5.6 Luna',
+          description: 'Fast and affordable agentic coding model.',
         },
       ]);
     });
@@ -113,10 +115,10 @@ describe('CodexChatUIConfig', () => {
         },
       }));
 
-      expect(options.find(option => option.value === TEST_CODEX_MODEL)?.label).toBe('Primary');
+      expect(options.find(option => option.value === `openai-codex/${TEST_CODEX_MODEL}`)?.label).toBe('Primary');
     });
 
-    it('appends settings-defined custom models after the built-in options', () => {
+    it('does not enable settings-defined custom models absent from discovery', () => {
       const options = codexChatUIConfig.getModelOptions(withDiscoveredModels({
         providerConfigs: {
           codex: {
@@ -127,38 +129,26 @@ describe('CodexChatUIConfig', () => {
 
       expect(options).toEqual([
         {
-          value: 'gpt-5.4-mini',
-          label: 'GPT-5.4 Mini',
-          description: 'Fast',
-        },
-        {
-          value: TEST_CODEX_MODEL,
+          value: `openai-codex/${TEST_CODEX_MODEL}`,
           label: 'GPT-5.5',
           description: 'Latest',
         },
         {
-          value: 'openai-codex/gpt-5.6-preview',
-          label: 'GPT-5.6 Preview',
-          description: 'Custom model',
-        },
-        {
-          value: 'openai-codex/my-custom-model',
-          label: 'my-custom-model',
-          description: 'Custom model',
+          value: 'openai-codex/gpt-5.4-mini',
+          label: 'GPT-5.4 Mini',
+          description: 'Fast',
         },
       ]);
     });
 
-    it('should prepend custom model from OPENAI_MODEL env var', () => {
+    it('does not enable an environment model absent from discovery', () => {
       const options = codexChatUIConfig.getModelOptions(withDiscoveredModels({
         environmentVariables: 'OPENAI_MODEL=my-custom-model',
       }));
-      expect(options[0].value).toBe('openai-codex/my-custom-model');
-      expect(options[0].description).toBe('Custom (env)');
-      expect(options.length).toBe(3);
+      expect(options.map(option => option.value)).toEqual([`openai-codex/${TEST_CODEX_MODEL}`, 'openai-codex/gpt-5.4-mini']);
     });
 
-    it('deduplicates env and settings-defined custom models', () => {
+    it('ignores environment and retired manual model lists', () => {
       const options = codexChatUIConfig.getModelOptions(withDiscoveredModels({
         providerConfigs: {
           codex: {
@@ -169,10 +159,8 @@ describe('CodexChatUIConfig', () => {
       }));
 
       expect(options.map(option => option.value)).toEqual([
-        'openai-codex/my-custom-model',
-        'gpt-5.4-mini',
-        TEST_CODEX_MODEL,
-        'openai-codex/second-custom-model',
+        `openai-codex/${TEST_CODEX_MODEL}`,
+        'openai-codex/gpt-5.4-mini',
       ]);
     });
 
@@ -195,7 +183,7 @@ describe('CodexChatUIConfig', () => {
       });
 
       expect(codexChatUIConfig.getModelOptions(settings).map(option => option.value)).toEqual([
-        'gpt-5.4-mini',
+        'openai-codex/gpt-5.4-mini',
       ]);
     });
 
@@ -210,11 +198,11 @@ describe('CodexChatUIConfig', () => {
       });
 
       expect(codexChatUIConfig.getModelOptions(settings).map(option => option.value)).toEqual([
-        'gpt-5.4-mini',
+        'openai-codex/gpt-5.4-mini',
       ]);
     });
 
-    it('keeps hand-picked model IDs usable before the runtime catalog loads', () => {
+    it('requires selected metadata before offering hand-picked model IDs', () => {
       const options = codexChatUIConfig.getModelOptions({
         settingsProvider: 'claude',
         model: 'sonnet',
@@ -226,11 +214,7 @@ describe('CodexChatUIConfig', () => {
         },
       });
 
-      expect(options).toEqual([{
-        value: 'gpt-5.6-sol',
-        label: 'GPT-5.6 Sol',
-        description: 'Selected model',
-      }]);
+      expect(options).toEqual([]);
     });
 
     it('does not expose saved and current Codex selections when no models are enabled', () => {
@@ -269,7 +253,7 @@ describe('CodexChatUIConfig', () => {
       })).toEqual([]);
     });
 
-    it('deduplicates an unavailable current model against OPENAI_MODEL', () => {
+    it('does not synthesize an unavailable environment model', () => {
       const options = codexChatUIConfig.getModelOptions({
         model: 'gpt-env-model',
         providerConfigs: {
@@ -281,17 +265,13 @@ describe('CodexChatUIConfig', () => {
         },
       });
 
-      expect(options).toEqual([{
-        value: 'openai-codex/gpt-env-model',
-        label: 'GPT-env Model',
-        description: 'Custom (env)',
-      }]);
+      expect(options).toEqual([]);
     });
   });
 
   describe('getDefaultModel', () => {
-    it('keeps the app-server default independent from reverse picker order', () => {
-      expect(codexChatUIConfig.getDefaultModel!(withDiscoveredModels())).toBe(TEST_CODEX_MODEL);
+    it('uses the first app-server catalog model by default', () => {
+      expect(codexChatUIConfig.getDefaultModel!(withDiscoveredModels())).toBe(`openai-codex/${TEST_CODEX_MODEL}`);
     });
 
     it('uses the first visible model when the app-server default is filtered out', () => {
@@ -301,7 +281,7 @@ describe('CodexChatUIConfig', () => {
             visibleModels: ['gpt-5.4-mini'],
           },
         },
-      }))).toBe('gpt-5.4-mini');
+      }))).toBe('openai-codex/gpt-5.4-mini');
     });
 
     it('has no default when no models are enabled', () => {
@@ -316,10 +296,10 @@ describe('CodexChatUIConfig', () => {
     });
   });
 
-  describe('isAdaptiveReasoningModel', () => {
+  describe('supportsReasoningEffort', () => {
     it('should return true for all models', () => {
-      expect(codexChatUIConfig.isAdaptiveReasoningModel(TEST_CODEX_MODEL, {})).toBe(true);
-      expect(codexChatUIConfig.isAdaptiveReasoningModel('unknown-model', {})).toBe(true);
+      expect(codexChatUIConfig.supportsReasoningEffort(TEST_CODEX_MODEL, {})).toBe(true);
+      expect(codexChatUIConfig.supportsReasoningEffort('unknown-model', {})).toBe(true);
     });
   });
 
@@ -369,7 +349,7 @@ describe('CodexChatUIConfig', () => {
         { value: 'low', label: 'Low', description: 'Fast responses' },
         { value: 'max', label: 'Max', description: 'Maximum reasoning' },
       ]);
-      expect(codexChatUIConfig.getDefaultReasoningValue('gpt-5.6-sol', settings)).toBe('low');
+      expect(codexChatUIConfig.getDefaultReasoningValue('gpt-5.6-sol', settings)).toBe('high');
     });
 
     it('exposes ultra only when it is enabled and advertised by the selected model', () => {
@@ -420,7 +400,7 @@ describe('CodexChatUIConfig', () => {
         .toEqual([{ value: 'max', label: 'Max', description: 'Maximum reasoning' }]);
     });
 
-    it('uses an advertised ultra default only while ultra effort is enabled', () => {
+    it('defaults to High independently of the native Ultra default', () => {
       const discoveredModels = [{
         model: 'gpt-5.6-sol',
         displayName: 'GPT-5.6-Sol',
@@ -438,10 +418,10 @@ describe('CodexChatUIConfig', () => {
 
       expect(codexChatUIConfig.getDefaultReasoningValue('gpt-5.6-sol', {
         providerConfigs: { codex: { discoveredModels } },
-      })).toBe('max');
+      })).toBe('high');
       expect(codexChatUIConfig.getDefaultReasoningValue('gpt-5.6-sol', {
         providerConfigs: { codex: { discoveredModels, enableUltraEffort: true } },
-      })).toBe('ultra');
+      })).toBe('high');
     });
 
     it('makes an ultra-only model unavailable while ultra effort is disabled', () => {
@@ -482,7 +462,7 @@ describe('CodexChatUIConfig', () => {
         },
       })).toEqual([
         {
-          value: 'gpt-ultra-only',
+          value: 'openai-codex/gpt-ultra-only',
           label: 'GPT Ultra Only',
           description: 'Ultra only',
         },
@@ -491,7 +471,7 @@ describe('CodexChatUIConfig', () => {
 
     it('prefers high over the app-server default when the model supports it', () => {
       const settings = withDiscoveredModels({ model: TEST_CODEX_MODEL });
-      const config = settings.providerConfigs as { codex: { discoveredModels: any[] } };
+      const config = settings.providerConfigs;
       config.codex.discoveredModels[1] = {
         ...config.codex.discoveredModels[1],
         supportedReasoningEfforts: [
@@ -507,12 +487,6 @@ describe('CodexChatUIConfig', () => {
   describe('getDefaultReasoningValue', () => {
     it('defaults unknown models to high', () => {
       expect(codexChatUIConfig.getDefaultReasoningValue(TEST_CODEX_MODEL, {})).toBe('high');
-    });
-  });
-
-  describe('getContextWindowSize', () => {
-    it('should return 200000 for all models', () => {
-      expect(codexChatUIConfig.getContextWindowSize(TEST_CODEX_MODEL)).toBe(200_000);
     });
   });
 
@@ -570,55 +544,24 @@ describe('CodexChatUIConfig', () => {
   });
 
   describe('normalizeModelVariant', () => {
-    it('falls back unavailable Codex models to the current primary model', () => {
+    it('preserves unavailable Codex models', () => {
       expect(codexChatUIConfig.normalizeModelVariant('gpt-5.4', withDiscoveredModels()))
-        .toBe(TEST_CODEX_MODEL);
+        .toBe('gpt-5.4');
     });
 
-    it('keeps visible models as-is', () => {
+    it('qualifies reported models and leaves manual configuration unclaimed', () => {
       expect(codexChatUIConfig.normalizeModelVariant(TEST_CODEX_MODEL, withDiscoveredModels()))
-        .toBe(TEST_CODEX_MODEL);
+        .toBe(`openai-codex/${TEST_CODEX_MODEL}`);
       expect(codexChatUIConfig.normalizeModelVariant('custom', {
         environmentVariables: 'OPENAI_MODEL=custom',
-      })).toBe('openai-codex/custom');
+      })).toBe('custom');
       expect(codexChatUIConfig.normalizeModelVariant('settings-custom', {
         providerConfigs: {
           codex: {
             customModels: 'settings-custom',
           },
         },
-      })).toBe('openai-codex/settings-custom');
-    });
-  });
-
-  describe('getCustomModelIds', () => {
-    it('should return custom model from env', () => {
-      const ids = codexChatUIConfig.getCustomModelIds({ OPENAI_MODEL: 'my-model' });
-      expect(ids.has('my-model')).toBe(true);
-    });
-
-    it('should not include default models', () => {
-      const ids = codexChatUIConfig.getCustomModelIds({ OPENAI_MODEL: TEST_CODEX_MODEL });
-      expect(ids.size).toBe(0);
-    });
-
-    it('should return empty set when no OPENAI_MODEL', () => {
-      const ids = codexChatUIConfig.getCustomModelIds({});
-      expect(ids.size).toBe(0);
-    });
-  });
-
-  describe('getPermissionModeToggle', () => {
-    it('should return yolo/safe toggle config with plan mode', () => {
-      const toggle = codexChatUIConfig.getPermissionModeToggle!();
-      expect(toggle).toEqual({
-        inactiveValue: 'normal',
-        inactiveLabel: 'Safe',
-        activeValue: 'yolo',
-        activeLabel: 'YOLO',
-        planValue: 'plan',
-        planLabel: 'Plan',
-      });
+      })).toBe('settings-custom');
     });
   });
 
@@ -652,8 +595,9 @@ describe('CodexChatUIConfig', () => {
       };
 
       expect(codexChatUIConfig.getServiceTierToggle!(settings)).toMatchObject({
-        activeValue: 'priority',
-        activeLabel: 'Fast',
+        kind: 'fast-switch',
+        standard: { value: 'default', label: 'Standard' },
+        fast: { value: 'priority', label: 'Fast', level: 1, isFast: true },
       });
     });
 
@@ -662,7 +606,7 @@ describe('CodexChatUIConfig', () => {
         model: TEST_CODEX_MODEL,
         serviceTier: 'default',
       });
-      const config = settings.providerConfigs as { codex: { discoveredModels: any[] } };
+      const config = settings.providerConfigs;
       config.codex.discoveredModels[1] = {
         ...config.codex.discoveredModels[1],
         serviceTiers: [{ id: 'priority', name: 'Fast', description: '1.5x speed' }],
@@ -670,21 +614,22 @@ describe('CodexChatUIConfig', () => {
       };
 
       expect(codexChatUIConfig.getServiceTierToggle!(settings)).toEqual({
-        inactiveValue: 'default',
-        inactiveLabel: 'Standard',
-        activeValue: 'priority',
-        activeLabel: 'Fast',
-        description: '1.5x speed',
-        isActive: false,
+        kind: 'fast-switch',
+        standard: { value: 'default', label: 'Standard' },
+        fast: { value: 'priority', label: 'Fast', description: '1.5x speed', level: 1, isFast: true },
+        selection: {
+          kind: 'standard',
+          option: { value: 'default', label: 'Standard' },
+        },
       });
     });
 
     it('reports Fast active when the next query resolves to the Fast tier', () => {
       const settings = withDiscoveredModels({
         model: TEST_CODEX_MODEL,
-        serviceTier: 'fast',
+        serviceTier: 'priority',
       });
-      const config = settings.providerConfigs as { codex: { discoveredModels: any[] } };
+      const config = settings.providerConfigs;
       config.codex.discoveredModels[1] = {
         ...config.codex.discoveredModels[1],
         serviceTiers: [{ id: 'priority', name: 'Fast', description: '1.5x speed' }],
@@ -692,26 +637,106 @@ describe('CodexChatUIConfig', () => {
       };
 
       expect(codexChatUIConfig.getServiceTierToggle!(settings)).toMatchObject({
-        activeValue: 'priority',
-        isActive: true,
+        kind: 'fast-switch',
+        selection: {
+          kind: 'accelerated',
+          option: { value: 'priority', label: 'Fast', level: 1, isFast: true },
+        },
       });
     });
 
-    it('hides Fast mode for models without a Fast service tier', () => {
+    it('offers every advertised tier and keeps a selected tier beyond Fast', () => {
+      const settings = withDiscoveredModels({
+        model: TEST_CODEX_MODEL,
+        serviceTier: 'ultrafast',
+      });
+      const config = settings.providerConfigs;
+      config.codex.discoveredModels[1] = {
+        ...config.codex.discoveredModels[1],
+        // Fast still leads the accelerated tiers when the catalog lists it later.
+        serviceTiers: [
+          { id: 'ultrafast', name: 'Ultrafast', description: 'Lowest latency' },
+          { id: 'priority', name: 'Fast', description: '2x speed' },
+        ],
+        defaultServiceTier: null,
+      };
+
+      expect(codexChatUIConfig.getServiceTierToggle!(settings)).toEqual({
+        kind: 'tiers',
+        standard: { value: 'default', label: 'Standard' },
+        accelerated: [
+          { value: 'priority', label: 'Fast', description: '2x speed', level: 1, isFast: true },
+          { value: 'ultrafast', label: 'Ultrafast', description: 'Lowest latency', level: 2 },
+        ],
+        selection: {
+          kind: 'accelerated',
+          option: { value: 'ultrafast', label: 'Ultrafast', description: 'Lowest latency', level: 2 },
+        },
+        fastValue: 'priority',
+      });
+    });
+
+    it('localizes the Standard choice while keeping native tier names', () => {
+      const englishStandard = t('chat.modelPicker.standard');
+      setLocale('ja');
+      try {
+        const localizedStandard = t('chat.modelPicker.standard');
+        expect(localizedStandard).not.toBe(englishStandard);
+        const settings = withDiscoveredModels({ model: TEST_CODEX_MODEL });
+        settings.providerConfigs.codex.discoveredModels[1] = {
+          ...settings.providerConfigs.codex.discoveredModels[1],
+          serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }],
+        };
+
+        const policy = codexChatUIConfig.getServiceTierToggle!(settings);
+        expect(policy).toMatchObject({
+          kind: 'fast-switch',
+          standard: { label: localizedStandard },
+          fast: { label: 'Fast' },
+        });
+      } finally {
+        setLocale('en');
+      }
+    });
+
+    it('hides speed choices for models without service tiers', () => {
       expect(codexChatUIConfig.getServiceTierToggle!(withDiscoveredModels({
         model: 'gpt-5.4-mini',
       }))).toBeNull();
     });
 
-    it('ignores service tiers that are not Fast mode', () => {
+    it('offers a tier other than Fast without a /fast target', () => {
       const settings = withDiscoveredModels({ model: TEST_CODEX_MODEL });
-      const config = settings.providerConfigs as { codex: { discoveredModels: any[] } };
+      const config = settings.providerConfigs;
       config.codex.discoveredModels[1] = {
         ...config.codex.discoveredModels[1],
-        serviceTiers: [{ id: 'batch', name: 'Batch', description: 'Background work' }],
+        serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast', description: '' }],
       };
 
-      expect(codexChatUIConfig.getServiceTierToggle!(settings)).toBeNull();
+      expect(codexChatUIConfig.getServiceTierToggle!(settings)).toEqual({
+        kind: 'tiers',
+        standard: { value: 'default', label: 'Standard' },
+        accelerated: [
+          { value: 'ultrafast', label: 'Ultrafast', level: 1 },
+        ],
+        selection: {
+          kind: 'standard',
+          option: { value: 'default', label: 'Standard' },
+        },
+        fastValue: null,
+      });
     });
   });
+});
+
+it('uses explicit provider IDs for chat options and recognizes all native catalog identities', () => {
+  const settings = withDiscoveredModels({ providerConfigs: { codex: { enabled: true, visibleModels: ['gpt-5.5'] } } });
+  const config = settings.providerConfigs.codex;
+  config.discoveredModels = [
+    { ...DISCOVERED_MODELS[0], model: 'gpt-5.5' },
+    { ...DISCOVERED_MODELS[0], model: 'native-endpoint-model' },
+  ];
+  expect(codexChatUIConfig.getModelOptions(settings).map(option => option.value)).toEqual(['openai-codex/gpt-5.5']);
+  expect(codexChatUIConfig.ownsModel('native-endpoint-model', settings)).toBe(true);
+  expect(codexChatUIConfig.getModelOptions(settings)).toHaveLength(1);
 });

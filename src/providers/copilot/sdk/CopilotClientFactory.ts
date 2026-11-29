@@ -1,12 +1,12 @@
-import { getRuntimeEnvironmentText } from '../../../core/providers/providerEnvironment';
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
-import { parseEnvironmentVariables } from '../../../utils/env';
-import { getVaultPath } from '../../../utils/path';
+import { parseEnvironmentVariables } from '@/core/process/env';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
+
 import {
   buildCopilotRuntimeEnvironment,
   resolveCopilotHomeDirectory,
   resolveCopilotTrustedPath,
 } from '../runtime/CopilotRuntimeEnvironment';
+import { rejectCopilotClientAcquisition } from './CopilotClientReleaseError';
 import {
   acquireNativeWithin,
   copilotNativeSilenceError,
@@ -20,9 +20,9 @@ import {
 import type {
   CopilotSdkAuthStatus,
   CopilotSdkClient,
-  CopilotSdkRuntime,
-} from './CopilotSdkPort';
-import { assertAuthenticated, copilotSdkRuntime } from './CopilotSdkRuntime';
+  CopilotSDKRuntime,
+} from './CopilotSDKPort';
+import { assertAuthenticated, copilotSDKRuntime } from './CopilotSDKRuntime';
 
 /**
  * Everything that decides which CLI process a client binds to. Two clients created from
@@ -36,17 +36,17 @@ export interface CopilotClientIdentity {
 }
 
 export interface CopilotClientFactoryOptions {
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 export class CopilotClientFactory {
-  private readonly runtime: CopilotSdkRuntime;
+  private readonly runtime: CopilotSDKRuntime;
 
   constructor(
-    private readonly host: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     options: CopilotClientFactoryOptions = {},
   ) {
-    this.runtime = options.runtime ?? copilotSdkRuntime;
+    this.runtime = options.runtime ?? copilotSDKRuntime;
   }
 
   /**
@@ -54,7 +54,7 @@ export class CopilotClientFactory {
    * Callers compare it against a live client's identity to decide whether to recycle.
    */
   async resolveIdentity(workingDirectory: string): Promise<CopilotClientIdentity> {
-    const cliPath = await this.host.getResolvedProviderCliPath('copilot');
+    const cliPath = await this.host.resolveCliPath();
     if (!cliPath) {
       throw copilotConfigurationError(
         'The Copilot CLI could not be launched. Install it and set the CLI path in '
@@ -71,15 +71,13 @@ export class CopilotClientFactory {
       );
     }
 
-    const providerEnvironment = parseEnvironmentVariables(
-      getRuntimeEnvironmentText(this.host.settings, 'copilot'),
-    );
-    const vaultPath = getVaultPath(this.host.app) ?? workingDirectory;
+    const providerEnvironment = parseEnvironmentVariables(this.host.environmentText);
+    const baseDirectory = resolveCopilotHomeDirectory(this.host.workingDirectory ?? workingDirectory);
     return {
-      baseDirectory: resolveCopilotHomeDirectory(vaultPath),
+      baseDirectory,
       cliPath,
       environment: buildCopilotRuntimeEnvironment({
-        baseDirectory: resolveCopilotHomeDirectory(vaultPath),
+        baseDirectory,
         cliPath,
         providerEnvironment,
         trustedPath: resolveCopilotTrustedPath(cliPath),
@@ -94,8 +92,7 @@ export class CopilotClientFactory {
     try {
       assertAuthenticated(await this.readAuthStatus(client), identity.baseDirectory);
     } catch (error) {
-      await abandonCopilotClient(client);
-      throw error;
+      return rejectCopilotClientAcquisition(client, toCopilotRuntimeError(error, 'authentication'));
     }
     return client;
   }
@@ -148,20 +145,6 @@ export class CopilotClientFactory {
         throw copilotNativeSilenceError('checking the Copilot sign-in');
     }
   }
-}
-
-/**
- * Shuts down a client the factory abandons before any caller was handed it.
- *
- * Nothing can check on it afterwards and no failure it reported would reach anyone, so
- * the graceful stop is always followed by a forced one: an orphaned CLI process outlives
- * the vault, while a forced stop on a runtime that already exited does nothing. Both
- * settle within the shared release budget, and neither may replace the failure the caller
- * is already being given.
- */
-async function abandonCopilotClient(client: CopilotSdkClient): Promise<void> {
-  await client.stop().catch(() => undefined);
-  await client.forceStop().catch(() => undefined);
 }
 
 export function isSameCopilotClientIdentity(

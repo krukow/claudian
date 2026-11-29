@@ -1,77 +1,38 @@
 /**
- * @jest-environment jsdom
+ * @vitest-environment jsdom
  */
 
-jest.mock('obsidian', () => {
-  class Modal {
-    modalEl = document.createElement('section');
-    contentEl = document.createElement('div');
-
-    constructor() {
-      this.modalEl.appendChild(this.contentEl);
-      document.body.appendChild(this.modalEl);
-    }
-
-    setTitle(title: string): void {
-      this.modalEl.setAttribute('aria-label', title);
-    }
-
-    close(): void {}
-  }
-  return { ...jest.requireActual('obsidian'), Modal };
-});
-
-import { deserialize, serialize } from 'node:v8';
-
+import { configureAxe } from '@test/helpers/accessibility';
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 import { waitFor, within } from '@testing-library/dom';
-import { configureAxe } from 'jest-axe';
-import type { App } from 'obsidian';
 
-import { ChatModelSelectionCoordinator } from '@/app/settings/ChatModelSelectionCoordinator';
-import { SettingsCoordinator } from '@/app/settings/SettingsCoordinator';
-import { ProviderExecutionLifecycleRegistry } from '@/core/execution';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
-import type { ClaudianSettings } from '@/core/types';
-import { registerBuiltInProviders } from '@/providers';
+import { registerProviderModules } from '@/core/providers/registerProviderModules';
+import { claudeProviderRegistration } from '@/providers/claude/registration';
 import { CopilotConnectionCoordinator } from '@/providers/copilot/app/CopilotConnectionCoordinator';
+import { copilotProviderRegistration } from '@/providers/copilot/registration';
 import { getCopilotProviderSettings } from '@/providers/copilot/settings';
 import { CopilotConnectionModal } from '@/providers/copilot/ui/CopilotConnectionModal';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 const checkAccessibility = configureAxe({ rules: { region: { enabled: false } } });
 
 beforeAll(() => {
-  registerBuiltInProviders();
-  HTMLElement.prototype.empty = function empty(this: HTMLElement) { this.replaceChildren(); };
-  global.structuredClone = <T>(value: T): T => deserialize(serialize(value)) as T;
+  registerProviderModules([claudeProviderRegistration, copilotProviderRegistration]);
 });
 afterEach(() => { document.body.replaceChildren(); });
 
 it.each([false, true])('publishes a chosen model even if dismissed during save=%s', async dismissDuringSave => {
   const saving = createDeferred();
   const commit = createDeferred();
-  const settings: Record<string, unknown> = { settingsProvider: 'copilot' };
-  const settingsCoordinator = new SettingsCoordinator(
-    settings as unknown as ClaudianSettings, async () => {
-      saving.resolve();
-      await commit.promise;
-    },
-  );
-  const host = {
-    app: { vault: { adapter: { basePath: '/vault' } } },
-    chatModelSelection: new ChatModelSelectionCoordinator(settingsCoordinator),
-    mutateSettings: (mutation: (settings: ClaudianSettings) => void) => (
-      settingsCoordinator.mutate(mutation)
-    ),
-    executionLifecycleRegistry: new ProviderExecutionLifecycleRegistry(),
-    getResolvedProviderCliPath: async () => '/usr/bin/copilot',
-    notifyProviderChatOptionsChanged: () => {},
-    settings,
-  } as unknown as ProviderHost;
+  const { host, settings } = await createProviderHostFixture({
+    settings: { settingsProvider: 'copilot' },
+    overrides: { getResolvedProviderCliPath: async () => '/usr/bin/copilot' },
+    beforePersist: async () => { saving.resolve(); await commit.promise; },
+  });
   const connection = new CopilotConnectionCoordinator(host, {
     login: { signIn: async () => { throw new Error('Already authenticated.'); } },
-    runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       models: [{
         capabilities: {
           limits: { max_context_window_tokens: 128_000 },
@@ -83,10 +44,10 @@ it.each([false, true])('publishes a chosen model even if dismissed during save=%
     })),
   });
   let projectedModel: string | undefined;
-  const modal = new CopilotConnectionModal({} as App, connection, () => {
+  const modal = new CopilotConnectionModal(host.app, connection, () => {
     projectedModel = getCopilotProviderSettings(settings).visibleModels[0];
   });
-  modal.onOpen();
+  modal.open();
   try {
     const dialog = within(document.body).getByRole('dialog', { name: 'Connect Copilot' });
     const useModel = await waitFor(() => within(dialog).getByRole('button', { name: 'Use this model' }));
@@ -97,7 +58,7 @@ it.each([false, true])('publishes a chosen model even if dismissed during save=%
     useModel.click();
     await saving.promise;
     if (dismissDuringSave) {
-      modal.onClose();
+      modal.close();
     }
     commit.resolve();
 
@@ -109,7 +70,7 @@ it.each([false, true])('publishes a chosen model even if dismissed during save=%
     expect(Boolean(within(dialog).queryByRole('button', { name: 'Done' }))).toBe(!dismissDuringSave);
   } finally {
     commit.resolve();
-    modal.onClose();
+    if (modal.containerEl.isConnected) modal.close();
     await connection.dispose();
   }
 });

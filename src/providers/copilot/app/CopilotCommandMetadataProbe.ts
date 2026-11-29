@@ -1,18 +1,19 @@
-import type { ProviderHost } from '@/core/providers/ProviderHost';
+import { ProviderTransitionFence } from '@/core/providers/metadata/ProviderTransitionFence';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 import type { SlashCommand } from '@/core/types';
-import { getVaultPath } from '@/utils/path';
+import { SerialQueue } from '@/utils/SerialQueue';
 
+import { getEnabledCopilotModels, readCopilotConfig } from '../config';
 import { getCopilotHostResources } from '../resources/CopilotHostResources';
 import { resolveCopilotSelectedResources } from '../resources/CopilotResourceResolver';
 import { CopilotClientFactory } from '../sdk/CopilotClientFactory';
 import { copilotNativeSilenceError, settleNativeWithin } from '../sdk/CopilotNativeBudget';
 import { copilotConfigurationError } from '../sdk/CopilotRuntimeError';
-import type { CopilotSdkClient, CopilotSdkRuntime } from '../sdk/CopilotSdkPort';
-import { getCopilotProviderSettings, getEnabledCopilotModels } from '../settings';
+import type { CopilotSdkClient, CopilotSDKRuntime } from '../sdk/CopilotSDKPort';
 
 export interface CopilotCommandMetadataProbeOptions {
   readonly clientFactory?: CopilotClientFactory;
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 /**
@@ -28,12 +29,12 @@ export interface CopilotCommandMetadataProbeOptions {
  */
 export class CopilotCommandMetadataProbe {
   private readonly clientFactory: CopilotClientFactory;
-  private disposed = false;
-  /** Serializes loads, so a second refresh never starts a second CLI beside the first. */
-  private inFlight: Promise<SlashCommand[]> | null = null;
+  private readonly admission = new ProviderTransitionFence();
+  private readonly queue = new SerialQueue();
+  private readonly releaseFailures: unknown[] = [];
 
   constructor(
-    private readonly host: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     options: CopilotCommandMetadataProbeOptions = {},
   ) {
     this.clientFactory = options.clientFactory ?? new CopilotClientFactory(host, {
@@ -42,26 +43,45 @@ export class CopilotCommandMetadataProbe {
   }
 
   async load(signal?: AbortSignal): Promise<SlashCommand[]> {
-    if (this.disposed) {
+    if (this.admission.isUnavailable() && !await this.admission.waitUntilAvailable(signal)) {
       throw new Error('Copilot command discovery is disposed.');
     }
-    signal?.throwIfAborted();
-    this.inFlight = (this.inFlight ?? Promise.resolve([])).then(
-      () => this.loadCommands(signal),
-      () => this.loadCommands(signal),
-    );
-    return this.inFlight;
+    return this.queue.run(() => this.loadCommands(signal));
   }
 
-  async dispose(): Promise<void> {
-    this.disposed = true;
-    await this.inFlight;
+  beginTransition(): Promise<void> {
+    this.admission.beginTransition();
+    return this.drain();
+  }
+
+  endTransition(): void {
+    this.releaseFailures.length = 0;
+    this.admission.endTransition();
+  }
+
+  dispose(): Promise<void> {
+    this.admission.dispose();
+    return this.drain();
+  }
+
+  private async drain(): Promise<void> {
+    await this.queue.settled();
+    if (this.releaseFailures.length) {
+      throw new AggregateError([...this.releaseFailures], 'Could not release Copilot skill metadata resources.');
+    }
+  }
+
+  private checkAdmission(signal?: AbortSignal): void {
+    if (this.admission.isUnavailable()) throw new Error('Copilot command discovery is changing or disposed.');
+    signal?.throwIfAborted();
   }
 
   private async loadCommands(signal?: AbortSignal): Promise<SlashCommand[]> {
-    const vaultDirectory = getVaultPath(this.host.app);
+    this.checkAdmission(signal);
+    if (!readCopilotConfig(this.host.config).enabled) return [];
+    const vaultDirectory = this.host.workingDirectory;
     const resolution = await resolveCopilotSelectedResources(
-      { ...getCopilotHostResources(this.host.settings), selectedMcpServers: [] },
+      { ...getCopilotHostResources(this.host.config, this.host.storage.installationKey), selectedMcpServers: [] },
       vaultDirectory ?? undefined,
     );
     if (resolution.problems.length > 0) {
@@ -73,28 +93,39 @@ export class CopilotCommandMetadataProbe {
     }
     signal?.throwIfAborted();
 
-    const [model] = getEnabledCopilotModels(getCopilotProviderSettings(this.host.settings));
+    const [model] = getEnabledCopilotModels(readCopilotConfig(this.host.config));
     if (!model) {
       throw copilotConfigurationError(
         'Enable a Copilot model before loading the skills it can run.',
       );
     }
     const workingDirectory = vaultDirectory ?? process.cwd();
-    const client = await this.clientFactory.createClient(
-      await this.clientFactory.resolveIdentity(workingDirectory),
-    );
+    const identity = await this.clientFactory.resolveIdentity(workingDirectory);
+    this.checkAdmission(signal);
+    const client = await this.clientFactory.createClient(identity);
+    let commands: SlashCommand[] = [];
+    const failures: unknown[] = [];
     try {
-      signal?.throwIfAborted();
-      return await this.listThroughSession(
+      this.checkAdmission(signal);
+      commands = await this.listThroughSession(
         client,
         skillDirectories,
         model.rawId,
         workingDirectory,
         signal,
       );
-    } finally {
-      await client.stop();
+    } catch (error) {
+      failures.push(error);
     }
+    try {
+      await client.stop();
+    } catch (error) {
+      failures.push(error);
+      if (this.admission.isUnavailable()) this.releaseFailures.push(error);
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'Copilot skill discovery and shutdown failed.');
+    return commands;
   }
 
   private async listThroughSession(
@@ -144,10 +175,10 @@ export class CopilotCommandMetadataProbe {
       }],
     ] as const) {
       const outcome = await settleNativeWithin(release());
-      if (outcome.kind === 'rejected') {
-        failures.push(outcome.error);
-      } else if (outcome.kind === 'timed-out') {
-        failures.push(copilotNativeSilenceError(step));
+      if (outcome.kind !== 'settled') {
+        const error = outcome.kind === 'rejected' ? outcome.error : copilotNativeSilenceError(step);
+        failures.push(error);
+        if (this.admission.isUnavailable()) this.releaseFailures.push(error);
       }
     }
     if (failures.length > 0) {

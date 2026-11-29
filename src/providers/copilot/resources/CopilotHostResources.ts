@@ -1,8 +1,9 @@
-import { getHostnameKey } from '../../../utils/env';
-import { getCopilotProviderSettings } from '../settings';
+import type { InstallationKey } from '@/core/device/InstallationKey';
+
 import {
   type CopilotResourcesByHost,
   type CopilotResourceSettings,
+  normalizeCopilotResourcesByHost,
   normalizeCopilotResourceSettings,
 } from './CopilotResourceSettings';
 
@@ -14,22 +15,24 @@ import {
  * Repository defaults are resolved from the vault's filesystem, not persisted here.
  */
 export function getCopilotHostResources(
-  settings: Record<string, unknown>,
+  config: Readonly<Record<string, unknown>>,
+  installationKey: InstallationKey,
 ): CopilotResourceSettings {
-  const resources = getCopilotProviderSettings(settings).resourcesByHost[getHostnameKey()];
-  return normalizeCopilotResourceSettings(resources);
+  return normalizeCopilotResourcesByHost(config.resourcesByHost)[installationKey]
+    ?? normalizeCopilotResourceSettings(undefined);
 }
 
 /** The full by-host map with this host's selection updated and every other one kept. */
 export function updateCopilotHostResources(
-  settings: Record<string, unknown>,
+  config: Readonly<Record<string, unknown>>,
+  installationKey: InstallationKey,
   updates: Partial<CopilotResourceSettings>,
 ): CopilotResourcesByHost {
-  const current = getCopilotProviderSettings(settings).resourcesByHost;
+  const current = normalizeCopilotResourcesByHost(config.resourcesByHost);
   return {
     ...current,
-    [getHostnameKey()]: normalizeCopilotResourceSettings({
-      ...getCopilotHostResources(settings),
+    [installationKey]: normalizeCopilotResourceSettings({
+      ...current[installationKey],
       ...updates,
     }),
   };

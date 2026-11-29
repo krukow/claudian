@@ -1,15 +1,11 @@
 import type { ProviderIconSvg, ProviderSvgChild } from '../core/providers/types';
 
-export const MCP_ICON_SVG = `<svg fill="currentColor" fill-rule="evenodd" height="1em" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg"><title>MCP</title><path d="M15.688 2.343a2.588 2.588 0 00-3.61 0l-9.626 9.44a.863.863 0 01-1.203 0 .823.823 0 010-1.18l9.626-9.44a4.313 4.313 0 016.016 0 4.116 4.116 0 011.204 3.54 4.3 4.3 0 013.609 1.18l.05.05a4.115 4.115 0 010 5.9l-8.706 8.537a.274.274 0 000 .393l1.788 1.754a.823.823 0 010 1.18.863.863 0 01-1.203 0l-1.788-1.753a1.92 1.92 0 010-2.754l8.706-8.538a2.47 2.47 0 000-3.54l-.05-.049a2.588 2.588 0 00-3.607-.003l-7.172 7.034-.002.002-.098.097a.863.863 0 01-1.204 0 .823.823 0 010-1.18l7.273-7.133a2.47 2.47 0 00-.003-3.537z"></path><path d="M14.485 4.703a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a4.115 4.115 0 000 5.9 4.314 4.314 0 006.016 0l7.12-6.982a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a2.588 2.588 0 01-3.61 0 2.47 2.47 0 010-3.54l7.12-6.982z"></path></svg>`;
-
-export const CHECK_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-
 const MCP_ICON_PATHS = [
   'M15.688 2.343a2.588 2.588 0 00-3.61 0l-9.626 9.44a.863.863 0 01-1.203 0 .823.823 0 010-1.18l9.626-9.44a4.313 4.313 0 016.016 0 4.116 4.116 0 011.204 3.54 4.3 4.3 0 013.609 1.18l.05.05a4.115 4.115 0 010 5.9l-8.706 8.537a.274.274 0 000 .393l1.788 1.754a.823.823 0 010 1.18.863.863 0 01-1.203 0l-1.788-1.753a1.92 1.92 0 010-2.754l8.706-8.538a2.47 2.47 0 000-3.54l-.05-.049a2.588 2.588 0 00-3.607-.003l-7.172 7.034-.002.002-.098.097a.863.863 0 01-1.204 0 .823.823 0 010-1.18l7.273-7.133a2.47 2.47 0 00-.003-3.537z',
   'M14.485 4.703a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a4.115 4.115 0 000 5.9 4.314 4.314 0 006.016 0l7.12-6.982a.823.823 0 000-1.18.863.863 0 00-1.204 0l-7.119 6.982a2.588 2.588 0 01-3.61 0 2.47 2.47 0 010-3.54l7.12-6.982z',
 ];
 
-export function appendMcpIcon(container: HTMLElement): void {
+export function appendMCPIcon(container: HTMLElement): void {
   container.empty();
 
   const svg = container.createSvg('svg');
@@ -18,9 +14,6 @@ export function appendMcpIcon(container: HTMLElement): void {
   svg.setAttribute('height', '1em');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('width', '1em');
-
-  const title = svg.createSvg('title');
-  title.textContent = 'MCP';
 
   for (const pathData of MCP_ICON_PATHS) {
     const path = svg.createSvg('path');
@@ -51,8 +44,8 @@ export const OPENCODE_PROVIDER_ICON: ProviderIconSvg = {
         transform: 'translate(30 0)',
       },
       children: [
-        { tag: 'path', attributes: { d: 'M180 240H60V120H180V240Z', fill: '#CFCECD' } },
-        { tag: 'path', attributes: { d: 'M180 60H60V240H180V60ZM240 300H0V0H240V300Z', fill: '#211E1E' } },
+        { tag: 'path', attributes: { d: 'M180 240H60V120H180V240Z', fill: '#D2D2D2' } },
+        { tag: 'path', attributes: { d: 'M180 60H60V240H180V60ZM240 300H0V0H240V300Z', fill: '#1F1F1F' } },
       ],
     },
     {
@@ -71,7 +64,7 @@ export const OPENCODE_PROVIDER_ICON: ProviderIconSvg = {
 
 export const PI_PROVIDER_ICON: ProviderIconSvg = {
   kind: 'composite',
-  viewBox: '0 0 800 800',
+  viewBox: '106.61 106.61 586.79 586.79',
   children: [
     {
       tag: 'path',
@@ -92,8 +85,195 @@ export const PI_PROVIDER_ICON: ProviderIconSvg = {
 };
 
 export const GROK_PROVIDER_ICON: ProviderIconSvg = {
-  viewBox: '0 0 24 24',
+  viewBox: '1.85 2.4 19.2 19.2',
   path: 'M3.25 3h4.18l4.8 6.64L17.88 3h3.17l-7.36 8.65L20.44 21h-4.18l-5.16-7.14L5.02 21H1.85l7.79-9.16L3.25 3Zm3.03 1.7 10.85 14.6h1.28L7.56 4.7H6.28Z',
+};
+
+/** Google's full-colour Antigravity mark; its ids are made unique per rendered copy. */
+export const ANTIGRAVITY_PROVIDER_ICON: ProviderIconSvg = {
+  kind: 'composite',
+  viewBox: '22 22.5 136 136',
+  children: [
+    { tag: 'path', attributes: { d: "M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z", fill: "#3186FF" } },
+    {
+      tag: 'mask',
+      attributes: { height: "125", id: "mask0_6001_409", "mask-type": "alpha", maskUnits: "userSpaceOnUse", width: "136", x: "22", y: "28" },
+      children: [
+        { tag: 'path', attributes: { d: "M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z", fill: "white" } },
+      ],
+    },
+    {
+      tag: 'g',
+      attributes: { mask: "url(#mask0_6001_409)" },
+      children: [
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter0_f_6001_409)" },
+          children: [
+            { tag: 'ellipse', attributes: { cx: "36.6225", cy: "43.0872", fill: "#FFE432", rx: "36.6225", ry: "43.0872", transform: "matrix(-0.112784 0.99362 -0.99362 -0.112781 106.557 -26.4847)" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter1_f_6001_409)" },
+          children: [
+            { tag: 'ellipse', attributes: { cx: "155.163", cy: "54.9292", fill: "#FC413D", rx: "47.4118", ry: "48.4541", transform: "rotate(76.9243 155.163 54.9292)" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter2_f_6001_409)" },
+          children: [
+            { tag: 'ellipse', attributes: { cx: "14.6006", cy: "65.4425", fill: "#00B95C", rx: "49.5515", ry: "64.192", transform: "rotate(74.1257 14.6006 65.4425)" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter3_f_6001_409)" },
+          children: [
+            { tag: 'ellipse', attributes: { cx: "14.6006", cy: "65.4425", fill: "#00B95C", rx: "49.5515", ry: "64.192", transform: "rotate(74.1257 14.6006 65.4425)" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter4_f_6001_409)" },
+          children: [
+            { tag: 'ellipse', attributes: { cx: "18.1226", cy: "67.414", fill: "#00B95C", rx: "48.5679", ry: "53.4688", transform: "rotate(45.6065 18.1226 67.414)" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter5_f_6001_409)" },
+          children: [
+            { tag: 'ellipse', attributes: { cx: "121.837", cy: "166.945", fill: "#3186FF", rx: "46.6356", ry: "44.9084", transform: "rotate(76.9243 121.837 166.945)" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter6_f_6001_409)" },
+          children: [
+            { tag: 'ellipse', attributes: { cx: "53.9456", cy: "56.8997", fill: "#FBBC04", rx: "53.9456", ry: "56.8997", transform: "matrix(-0.409539 0.912293 -0.912294 -0.409537 162.811 -25.895)" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter7_f_6001_409)" },
+          children: [
+            { tag: 'path', attributes: { d: "M4.21557 239.063C-25.3231 227.467 25.1577 132.061 37.7105 100.085C50.2634 68.1097 84.3853 51.5888 113.924 63.1848C143.463 74.7809 178.474 138.65 165.921 170.626C153.368 202.601 33.7543 250.659 4.21557 239.063Z", fill: "#3186FF" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter8_f_6001_409)" },
+          children: [
+            { tag: 'path', attributes: { d: "M183.197 120.315C175.289 129.545 154.652 124.839 137.102 109.803C119.553 94.7668 111.738 75.0955 119.646 65.8656C127.554 56.6357 148.191 61.3423 165.74 76.3782C183.289 91.414 191.105 111.085 183.197 120.315Z", fill: "#749BFF" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter9_f_6001_409)" },
+          children: [
+            { tag: 'ellipse', attributes: { cx: "148.928", cy: "36.7252", fill: "#FC413D", rx: "71.1018", ry: "44.199", transform: "rotate(34.0763 148.928 36.7252)" } },
+          ],
+        },
+        {
+          tag: 'g',
+          attributes: { filter: "url(#filter10_f_6001_409)" },
+          children: [
+            { tag: 'ellipse', attributes: { cx: "37.848", cy: "46.0346", fill: "#FFEE48", rx: "38.1008", ry: "22.1575", transform: "rotate(112.516 37.848 46.0346)" } },
+          ],
+        },
+      ],
+    },
+    {
+      tag: 'defs',
+      attributes: {  },
+      children: [
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "98.4416", id: "filter0_f_6001_409", width: "111.037", x: "4.09591", y: "-44.1761" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "6.25234" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "215.86", id: "filter1_f_6001_409", width: "217.731", x: "46.2974", y: "-53.0009" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "30.2268" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "204.397", id: "filter2_f_6001_409", width: "229.238", x: "-100.018", y: "-36.7558" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "25.6957" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "204.397", id: "filter3_f_6001_409", width: "229.238", x: "-100.018", y: "-36.7558" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "25.6957" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "204.834", id: "filter4_f_6001_409", width: "205.042", x: "-84.3985", y: "-35.003" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "25.6957" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "190.791", id: "filter5_f_6001_409", width: "187.691", x: "27.9915", y: "71.5493" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "24.4184" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "197.45", id: "filter6_f_6001_409", width: "201.38", x: "-11.8808", y: "-98.7085" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "22.1301" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "260.404", id: "filter7_f_6001_409", width: "252.513", x: "-44.4432", y: "19.9522" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "19.7631" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "134.637", id: "filter8_f_6001_409", width: "140.46", x: "81.1915", y: "25.7722" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "17.6843" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "167.957", id: "filter9_f_6001_409", width: "187.555", x: "55.1499", y: "-47.2531" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "14.9365" } },
+          ],
+        },
+        {
+          tag: 'filter',
+          attributes: { "color-interpolation-filters": "sRGB", filterUnits: "userSpaceOnUse", height: "146.372", id: "filter10_f_6001_409", width: "124.223", x: "-24.2633", y: "-27.1515" },
+          children: [
+            { tag: 'feGaussianBlur', attributes: { stdDeviation: "18.4865" } },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+export const DEEPSEEK_PROVIDER_ICON: ProviderIconSvg = {
+  viewBox: '0 0 24 24',
+  path: 'M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z',
 };
 
 export interface CreateProviderIconSvgOptions {
@@ -129,8 +309,9 @@ export function createProviderIconSvg(
   }
 
   if (icon.kind === 'composite') {
+    const idSuffix = `-${++providerIconInstance}`;
     for (const child of icon.children) {
-      svg.appendChild(createProviderSvgChild(child, svg));
+      svg.appendChild(createProviderSvgChild(child, svg, idSuffix));
     }
     return svg;
   }
@@ -141,16 +322,19 @@ export function createProviderIconSvg(
   return svg;
 }
 
-function createProviderSvgChild(child: ProviderSvgChild, parent: SVGElement): SVGElement {
+let providerIconInstance = 0;
+
+/** Suffixes ids and `url(#id)` references so several copies of one icon never share a mask or filter. */
+function createProviderSvgChild(child: ProviderSvgChild, parent: SVGElement, idSuffix: string): SVGElement {
   const element = parent.createSvg(child.tag);
   for (const [name, value] of Object.entries(child.attributes)) {
-    element.setAttribute(name, value);
+    element.setAttribute(name, name === 'id'
+      ? `${value}${idSuffix}`
+      : value.replace(/url\(#([^)]+)\)/g, (_match, id: string) => `url(#${id}${idSuffix})`));
   }
 
-  if (child.tag === 'g') {
-    for (const nestedChild of child.children) {
-      element.appendChild(createProviderSvgChild(nestedChild, element));
-    }
+  for (const nestedChild of child.tag === 'path' ? [] : child.children ?? []) {
+    element.appendChild(createProviderSvgChild(nestedChild, element, idSuffix));
   }
 
   return element;

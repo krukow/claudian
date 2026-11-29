@@ -5,39 +5,23 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-
-import copilotSdkBundleEnvelopeHelpers from './copilotSdkBundleEnvelope.js';
-
-const { inspectCopilotBundleEnvelope } = copilotSdkBundleEnvelopeHelpers;
+import copilotSdkBundleEnvelope from './copilotSdkBundleEnvelope.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mainPath = path.join(root, 'main.js');
 const requiredArtifacts = ['main.js', 'manifest.json', 'styles.css'];
-export const preCollabReferenceMainBytes = 3_739_584;
+export const referenceMainBytes = 3_739_584;
 export const preStep11BundleHealthBaselineBytes = 4_896_000;
-export const preCopilotSdkBaselineMainBytes = 4_963_797;
-
-/**
- * Report the upstream 5 MB ceiling separately from this fork's hard limit. With the
- * protocol-4 SDK, main.js measures 5.374 MB, including about 272 KB for the SDK and
- * stdio transport. Keep the upstream RPC implementation intact rather than rewriting it
- * to save space. Revisit this limit only against a measured production build.
- */
-export const upstreamMainBudgetBytes = 5_000_000;
-export const mainBudgetBytes = 5_400_000;
+export const mainBudgetBytes = 5_000_000;
 export const evaluationIndicatorMs = 50;
 export const evaluationReviewThresholdMs = 150;
 const pluginArtifactNames = ['main.js', 'manifest.json'];
 
-export { inspectCopilotBundleEnvelope };
-
 export function inspectArtifactSize(mainBytes) {
   return {
     budgetExceeded: mainBytes > mainBudgetBytes,
-    copilotSdkBaselineDeltaBytes: mainBytes - preCopilotSdkBaselineMainBytes,
     healthBaselineDeltaBytes: mainBytes - preStep11BundleHealthBaselineBytes,
-    referenceDeltaBytes: mainBytes - preCollabReferenceMainBytes,
-    upstreamCeilingExceeded: mainBytes > upstreamMainBudgetBytes,
+    referenceDeltaBytes: mainBytes - referenceMainBytes,
   };
 }
 
@@ -75,6 +59,10 @@ function run() {
   }
 
   const mainContents = readFileSync(mainPath, 'utf8');
+  const { forbidden, missingStubs } = copilotSdkBundleEnvelope.inspectCopilotBundleEnvelope(mainContents);
+  if (forbidden.length || missingStubs.length) {
+    throw new Error(`Invalid Copilot SDK bundle: ${JSON.stringify({ forbidden, missingStubs })}`);
+  }
   if (mainContents.includes('ws does not work in the browser')) {
     throw new Error('main.js resolved the browser-only ws stub instead of the desktop runtime');
   }
@@ -92,18 +80,6 @@ function run() {
   if (unsupportedChunkReferences.length > 0) {
     throw new Error(
       `main.js depends on files the Obsidian Community Plugin installer does not fetch: ${unsupportedChunkReferences.join(', ')}`,
-    );
-  }
-
-  const copilotEnvelope = inspectCopilotBundleEnvelope(mainContents);
-  if (copilotEnvelope.forbidden.length > 0) {
-    throw new Error(
-      `main.js carries Copilot SDK code the bundle envelope excludes: ${copilotEnvelope.forbidden.join(', ')}`,
-    );
-  }
-  if (copilotEnvelope.missingStubs.length > 0) {
-    throw new Error(
-      `main.js is missing a fail-closed Copilot SDK stub: ${copilotEnvelope.missingStubs.join(', ')}`,
     );
   }
 
@@ -167,6 +143,9 @@ Module._load = function (request, parent, isMain) {
   if (request === 'electron') return { shell: universal };
   return originalLoad.call(this, request, parent, isMain);
 };
+if (process.argv[2] === 'preloaded') {
+  for (const dependency of JSON.parse(process.argv[3])) require(dependency);
+}
 const startedAt = performance.now();
 try {
   require(mainPath);
@@ -187,57 +166,53 @@ process.stdout.write(JSON.stringify({
     path.join(root, 'node_modules', '.bun', 'node_modules'),
     process.env.NODE_PATH,
   ].filter(candidate => candidate && existsSync(candidate)).join(path.delimiter);
-  const samples = [];
-  for (let index = 0; index < 7; index += 1) {
-    const result = spawnSync(process.execPath, ['-e', childScript, mainPath], {
-      cwd: root,
-      encoding: 'utf8',
-      env: childNodePath
-        ? { ...process.env, NODE_PATH: childNodePath }
-        : process.env,
-    });
-    if (result.status !== 0) {
-      throw new Error(`Module evaluation harness failed: ${result.stderr || result.stdout}`);
+  const hostDependencies = [...new Set([...mainContents.matchAll(/require\(["']((?:@codemirror|@lezer)\/[^"']+)["']\)/g)].map(match => match[1]))];
+  const measure = (mode) => {
+    const samples = [];
+    for (let index = 0; index < 7; index += 1) {
+      const result = spawnSync(process.execPath, ['-e', childScript, mainPath, mode, JSON.stringify(hostDependencies)], {
+        cwd: root,
+        encoding: 'utf8',
+        env: childNodePath
+          ? { ...process.env, NODE_PATH: childNodePath }
+          : process.env,
+      });
+      if (result.status !== 0) {
+        throw new Error(`Module evaluation harness failed: ${result.stderr || result.stdout}`);
+      }
+      let sample;
+      try {
+        sample = JSON.parse(result.stdout.trim());
+      } catch {
+        throw new Error(`Module evaluation harness returned an invalid duration: ${JSON.stringify(result.stdout)}`);
+      }
+      if (
+        !Number.isFinite(sample.durationMs)
+        || sample.childProcessStarts !== 0
+        || sample.networkListens !== 0
+        || sample.wasmInitializations !== 0
+      ) {
+        throw new Error(
+          `Module evaluation eagerly initialized a deferred runtime: ${JSON.stringify(sample)}`,
+        );
+      }
+      samples.push(sample.durationMs);
     }
-    let sample;
-    try {
-      sample = JSON.parse(result.stdout.trim());
-    } catch {
-      throw new Error(`Module evaluation harness returned an invalid duration: ${JSON.stringify(result.stdout)}`);
-    }
-    if (
-      !Number.isFinite(sample.durationMs)
-      || sample.childProcessStarts !== 0
-      || sample.networkListens !== 0
-      || sample.wasmInitializations !== 0
-    ) {
-      throw new Error(
-        `Module evaluation eagerly initialized a deferred runtime: ${JSON.stringify(sample)}`,
-      );
-    }
-    samples.push(sample.durationMs);
-  }
-  samples.sort((left, right) => left - right);
-  const medianMs = samples[Math.floor(samples.length / 2)];
+    samples.sort((left, right) => left - right);
+    return samples[Math.floor(samples.length / 2)];
+  };
+  const medianMs = measure('cold');
+  const preloadedMs = measure('preloaded');
   const deltaMiB = artifact.referenceDeltaBytes / 1024 / 1024;
 
   console.log(
     `main.js ${(mainBytes / 1024 / 1024).toFixed(2)} MiB (${mainBytes} bytes); `
-    + `fork budget ${mainBudgetBytes} bytes; `
-    + `inherited upstream ceiling ${upstreamMainBudgetBytes} bytes; `
-    + `pre-Copilot baseline delta ${signed(artifact.copilotSdkBaselineDeltaBytes)} bytes; `
-    + `pre-Collab reference delta ${signed(artifact.referenceDeltaBytes)} bytes `
+    + `reference delta ${signed(artifact.referenceDeltaBytes)} bytes `
     + `(${signed(deltaMiB.toFixed(2))} MiB); `
     + `pre-Step-11 health baseline delta ${signed(artifact.healthBaselineDeltaBytes)} bytes; `
-    + `median cold evaluation ${medianMs.toFixed(1)} ms`,
+    + `median cold Node evaluation ${medianMs.toFixed(1)} ms; `
+    + `with host dependencies preloaded ${preloadedMs.toFixed(1)} ms (Node proxies)`,
   );
-  if (artifact.upstreamCeilingExceeded) {
-    console.warn(
-      `main.js is ${mainBytes} bytes, past the inherited upstream ceiling of `
-      + `${upstreamMainBudgetBytes} bytes; ${mainBudgetBytes - mainBytes} bytes of the fork `
-      + 'budget remain.',
-    );
-  }
   const evaluation = inspectEvaluationDuration(medianMs);
   if (evaluation === 'review-required') {
     console.warn(

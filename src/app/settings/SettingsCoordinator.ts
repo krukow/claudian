@@ -1,3 +1,5 @@
+import { SerialQueue } from '@/utils/SerialQueue';
+
 export type SettingsMutation<T extends object> = (
   settings: T,
 ) => void | Promise<void>;
@@ -20,7 +22,7 @@ export class SettingsPostCommitError extends Error {
   }
 }
 
-function restoreSettings<T extends object>(settings: T, snapshot: T): void {
+function publishSettings<T extends object>(settings: T, snapshot: T): void {
   const target = settings as Record<string, unknown>;
   const source = snapshot as Record<string, unknown>;
   for (const key of Object.keys(target)) {
@@ -32,29 +34,39 @@ function restoreSettings<T extends object>(settings: T, snapshot: T): void {
 }
 
 export class SettingsCoordinator<T extends object> {
-  private tail: Promise<void> = Promise.resolve();
+  private readonly queue = new SerialQueue();
 
   constructor(
     private readonly settings: T,
     private readonly persist: (settings: T) => Promise<void>,
+    private readonly publish?: (settings: Readonly<T>, previous: Readonly<T>) => void | Promise<void>,
   ) {}
+
+  /** Excludes mutations whose persistence is still pending. Callers must not mutate this view. */
+  getCommittedSettings(): Readonly<T> {
+    return this.settings;
+  }
 
   mutate(
     mutation: SettingsMutation<T>,
     onCommitted?: SettingsCommit<T>,
   ): Promise<void> {
-    return this.enqueueTransactional(async () => {
-      await mutation(this.settings);
-      await this.persist(this.settings);
+    return this.#enqueueTransactional(async (draft) => {
+      await mutation(draft);
+      await this.persist(draft);
+      return true;
     }, onCommitted);
   }
 
-  mutateConditionally(mutation: ConditionalSettingsMutation<T>): Promise<void> {
-    return this.enqueueTransactional(async () => {
-      if (await mutation(this.settings)) {
-        await this.persist(this.settings);
-      }
-    });
+  mutateConditionally(
+    mutation: ConditionalSettingsMutation<T>,
+    onCommitted?: SettingsCommit<T>,
+  ): Promise<void> {
+    return this.#enqueueTransactional(async (draft) => {
+      if (!await mutation(draft)) return false;
+      await this.persist(draft);
+      return true;
+    }, onCommitted);
   }
 
   persistCurrent(): Promise<void> {
@@ -62,27 +74,24 @@ export class SettingsCoordinator<T extends object> {
   }
 
   private enqueue(operation: () => Promise<void>): Promise<void> {
-    const result = this.tail.then(operation);
-    this.tail = result.catch(() => undefined);
-    return result;
+    return this.queue.run(operation);
   }
 
-  private enqueueTransactional(
-    operation: () => Promise<void>,
+  #enqueueTransactional(
+    /** Resolves false to discard the draft without committing or publishing it. */
+    operation: (draft: T) => Promise<boolean>,
     onCommitted?: SettingsCommit<T>,
   ): Promise<void> {
     return this.enqueue(async () => {
       const snapshot = structuredClone(this.settings);
-      try {
-        await operation();
-      } catch (error) {
-        restoreSettings(this.settings, snapshot);
-        throw error;
-      }
-      try {
-        await onCommitted?.(this.settings);
-      } catch (error) {
-        throw new SettingsPostCommitError(error);
+      const draft = structuredClone(this.settings);
+      if (!await operation(draft)) return;
+      publishSettings(this.settings, draft);
+      const errors: unknown[] = [];
+      try { await onCommitted?.(this.settings); } catch (error) { errors.push(error); }
+      try { await this.publish?.(this.settings, snapshot); } catch (error) { errors.push(error); }
+      if (errors.length > 0) {
+        throw new SettingsPostCommitError(errors.length === 1 ? errors[0] : new AggregateError(errors));
       }
     });
   }

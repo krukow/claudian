@@ -1,67 +1,13 @@
-# Codex Provider
+# Codex constraints
 
-`src/providers/codex/` adapts OpenAI Codex through `codex app-server` over stdio JSON-RPC 2.0.
-
-## Dependency Boundary
-
-- App-server JSON-RPC types, notifications, raw response items, and JSONL records remain provider-local until normalized into core execution events, snapshots, or history projections.
-- App-server process management, model discovery, skill listing, and chat execution may share transport primitives but must not share a live process or session implicitly.
-
-## Ownership
-
-| Component | Owns |
-| --- | --- |
-| `CodexExecutionSession` | One provider execution binding, thread/turn requests, pending notification fencing, interactions, cancellation, and provider snapshots |
-| `CodexAppServerProcess` and `CodexRpcTransport` | App-server subprocess and JSON-RPC transport mechanics |
-| `CodexNotificationRouter` | Projection of live notifications and raw response items into normalized stream chunks |
-| `history/CodexHistoryStore.ts` | Read-only JSONL replay projection, session-file lookup, and historical model recovery |
-| `CodexSkillListingService` | Independent short-lived skill-listing process and result lifecycle |
-| `CodexModelCatalogCoordinator` | Workspace model discovery snapshots and transition fencing |
-
-Live execution state and replay state are separate authorities. Do not fill gaps in one by mutating or polling the other.
-
-## Protocol Rules
-
-- The startup handshake is mandatory: send `initialize`, then notify `initialized`.
-- `initialize` must include `{ experimentalApi: true }` for extended capabilities.
-- Client requests include `thread/*`, `turn/*`, and `skills/list`.
-- Server notifications drive streaming, item events, turn completion, and usage.
-- Server requests drive approval gates and ask-user prompts; the client must answer them.
-
-## Live Output vs History
-
-- Live turn output comes from JSON-RPC notifications. `thread/start` and `thread/resume` request `experimentalRawEvents: true`.
-- `CodexNotificationRouter` projects normalized notifications and raw response items into Claudian `StreamChunk`s.
-- Do not reintroduce live JSONL polling unless the app-server stops emitting equivalent notifications and the tradeoff is documented with a current wire trace.
-- JSONL is the replay source for history hydration and session-file discovery.
-
-## Design Rules
-
-- Native transcripts live under `~/.codex/sessions/` and may move to sibling `archived_sessions/`; resolve both through `CodexHistoryPathResolver` (WSL and home-dir aware).
-- An explicit enabled-model array is ordered user state and its first currently available model is the provider fallback, including when retargeting legacy global model/effort/service-tier projections. Legacy `visibleModels: null` derives native-default-first order from the current catalog until the user changes visibility or order; never collapse an explicit full-list order back to `null`.
-- `CodexSkillListingService` uses a separate short-lived app-server process for `skills/list`. Do not couple skill discovery to the active chat runtime.
-- Runtime fingerprint changes invalidate existing Codex sessions. The fingerprint includes `OPENAI_MODEL`, `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `PATH`, explicit/host CLI-path inputs, installation method, and WSL distro override.
-- Existing threads require `thread/resume` before operations in a new app-server process.
-- For forks, resume the new fork thread before `thread/rollback`.
-- Notifications can arrive before `turn/start` returns; preserve pending-turn buffering.
-- Compact turns get their ID from `turn/started`, not from the `thread/compact/start` response.
-
-## History Gotchas
-
-- A session file may contain legacy records and modern records. Prefer the modern path if any modern records are present.
-- Do not replay `type: 'compacted'` `replacement_history` as visible UI history. The durable visible marker is `event_msg:context_compacted`.
-- Session file names may include a date prefix. Keep DFS fallback in session-file lookup.
-- Historical selected-model recovery must honor the persisted rollback/fork checkpoint. For a materialized fork, validate the source segment before trusting the fork transcript, search trusted archived roots when the active session path no longer exists, and never make invalidated thread metadata resumable.
-
-## Runtime Gotchas
-
-- Images are written to a temp directory, passed as local image paths, and cleaned up in `query()` `finally`.
-- `serverRequest/resolved` can auto-dismiss approval or ask-user UI without client input.
-- The shared no-op task-result interpreter is intentional because Claudian's Claude async-agent task system does not apply to Codex.
-- Codex is opt-in and must stay disabled by default.
-
-## Invariants
-
-- A thread must be started or resumed before a turn, rollback, or compact operation targets it in the current app-server process.
-- Only current binding, provider generation, and turn notifications may update the active execution.
-- Provider state persists opaque Codex thread and fork metadata; feature code must not reconstruct it.
+- Keep the initialization handshake and experimental capability/raw-event opt-ins. Use live notifications, not transcript polling; reintroducing polling requires evidence that equivalent native notifications disappeared.
+- Runtime-input changes (any environment key, CLI path, installation method, WSL distro) restart the app-server and keep thread bindings, which resume on the replacement server. A started thread is published as the binding only once Codex accepts its first turn: Codex writes no rollout before that, so resuming it fails (`no rollout found`). History-only `previousSegments` written by earlier versions stay readable only while their store stays under the current trusted roots. Stale catalog/command generations must not publish results.
+- The app-server is provider-owned and shared. Caller/session cancellation never shuts it down. Fingerprint changes send new work to a new server while the old server drains; disable/unload cancels and shuts down all generations. Idle session release unsubscribes its thread, not the server.
+- Await one startup plugin reconciliation before thread execution or skill listing. Reconciliation failure warns and allows work to continue; model/history reads need only initialization. Unsubscribe alone does not cancel a turn, and resume on a subscribed loaded thread can ignore instruction overrides.
+- Unsubscribe removes turn/item delivery, but thread status and closed notifications remain broadcast. Keep native cleanup ownership for late activity until closure or safe reattachment; detaching a chat must not retain its UI. Cleanup reads use metadata (`includeTurns: false`) because ephemeral threads reject history reads.
+- Start/resume threads in the current app-server process before targeting operations, including reverting an adopted fork child.
+- Notifications can precede turn-start responses. Compact turn identity comes from the started event, not its request response; preserve buffering and binding fences.
+- Compaction replacement history is not visible history; render only the boundary and deduplicate its record/event representations.
+- History files can move to archived roots. Recover models only from valid rollback/fork checkpoints, verifying the source segment before trusting a materialized fork; never make invalidated metadata (including `previousSegments`, which forks inherit as history only) resumable, a fork source, or a model-recovery source.
+- Temporary image lifetime includes steering, failure, and disposal. Native server-request resolution can dismiss interactions without client input.
+- Session dynamic tools are fixed at `thread/start` and persisted in the rollout; keep legacy-flat specs consistent with other dynamic tools. The session-tool version marker records which tools a thread started with; older threads lack the newer tools and must not emulate them. Forks and side chats may inherit specs without a bound handler: return an error result. Keep their call-time gate on the shared session-tool policy, separate from the ordinary dynamic-tool policy check, and bind handler cancellation to the owning run through interruption, settlement, and release.

@@ -1,14 +1,7 @@
-.claudian-tool-call {
-  margin: 8px 0;
-}
-
-.claudian-tool-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-  cursor: pointer;
-  overflow: hidden;
+.claudian-tool-header,
+.claudian-write-edit-header {
+  /* Suppress Obsidian hover tooltips while preserving accessible labels. */
+  --no-tooltip: true;
 }
 
 .claudian-tool-header:hover {
@@ -29,7 +22,7 @@
 
 .claudian-tool-name {
   font-family: var(--font-monospace);
-  font-size: 13px;
+  font-size: calc(13 * var(--claudian-font-px));
   font-weight: 400;
   color: var(--text-normal);
   white-space: nowrap;
@@ -38,7 +31,7 @@
 
 .claudian-tool-summary {
   font-family: var(--font-monospace);
-  font-size: 13px;
+  font-size: calc(13 * var(--claudian-font-px));
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -57,7 +50,7 @@
 
 .claudian-tool-bash-command {
   font-family: var(--font-monospace);
-  font-size: 12px;
+  font-size: calc(12 * var(--claudian-font-px));
   line-height: 1.4;
   color: var(--text-normal);
   white-space: pre-wrap;
@@ -65,20 +58,9 @@
   padding: 2px 0 4px;
 }
 
-/* Legacy: StatusPanel bash entries still use claudian-tool-label */
-.claudian-tool-label {
-  font-family: var(--font-monospace);
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--text-normal);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .claudian-tool-current {
   font-family: var(--font-monospace);
-  font-size: 13px;
+  font-size: calc(13 * var(--claudian-font-px));
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -115,12 +97,8 @@
   color: var(--color-orange);
 }
 
-/* Tool call content - border style (like thinking block) */
-.claudian-tool-content {
-  padding: 4px 0;
-  padding-inline-start: 16px;
-  margin-inline-start: 7px;
-  border-inline-start: 2px solid var(--background-modifier-border);
+.claudian-tool-status.status-cancelled {
+  color: var(--text-muted);
 }
 
 /* Tool content variants that render inline widgets instead of bordered results */
@@ -134,7 +112,7 @@
 /* Expanded content: per-line rendering */
 .claudian-tool-lines {
   font-family: var(--font-monospace);
-  font-size: 12px;
+  font-size: calc(12 * var(--claudian-font-px));
   line-height: 1.4;
   overflow-x: auto;
 }
@@ -161,7 +139,7 @@
   font-style: italic;
   padding: 4px 0;
   font-family: var(--font-monospace);
-  font-size: 12px;
+  font-size: calc(12 * var(--claudian-font-px));
 }
 
 /* ToolSearch expanded: icon + tool name rows */
@@ -171,7 +149,7 @@
   gap: 4px;
   padding: 2px 0;
   font-family: var(--font-monospace);
-  font-size: 12px;
+  font-size: calc(12 * var(--claudian-font-px));
   color: var(--text-muted);
 }
 
@@ -199,7 +177,7 @@
   text-decoration: none;
   cursor: pointer;
   font-family: var(--font-monospace);
-  font-size: 12px;
+  font-size: calc(12 * var(--claudian-font-px));
   line-height: 1.4;
 }
 
@@ -226,18 +204,21 @@
   white-space: nowrap;
 }
 
-/* Web search summary section */
-.claudian-tool-web-summary {
-  font-family: var(--font-monospace);
-  font-size: 12px;
-  color: var(--text-muted);
-  padding-top: 4px;
-  border-top: 1px solid var(--background-modifier-border);
-  margin-top: 4px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 200px;
-  overflow-y: auto;
+/* Images produced by a tool */
+.claudian-tool-result-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.claudian-tool-result-image {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--background-modifier-border);
+  object-fit: contain;
 }
 
 /* Empty state for file search */
@@ -245,7 +226,7 @@
   color: var(--text-faint);
   font-style: italic;
   font-family: var(--font-monospace);
-  font-size: 12px;
+  font-size: calc(12 * var(--claudian-font-px));
   padding: 4px 0;
 }
 
@@ -256,7 +237,7 @@
 
 .claudian-tool-result-text {
   font-family: var(--font-monospace);
-  font-size: 12px;
+  font-size: calc(12 * var(--claudian-font-px));
   color: var(--text-muted);
   line-height: 1.4;
   white-space: pre-wrap;
@@ -266,13 +247,142 @@
 
 .claudian-tool-result-item {
   display: block;
-  margin-bottom: 2px;
 }
 
 .claudian-tool-patch-section + .claudian-tool-patch-section {
   margin-top: 10px;
 }
 
-.claudian-tool-result-item:last-child {
-  margin-bottom: 0;
+.claudian-tool-script-label {
+  color: var(--text-faint);
+  font-size: calc(11 * var(--claudian-font-px));
+  padding: 4px 0;
+}
+
+.claudian-tool-content .claudian-tool-script-code,
+.claudian-tool-content .claudian-tool-script-output {
+  font-family: var(--font-monospace);
+  font-size: calc(12 * var(--claudian-font-px));
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 300px;
+  overflow: auto;
+  padding: 6px 8px;
+  margin: 0 0 4px;
+  background: var(--background-secondary);
+  border-radius: var(--radius-s);
+}
+
+.claudian-tool-content .claudian-tool-script-code code {
+  font: inherit;
+  white-space: inherit;
+  background: none;
+  padding: 0;
+}
+
+.claudian-tool-content .claudian-tool-script-calls {
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 0;
+  font-family: var(--font-monospace);
+  font-size: calc(12 * var(--claudian-font-px));
+  line-height: 1.4;
+}
+
+/* Keep the status icon in the padding so wrapped arguments align with the call name. */
+.claudian-tool-script-call {
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+
+.claudian-tool-script-call .claudian-tool-status {
+  display: inline-flex;
+  vertical-align: middle;
+  width: 14px;
+  margin-left: -20px;
+  margin-right: 6px;
+}
+
+.claudian-tool-script-call-detail {
+  color: var(--text-muted);
+}
+
+.claudian-tool-script-call-error {
+  color: var(--color-red);
+  white-space: pre-wrap;
+}
+
+/* Session tool cards (list destinations, send message) */
+.claudian-session-tool {
+  font-size: calc(12 * var(--claudian-font-px));
+  line-height: 1.5;
+}
+
+.claudian-session-tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.claudian-session-tool-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 1px 0;
+}
+
+.claudian-session-tool-title {
+  min-width: 0;
+}
+
+.claudian-session-tool-note {
+  color: var(--text-muted);
+}
+
+.claudian-session-tool-note {
+  font-style: italic;
+  padding: 2px 0;
+}
+
+.claudian-session-tool-badge {
+  padding: 0 6px;
+  border-radius: var(--radius-s);
+  background-color: var(--background-modifier-hover);
+  color: var(--text-muted);
+  font-size: calc(11 * var(--claudian-font-px));
+}
+
+.claudian-session-tool-heading {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-weight: var(--font-semibold);
+}
+
+.claudian-session-tool-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+}
+
+.claudian-session-tool-fields dt {
+  color: var(--text-muted);
+}
+
+.claudian-session-tool-fields dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0;
+  min-width: 0;
+}
+
+/* The delivered text is plain text; keep its line breaks. */
+.claudian-session-tool-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-normal);
 }

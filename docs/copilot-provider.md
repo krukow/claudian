@@ -60,6 +60,10 @@ test -d "$vault/.obsidian" &&
 
 Reopen Obsidian and enable **Claudian** under Settings > Community plugins. Open Settings > Claudian > Providers > Copilot, select **Connect Copilot**, complete browser approval if requested, and explicitly choose **Use this model**. Copying the plugin files does not connect an account or enable a model. For updates, rebuild from this fork's `main`; a Community Plugins update can replace it with upstream.
 
+When testing an update, close Obsidian and back up the existing three plugin files and `.claudian/` first. Replace only the three plugin files. On startup, Claudian migrates session metadata and keeps legacy `.inputs.json` files unchanged. To roll back, close Obsidian, keep a copy of any new sessions, and restore both the previous plugin files and the `.claudian/` backup. Do not delete the native CLI history. A disposable vault is best for a first chat. A vault at a different path has a different Copilot home, so it cannot verify that your original conversations reopen. Built-in Collab is no longer part of Claudian; keep your Collab data and use the [standalone plugin](https://github.com/YishenTu/claudian-collab) separately.
+
+When opening history, Claudian can display the linked file or folder path from an accepted, text-only legacy input (`context.linkedContent.path` or `context.currentNote.path`). It shows the path only when one metadata record owns the input and the input matches one native turn. The original prompt, note contents, editor, browser and canvas selections, images, and unknown fields stay in the legacy file: Claudian does not import them or send them to a provider. The native journal remains the source of the displayed messages. Deleting a chat does not delete the legacy input file.
+
 On the new computer, install or recreate only the MCP definitions and personal/custom skills you want, then reselect them under **Resources**. They stay opt-in, and selections and repository-skill opt-outs are machine-local. Repository skills are rediscovered from the nearest Git root at the vault's physical location, not from the plugin's source checkout. Do not copy credentials, keys, or native CLI session homes from another computer; use the sign-in flows on this one. No global MCP configuration is required.
 
 ## Sign-in
@@ -85,13 +89,14 @@ Leave **CLI path** empty for automatic discovery. Set an absolute path only when
 ## Using it
 
 - **Chat**: pick a Copilot model in the chat model selector and send a message. Text and reasoning stream as they arrive, tool calls appear as they start and finish, and usage is reported against the model's context window. Claudian does not stop chat because of elapsed time or silence. The turn continues until it finishes, you select **Stop**, or the CLI reports an error.
-- **History**: select a chat from **Chat history**, the session sidebar, or `/resume` to restore its messages, readable reasoning, and tool results from Copilot's local transcript. If the CLI split the transcript into numbered journals, keep those files alongside `events.jsonl` in this vault's Copilot home. Loading history does not start the CLI, connect MCP servers, or send a model request.
-- **Stop a response**: select **Stop** in the active chat's composer, or press **Esc**. This cancels only that tab's foreground response, including reasoning and tool approval waits, without deleting the conversation or losing queued or draft input. If the CLI does not release the turn even after disconnecting, the next message starts a fresh CLI and resumes the saved conversation. **Stopping...** remains disabled until the turn settles; stopping during preparation prevents the turn from being sent. Rewind is not interruptible through this control.
+- **History**: open a session from the session manager or `/sessions` to restore messages, reasoning, and tool results from Copilot's local transcript. If the CLI split the transcript into numbered journals, keep those files alongside `events.jsonl` in this vault's Copilot home. Loading history does not start the CLI, connect MCP servers, or send a model request.
+- **Stop a response**: select **Stop** in the active chat's composer, or press **Esc**. Stopping during submission withdraws that prompt; stopping during a response cancels it, including an approval wait. The conversation remains available and another session's turn is not stopped. If the CLI does not release the turn even after disconnecting, the next message starts a fresh CLI and resumes the saved conversation.
 - **Tools**: Copilot runs its own built-in tools with the vault as its working directory, not a filesystem sandbox. Claudian excludes tools that manage background agents or create and run workflows.
 - **Approvals**: use the single **Tool approvals** dropdown to choose **Ask**, **LLM judge**, or **Allow all** under Copilot's permission settings. The choice applies to chat on this computer, not auxiliary or restricted turns. Requests without a live owning turn are refused.
 - **Deleting a chat**: choose the trash button on a session row, or right-click the row and choose **Delete**. Confirm the named chat to remove it from Claudian; archiving first is not required. Stop running work and wait for any rewind to finish before deleting the chat, including work in another pane. Your notes and provider-native history remain untouched, and deletion cannot be undone in Claudian.
 - **Questions**: when the CLI asks a question, Claudian shows it with the choices the CLI offered.
-- **Context**: the note a message was sent from, the editor selection, and any browser or canvas selection travel with the prompt. Directories you have added as external context are opened to the session alongside the vault.
+- **Context**: linked vault content and editor, browser or canvas selections travel with the prompt. A linked folder is a reference; it does not change the working directory or grant additional permissions.
+- **Projects and messages from other sessions**: a Copilot chat can use project instructions and receive a message from another session. Its tools do not let it list, read, steer, or send messages to other sessions. Use a provider with Claudian session tools for outbound coordination.
 - **Auxiliary work**: conversation titles, inline edits, and instruction refinement each run in a separate session with a ten-minute limit. Their native session data is deleted when the work finishes, and none of them ever starts an MCP server or loads a skill.
 - **Skills**: an enabled skill's slash command appears in the chat command list. Repository skills are enabled by default; personal and custom skills require selection. Choosing one asks the CLI to expand it and sends the prompt it produced; your message is shown as you typed it. A message that starts with a slash but names no enabled skill is sent as ordinary text.
 
@@ -103,12 +108,13 @@ Leave **CLI path** empty for automatic discovery. Set an absolute path only when
 | Tool calls with output | Yes |
 | Approval prompts and questions | Yes |
 | Model selection and reasoning effort | Yes |
-| Custom instructions and instruction mode | Yes |
-| External directories as context | Yes |
+| Custom instructions | Yes |
+| Linked vault files and folders | Yes |
 | Conversation titles and inline edit | Yes |
 | Image attachments | No — an attached image is reported as unsent rather than dropped |
 | Native history restoration | Yes — existing Claudian chats from this vault's local Copilot transcripts |
 | Rewind and fork | No |
+| Read or message other Claudian sessions | No; receiving a session message is supported |
 | Plan mode | No |
 | Subagents and background agents | No |
 | Provider slash commands | Yes — the slash commands of enabled skills |
@@ -124,7 +130,7 @@ Unsupported capabilities are not offered in Claudian's UI.
 - **Allow all** uses the CLI's native permission mode to let available tools run commands, read or change files including paths outside the vault, and access unrestricted network destinations and URLs without asking. It does not enable additional tools or MCP servers.
 - **LLM judge** uses the native CLI's assisted approval: an affirmative recommendation may approve a request, while uncertain, excluded, failed, or managed-human-approval requests still ask you. The native judge can make additional model requests and uses its own model selection.
 
-These preferences apply only to persistent Copilot chat with a provider-default or unrestricted tool policy on this computer. They do not change global Copilot CLI configuration or another computer's choice. Titles, inline edits, instruction refinement, and restricted tool policies always use Ask.
+These preferences apply only to persistent Copilot chat with the provider-default tool policy on this computer. They do not change global Copilot CLI configuration or another computer's choice. Titles, inline edits, instruction refinement, and restricted tool policies always use Ask.
 
 Claudian configures each created or resumed session through the native `/permissions` command, enabling only the `AUTO_APPROVAL` feature flag for LLM judge. It does not enable general experimental mode or run a custom judge. A CLI that cannot configure the requested mode fails before a turn starts rather than silently using a different mode.
 
@@ -163,7 +169,7 @@ Select the HTTP/SSE server and choose **Sign in** beside it when its state is un
 
 Skills and local stdio servers have no Sign in control. Skills are instruction packages, not authenticated services. The native OAuth and cache-reuse flow is covered with a loopback test server; compatibility with an individual remote service still depends on that service's OAuth support.
 
-**Microsoft Entra limitation:** Importing an MCP server's configuration does not give Claudian the interactive CLI's Microsoft authentication setup. If the runtime reports that the host must configure an Entra client ID, in-app Microsoft sign-in and automatic reauthentication are unavailable. The dialog explains this limitation and offers **Close**, not **Try again**; it is a host configuration problem, not an expired-token error that another attempt can fix. The reported workaround is to close Obsidian, reconnect the server in the Copilot CLI, then reopen Obsidian. Cached credentials may work again, but this does not add automatic renewal. A newer SDK alone does not supply the missing host registration. Other retryable failures retain **Try again**, and native cleanup failures remain visible even when the primary sign-in failure cannot be retried.
+**Microsoft Entra limitation:** Importing an MCP server's configuration does not give Claudian the interactive CLI's Microsoft authentication setup. If the runtime reports that the host must configure an Entra client ID, in-app Microsoft sign-in and automatic reauthentication are unavailable. The dialog offers **Close**, not **Try again**. Reconnecting the server in the Copilot CLI can restore cached credentials but does not add automatic renewal. If the CLI instead reports that the account broker could not validate the server's advertised OAuth scopes, ask the server administrator to check those scopes. This is a different configuration error; retrying the same request will not fix it.
 
 Remembered credentials use the Copilot CLI's cache on this computer. The CLI normally uses the OS keychain, but may fall back to plaintext token files outside the vault if the keychain is unavailable. Persistence is on by default, not a keychain-only guarantee; only selected servers can use it, and Claudian never starts browser sign-in without an explicit user action. Turning the option off changes future runtime storage; it does not revoke or delete credentials already cached by the CLI.
 
@@ -202,7 +208,7 @@ An MCP configuration file is the format the Copilot CLI uses: a JSON document wi
 
 - **Sent to GitHub**: your message, the context above, the system instructions Claudian builds, and the results of tools the CLI runs. Requests are made by the Copilot CLI to GitHub's Copilot service under your own subscription.
 - **Local transcript**: the CLI writes `session-state/<session-id>/events.jsonl` under a per-vault `COPILOT_HOME`. The usual location is `~/Library/Application Support/Claudian/copilot/<vault-hash>` on macOS, `%LOCALAPPDATA%\Claudian\copilot\<vault-hash>` on Windows, or `$XDG_STATE_HOME/claudian/copilot/<vault-hash>` on Linux (`~/.local/state` if unset). The hash comes from the vault path. Claudian reads saved journals without changing them. It cleans up its own temporary sessions and newly created sessions that fail setup.
-- **Settings**: Copilot settings live in `.claudian/claudian-settings.json` inside the vault, in plain text. Never put a token or an API key there.
+- **Settings**: Copilot settings live in `.claudian/claudian-settings.json` inside the vault, in plain text. Never put a token or an API key there. Obsidian can write through linked settings files or directories; use a trusted vault and verify where a linked `.claudian` directory points before saving settings.
 - **Environment**: Claudian forwards a small host environment to the CLI and accepts only `LANG` and `LC_ALL` from provider settings. PATH, proxy reachability, and certificate trust come from the environment Obsidian itself runs in, because a vault syncs and can be shared. `COPILOT_HOME` and PATH are set by Claudian and cannot be overridden.
 - **Switched off for every session**: CLI session telemetry (`github.telemetryEnabled: false`), the shared on-disk embedding cache, MCP apps, remote sessions and export, the cross-session store, host git operations, memory, scheduling, file hooks, additional plugin directories, and ambient instruction/configuration discovery. Only explicitly selected MCP servers and the effective skill selection reach chat; every ambient server is named and disabled before the session opens. Repository skills are supplied explicitly after filesystem discovery, not by enabling broad runtime discovery. Selected servers use the native MCP credential cache by default; turn off **Remember MCP sign-ins** to keep future credentials in memory.
 - **Plugin isolation limit**: the SDK mode needed for keychain sign-in does not clear plugins already installed in this vault's `COPILOT_HOME`. Keep that home dedicated to Claudian and do not install CLI plugins into it. Plugins installed there can affect sessions even though Claudian exposes no plugin controls; disabling additional plugin directories does not disable installed plugins.
@@ -235,7 +241,7 @@ Claudian depends on `@microsoft/copilot-sdk`, which declares the native `koffi` 
 
 **"Timed out after 30 seconds preparing selected Copilot resources"** — read **Last step** in the error. It identifies permission configuration, skill loading, a tool listing, or the MCP servers still connecting. A server that remains pending can exhaust this budget even while the CLI answers status requests; the error does not necessarily mean the whole CLI was unresponsive. Check the named server or skill configuration before retrying. Claudian still releases the unprepared session and runtime rather than leaving startup work behind.
 
-**OAuth challenges in native logs** — an initial HTTP 401 or `needs-auth` event may be followed by automatic recovery using remembered credentials. Use the completed connection check, not an isolated log line, to decide whether manual sign-in is needed.
+**OAuth challenges in native logs** — an initial HTTP 401 or `needs-auth` event may be followed by automatic recovery using remembered credentials. A cold CLI can report that a server needs sign-in before cached credentials take effect. Use **Check** to confirm current readiness before signing in again; immediate readiness on every reopen is not guaranteed.
 
 **Turns fail with a transport error** — the CLI stopped answering and was terminated. Sending the message again starts a fresh one. If it repeats, run the CLI in a terminal with the same `COPILOT_HOME` to see what it reports.
 
@@ -250,7 +256,7 @@ Claudian depends on `@microsoft/copilot-sdk`, which declares the native `koffi` 
 Contributors can exercise the real SDK and installed CLI against synthetic skill packages, local MCP servers, and a loopback-only model fixture:
 
 ```bash
-CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH="/absolute/path/to/copilot" npm run check:copilot-resources -- --runInBand
+CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH="/absolute/path/to/copilot" npm run check:copilot-resources
 ```
 
 This opt-in smoke uses temporary state homes and no real account credentials or model endpoint. It covers resource isolation, automatic parent-repository skills with per-skill opt-outs and personal-skill exclusion, cold resume, MCP approval decisions, native allow-all, Allow all to Ask downgrades on resident and cold-client resumes, affirmative and failed native judge recommendations, and native skill expansion; it does not deploy the plugin or exercise the Obsidian UI.
@@ -258,5 +264,5 @@ This opt-in smoke uses temporary state homes and no real account credentials or 
 The separate native OAuth check uses a loopback authorization server, synthetic tokens, and a temporary native credential cache:
 
 ```bash
-CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH="/absolute/path/to/copilot" node scripts/run-jest.js tests/integration/providers/copilot/CopilotMcpSignIn.native.smoke.test.ts --runInBand
+CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH="/absolute/path/to/copilot" npm run check:copilot-mcp-sign-in
 ```

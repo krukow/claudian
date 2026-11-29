@@ -1,313 +1,520 @@
-import type { App, Component } from 'obsidian';
-import { MarkdownRenderer, Menu, Notice, setIcon } from 'obsidian';
+import { type Component, Notice } from 'obsidian';
 
-import type { ChatRewindMode } from '../../../core/execution';
+import { getUserDisplayText } from '@/core/prompt/promptContext';
+import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
+import { DEFAULT_CHAT_PROVIDER_ID, type ProviderCapabilities, type ProviderSubagentLifecycleAdapter } from '@/core/providers/types';
+import type { ChatMessage, ImageAttachment, SubagentInfo, ToolCallInfo } from '@/core/types';
+import type { ChatFeatureHost } from '@/features/chat/ChatFeatureHost';
+import { renderCitationGroup } from '@/features/chat/rendering/CitationRenderer';
+import { MarkdownContentRenderer, type RenderContentOptions } from '@/features/chat/rendering/markdown/MarkdownContentRenderer';
+import { getImagePreview } from '@/features/chat/rendering/markdown/previewableImages';
+import { type MessageActionCallbacks, MessageActions } from '@/features/chat/rendering/MessageActions';
+import { getResponseSegments } from '@/features/chat/rendering/NotificationBoundaries';
+import { ResponseFinalizer } from '@/features/chat/rendering/ResponseFinalizer';
 import {
-  DEFAULT_CHAT_PROVIDER_ID,
-  type ProviderCapabilities,
-  type ProviderSubagentLifecycleAdapter,
-} from '../../../core/providers/types';
-import {
-  isWriteEditTool,
-  TOOL_APPLY_PATCH,
-  TOOL_WRITE_STDIN,
-} from '../../../core/tools/toolNames';
-import { extractToolResultContent } from '../../../core/tools/toolResultContent';
-import type {
-  ChatMessage,
-  CitationGroup,
-  ImageAttachment,
-  SubagentInfo,
-  ToolCallInfo,
-} from '../../../core/types';
-import { t } from '../../../i18n/i18n';
-import { enhanceRenderedCodeFence } from '../../../shared/components/CopyableCodeFence';
-import { extractUserDisplayContent } from '../../../utils/context';
-import { formatDurationMmSs } from '../../../utils/date';
-import { processFileLinks, registerFileLinkHandler } from '../../../utils/fileLink';
-import { replaceImageEmbedsWithHtml } from '../../../utils/imageEmbed';
-import { stripLegacyInterruptIndicator } from '../../../utils/interrupt';
-import { escapeRawHtmlTags } from '../../../utils/markdownHtml';
-import {
-  escapeMathDelimitersForStreaming,
-  normalizeLatexMathDelimiters,
-} from '../../../utils/markdownMath';
-import type { FeatureHost } from '../../FeatureHost';
-import { findRewindContext } from '../rewind';
-import { ImagePreviewModal } from '../ui/ImagePreviewModal';
-import { formatConversationDirectoryTitle } from '../utils/conversationDirectoryTitle';
-import { renderCitationGroup as renderCitationBlock } from './CitationRenderer';
-import {
-  prepareDisplayOnlyCodeFences,
-  restoreDisplayOnlyCodeFences,
-} from './DisplayOnlyCodeFences';
-import { resolveSubagentAdapter } from './subagentAdapterResolution';
-import {
-  renderStoredAsyncSubagent,
-  renderStoredSubagent,
-} from './SubagentRenderer';
-import { renderStoredThinkingBlock } from './ThinkingBlockRenderer';
-import { renderStoredToolCall } from './ToolCallRenderer';
-import { createWelcomeElement } from './WelcomeRenderer';
-import { renderStoredWriteEdit } from './WriteEditRenderer';
+  appendInterruptLabel,
+  createResponseTextBlock,
+  isConsumedInterruptMarker,
+  isFoldedByLaterInterrupt,
+  isInterruptedResponse,
+  isInterruptMarker,
+  markResponseElement,
+  renderStopHook,
+} from '@/features/chat/rendering/ResponseLayout';
+import { createSessionLink, registerSessionLinkHandler } from '@/features/chat/rendering/sessionLinks';
+import { resolveStoredTaskSubagent } from '@/features/chat/rendering/subagents/storedTaskSubagent';
+import { resolveSubagentAdapter } from '@/features/chat/rendering/subagents/subagentAdapterResolution';
+import { renderSubagentHistory } from '@/features/chat/rendering/subagents/SubagentHistoryRenderer';
+import { renderStoredAsyncSubagent, renderStoredSubagent } from '@/features/chat/rendering/subagents/SubagentRenderer';
+import { renderStoredThinkingBlock } from '@/features/chat/rendering/ThinkingBlockRenderer';
+import { updateToolCallResult } from '@/features/chat/rendering/tools/ToolCallRenderer';
+import { isSilentWriteStdinTool, renderToolCard } from '@/features/chat/rendering/tools/toolCardDispatch';
+import { TranscriptFollow } from '@/features/chat/rendering/TranscriptFollow';
+import { createWelcomeElement } from '@/features/chat/rendering/WelcomeRenderer';
+import { type ConversationDirectoryEntry, formatConversationDirectoryTitle, getRenderedConversationDirectory } from '@/features/chat/utils/conversationDirectoryTitle';
+import { t } from '@/i18n/i18n';
+import { imageAttachmentPreview, ImagePreviewModal, type ImagePreviewSource } from '@/shared/modals/ImagePreviewModal';
+import { registerFileLinkHandler } from '@/utils/fileLink';
 
-export interface RenderContentOptions {
-  deferMath?: boolean;
+
+/** Rendering hooks reconnect live tool cards to their session owners. */
+export interface LiveTranscriptOptions {
+  isResponseOpen(messageId: string): boolean;
+  /** Settled messages reconnect only subagents whose owner still applies provider updates. */
+  isSubagentTracked(toolId: string): boolean;
+  onToolRendered(tool: ToolCallInfo, view: ReturnType<typeof renderToolCard>): void;
+  renderSubagent(parent: HTMLElement, info: SubagentInfo): void;
+  reservePendingSubagent(parent: HTMLElement, toolId: string): boolean;
 }
 
-export type RenderContentFn = (
-  el: HTMLElement,
-  markdown: string,
-  options?: RenderContentOptions
-) => Promise<void>;
-
-function runRendererAction(action: () => Promise<void>): void {
-  void action().catch(() => {
-    // UI actions already surface expected failures locally.
-  });
+/** Open response segments use live cards; settled messages keep the stored rendering. */
+interface MessageLiveScope {
+  options: LiveTranscriptOptions;
+  open: boolean;
 }
 
+/** Messages a transcript renders at once, counted back from its end; earlier ones render on request. */
+const RENDER_WINDOW = 40;
+
+/** Where the reader is: the first message showing at the top, and its offset from the viewport top. */
+export interface ReadingAnchor {
+  readonly messageId: string;
+  readonly offset: number;
+}
+
+/** Messages before `start` are not rendered yet; `messages` is the transcript the window was cut from. */
+interface EarlierMessages {
+  readonly messages: ChatMessage[];
+  readonly live?: LiveTranscriptOptions;
+  readonly control: HTMLElement;
+  start: number;
+}
+
+/**
+ * The window's first message at or before `index`: a prompt, so every response it renders is
+ * whole. A bare interrupt marker belongs to the response before it and never starts a window.
+ */
+function findWindowStart(messages: ChatMessage[], index: number): number {
+  for (let i = index; i > 0; i--) {
+    if (messages[i].role === 'user' && !isInterruptMarker(messages[i])) return i;
+  }
+  return 0;
+}
+
+/**
+ * Renders a tab's transcript: live and replayed messages, assistant content
+ * blocks and stored tool/subagent cards. Markdown scopes, message actions and
+ * response finalization each belong to their own collaborator; this class keeps
+ * the message-id index and forwards removed DOM to those owners.
+ */
 export class MessageRenderer {
-  private app: App;
-  private plugin: FeatureHost;
-  private component: Component;
-  private messagesEl: HTMLElement;
-  private rewindCallback?: (messageId: string, mode?: ChatRewindMode) => Promise<void>;
-  private getCapabilities: () => ProviderCapabilities;
-  private forkCallback?: (messageId: string) => Promise<void>;
-  private liveMessageEls = new Map<string, HTMLElement>();
+  private readonly app: ChatFeatureHost['app'];
+  private readonly plugin: ChatFeatureHost;
+  private readonly messagesEl: HTMLElement;
+  private readonly getCapabilities: () => ProviderCapabilities;
+  private readonly messageEls = new Map<string, HTMLElement>();
   private removeFileLinkHandler: () => void;
+  private removeSessionLinkHandler: () => void;
+  readonly #openConversation: ((conversationId: string) => Promise<void>) | undefined;
   private readonly imagePreviewModal = new ImagePreviewModal();
-  private isDisposed = false;
+  private readonly contentObserver?: MutationObserver;
+  /** Whether this presentation follows its latest content; main and side chat share it. */
+  readonly follow: TranscriptFollow;
+  readonly #markdown: MarkdownContentRenderer;
+  readonly #actions: MessageActions;
+  readonly #finalizer: ResponseFinalizer;
+  #earlier: EarlierMessages | null = null;
+
+  updateQuestionTool(tool: ToolCallInfo): void {
+    for (const element of this.messagesEl.querySelectorAll<HTMLElement>('[data-tool-id]')) {
+      if (element.dataset.toolId === tool.id) {
+        updateToolCallResult(element, tool);
+      }
+    }
+  }
 
   constructor(
-    plugin: FeatureHost,
+    plugin: ChatFeatureHost,
     component: Component,
     messagesEl: HTMLElement,
-    rewindCallback?: (messageId: string, mode?: ChatRewindMode) => Promise<void>,
-    forkCallback?: (messageId: string) => Promise<void>,
+    rewindCallback?: MessageActionCallbacks['rewind'],
+    forkCallback?: MessageActionCallbacks['fork'],
     getCapabilities?: () => ProviderCapabilities,
+    branchActions?: MessageActionCallbacks['branches'],
+    /** Opens a session from a transcript link; omitted where the presentation cannot navigate. */
+    openConversation?: (conversationId: string) => Promise<void>,
   ) {
     this.app = plugin.app;
+    this.#openConversation = openConversation;
     this.plugin = plugin;
-    this.component = component;
     this.messagesEl = messagesEl;
-    this.rewindCallback = rewindCallback;
-    this.forkCallback = forkCallback;
+    this.follow = new TranscriptFollow(messagesEl, () => plugin.settings);
     this.getCapabilities = getCapabilities ?? (() => ({
       providerId: DEFAULT_CHAT_PROVIDER_ID,
       supportsNativeHistory: false,
-      supportsPlanMode: false,
+      supportsEphemeralSessions: false,
       supportsRewind: false,
       supportsFork: false,
       supportsProviderCommands: false,
       supportsImageAttachments: false,
-      supportsInstructionMode: false,
       supportsTurnSteer: false,
       reasoningControl: 'none' as const,
     }));
+    this.#markdown = new MarkdownContentRenderer(
+      this.app, component, messagesEl, () => this.plugin.settings.mediaFolder,
+      () => this.plugin.settings.pluginRenderedFenceLanguages,
+    );
+    this.#actions = new MessageActions(messagesEl, this.getCapabilities, {
+      rewind: rewindCallback,
+      fork: forkCallback,
+      branches: branchActions,
+    }, () => this.#earlier !== null);
+    this.#finalizer = new ResponseFinalizer(
+      id => this.findMessageEl(id),
+      (el, markdown) => this.renderContent(el, markdown),
+    );
 
+    this.messagesEl.addEventListener('click', this.#onEmbeddedImageClick);
     // Register delegated click handler for file links
     this.removeFileLinkHandler = registerFileLinkHandler(this.app, this.messagesEl);
-  }
+    // Live tool cards render into the same container, so one delegated handler covers both paths.
+    this.removeSessionLinkHandler = registerSessionLinkHandler(this.messagesEl, id => { void this.#openSession(id); }, id => {
+      const summary = this.plugin.getConversationSummary(id);
+      return summary ? { title: summary.title || undefined, providerId: summary.providerId } : null;
+    });
 
-  /** Sets the messages container element. */
-  setMessagesEl(el: HTMLElement): void {
-    this.removeFileLinkHandler();
-    this.messagesEl = el;
-    this.removeFileLinkHandler = this.isDisposed
-      ? () => {}
-      : registerFileLinkHandler(this.app, this.messagesEl);
+    // Controllers also clear message DOM directly, and Obsidian loads vault image embeds after a
+    // Markdown render settles. Inspect only removed and added subtrees, rather than scanning every
+    // retained message on each streaming mutation.
+    const Observer = messagesEl.ownerDocument?.defaultView?.MutationObserver;
+    if (Observer) {
+      this.contentObserver = new Observer(records => {
+        const releaseRemoved = (el: HTMLElement) => {
+          const id = el.dataset.messageId;
+          if (id && this.messageEls.get(id) === el && !this.messagesEl.contains(el)) {
+            this.messageEls.delete(id);
+            this.#actions.forget(id);
+          }
+        };
+        for (const record of records) {
+          for (const node of record.removedNodes) {
+            if (node.nodeType !== 1) continue;
+            const el = node as HTMLElement;
+            if (this.messagesEl.contains(el)) continue;
+            releaseRemoved(el);
+            el.querySelectorAll<HTMLElement>('[data-message-id]').forEach(releaseRemoved);
+            this.#markdown.releaseRemoved(el);
+          }
+          for (const node of record.addedNodes) {
+            if (node.nodeType === 1) this.#markdown.prepareAdded(node as Element);
+          }
+        }
+      });
+      this.contentObserver.observe(messagesEl, { childList: true, subtree: true });
+    }
   }
 
   dispose(): void {
-    if (this.isDisposed) return;
-    this.isDisposed = true;
+    if (this.#markdown.isDisposed) return;
+    this.follow.dispose();
+    this.contentObserver?.disconnect();
+    this.#markdown.dispose();
     this.imagePreviewModal.close();
+    this.messagesEl.removeEventListener('click', this.#onEmbeddedImageClick);
     this.removeFileLinkHandler();
     this.removeFileLinkHandler = () => {};
-    this.liveMessageEls.clear();
+    this.removeSessionLinkHandler();
+    this.removeSessionLinkHandler = () => {};
+    this.#actions.clear();
+    this.messageEls.clear();
+    this.#earlier = null;
   }
 
-  private getSubagentAdapter(toolName?: string) {
+  /** Session links may outlive their session; a missing one is reported rather than opened. */
+  async #openSession(conversationId: string): Promise<void> {
+    try {
+      const open = this.#openConversation;
+      if (!open) {
+        new Notice(t('chat.sessionTools.openUnavailable'));
+        return;
+      }
+      await this.plugin.ensureConversationMetadataLoaded([conversationId]);
+      if (!this.plugin.getConversationSummary(conversationId)) {
+        new Notice(t('chat.sessionTools.sessionMissing'));
+        return;
+      }
+      await open(conversationId);
+    } catch (error) {
+      new Notice(t('chat.sessionTools.openFailed', { message: error instanceof Error ? error.message : String(error) }));
+    }
+  }
+
+  #resolveSubagentAdapter(toolName?: string) {
     return resolveSubagentAdapter(this.getCapabilities().providerId, toolName);
   }
 
-  private shouldExpandFileEditsByDefault(): boolean {
-    return this.plugin.settings?.expandFileEditsByDefault === true;
-  }
-
-  private getUserMessageTextToShow(msg: ChatMessage): string {
-    return msg.displayContent ?? extractUserDisplayContent(msg.content) ?? msg.content;
-  }
-
-  private applyTocTitle(msgEl: HTMLElement, text: string): void {
-    const tocTitle = formatConversationDirectoryTitle(text);
-    if (tocTitle) {
-      msgEl.setAttribute('data-toc-title', tocTitle);
-    } else {
-      msgEl.removeAttribute('data-toc-title');
-    }
-  }
-
   // ============================================
-  // Streaming Message Rendering
+  // Message Rendering
   // ============================================
 
   /**
-   * Adds a new message to the chat during streaming.
+   * Adds a new message to the chat during streaming, following it only for a reader at the bottom.
    * Returns the message element for content updates.
    */
-  addMessage(msg: ChatMessage): HTMLElement {
-    // Render images above message bubble for user messages
-    if (msg.role === 'user' && msg.images && msg.images.length > 0) {
-      this.renderMessageImages(this.messagesEl, msg.images);
+  addMessage(msg: ChatMessage, afterMessageId?: string): HTMLElement {
+    if (msg.role === 'user' && msg.displayContent === '' && !msg.images?.length) {
+      return this.messagesEl;
     }
-
-    // Skip empty bubble for image-only messages
+    const followArrival = this.follow.holdArrival();
+    if (afterMessageId !== undefined) this.#revealThrough(afterMessageId);
+    const previous = this.messagesEl.lastChild;
+    let element: HTMLElement;
     if (msg.role === 'user') {
-      const textToShow = this.getUserMessageTextToShow(msg);
-      if (!textToShow) {
-        this.scrollToBottom();
-        const lastChild = this.messagesEl.lastElementChild as HTMLElement;
-        return lastChild ?? this.messagesEl;
-      }
+      const msgEl = this.#renderUserMessage(msg, { live: true });
+      element = msgEl ?? (this.messagesEl.lastElementChild as HTMLElement | null) ?? this.messagesEl;
+    } else {
+      const { msgEl } = this.#createMessageEl(msg);
+      this.#actions.appendTimestamp(msgEl, msg.completedAt);
+      element = msgEl;
     }
-
-    const msgEl = this.messagesEl.createDiv({
-      cls: `claudian-message claudian-message-${msg.role}`,
-      attr: {
-        'data-message-id': msg.id,
-        'data-role': msg.role,
-      },
-    });
-
-    const contentEl = msgEl.createDiv({ cls: 'claudian-message-content', attr: { dir: 'auto' } });
-
-    if (msg.role === 'user') {
-      const textToShow = this.getUserMessageTextToShow(msg);
-      if (textToShow) {
-        const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
-        void this.renderContent(textEl, textToShow);
-        this.addUserCopyButton(msgEl, textToShow);
-        this.applyTocTitle(msgEl, textToShow);
-      }
-      if (this.rewindCallback || this.forkCallback) {
-        this.liveMessageEls.set(msg.id, msgEl);
-      }
+    const anchor = afterMessageId === undefined ? null : this.findMessageEl(afterMessageId);
+    if (anchor) {
+      // A user message may render both an image group and a text bubble.
+      const added: ChildNode[] = [];
+      for (let node = previous ? previous.nextSibling : this.messagesEl.firstChild; node; node = node.nextSibling) added.push(node);
+      anchor.after(...added);
     }
-
-    this.scrollToBottom();
-    return msgEl;
+    followArrival();
+    return element;
   }
 
-  updateLiveUserMessage(msg: ChatMessage): void {
-    if (msg.role !== 'user') {
-      return;
-    }
-
-    const msgEl = this.liveMessageEls.get(msg.id)
-      ?? this.messagesEl.querySelector<HTMLElement>(`[data-message-id="${msg.id}"]`);
-    if (!msgEl) {
-      return;
-    }
-
-    const contentEl = msgEl.querySelector<HTMLElement>('.claudian-message-content');
-    if (!contentEl) {
-      return;
-    }
-
-    contentEl.empty();
-
-    const textToShow = this.getUserMessageTextToShow(msg);
-    if (textToShow) {
-      const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
-      void this.renderContent(textEl, textToShow);
-      this.applyTocTitle(msgEl, textToShow);
-    } else {
-      msgEl.removeAttribute('data-toc-title');
-    }
-
-    const toolbar = msgEl.querySelector<HTMLElement>('.claudian-user-msg-actions');
-    if (toolbar) {
-      toolbar.querySelectorAll('.claudian-user-msg-copy-btn').forEach((el) => el.remove());
-    }
-
-    if (textToShow) {
-      this.addUserCopyButton(msgEl, textToShow);
-    }
+  getMessageContentEl(messageId: string): HTMLElement | null {
+    return this.findMessageEl(messageId)?.querySelector<HTMLElement>('.claudian-message-content') ?? null;
   }
 
   removeMessage(messageId: string): void {
-    const msgEl = this.liveMessageEls.get(messageId)
-      ?? this.messagesEl.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
+    this.#forgetEarlier(messageId);
+    this.messagesEl.querySelector(`[data-user-message-id="${messageId}"]`)?.remove();
+    const msgEl = this.findMessageEl(messageId);
     if (!msgEl) {
       return;
     }
 
+    this.#markdown.release(msgEl);
     msgEl.remove();
-    this.liveMessageEls.delete(messageId);
+    this.#actions.forget(messageId);
+    this.messageEls.delete(messageId);
   }
 
-  // ============================================
-  // Stored Message Rendering (Batch/Replay)
-  // ============================================
-
   /**
-   * Renders all messages for conversation load/switch.
+   * Renders a transcript for conversation load/switch: its latest messages, below a control
+   * that renders earlier ones on request.
    * @param messages Array of messages to render
    * @param getGreeting Function to get greeting text
    * @returns The newly created welcome element
    */
   renderMessages(
     messages: ChatMessage[],
-    getGreeting: () => string
+    getGreeting: () => string,
+    live?: LiveTranscriptOptions,
   ): HTMLElement {
+    this.#markdown.release();
     this.messagesEl.empty();
-    this.liveMessageEls.clear();
+    this.#actions.clear();
+    this.messageEls.clear();
+    this.#earlier = null;
 
     // Recreate welcome element after clearing
     const newWelcomeEl = createWelcomeElement(this.messagesEl, getGreeting());
-
-    for (let i = 0; i < messages.length; i++) {
-      this.renderStoredMessage(messages[i], messages, i);
+    const start = findWindowStart(messages, messages.length - RENDER_WINDOW);
+    if (start > 0) {
+      // A copy, so later appends cannot shift the window; `removeMessage` keeps it in sync.
+      this.#earlier = { messages: messages.slice(), live, control: this.#createEarlierControl(), start };
     }
+    this.#renderRange(messages, start, messages.length, live);
 
-    this.scrollToBottom();
+    this.follow.land();
     return newWelcomeEl;
   }
 
-  renderStoredMessage(msg: ChatMessage, allMessages?: ChatMessage[], index?: number): void {
-    // Bare interrupt marker: user-role interrupts (Claude bracket markers) always render
-    // as a standalone indicator. Assistant-role interrupts (Codex partial responses)
-    // only use the bare marker when there's no content to preserve.
-    if (msg.isInterrupt && (msg.role === 'user' || !this.hasVisibleContent(msg))) {
-      this.renderInterruptMessage();
+  /** Renders the window's earlier messages above it, the next block or all, keeping the reading position. */
+  revealEarlierMessages(all = false): void {
+    const earlier = this.#earlier;
+    if (earlier) this.#revealFrom(all ? 0 : findWindowStart(earlier.messages, earlier.start - RENDER_WINDOW));
+  }
+
+  /** Lists the transcript's prompts without materializing the earlier message bodies. */
+  getDirectoryEntries(): ConversationDirectoryEntry[] {
+    const entries: ConversationDirectoryEntry[] = [];
+    const earlier = this.#earlier;
+    if (earlier) {
+      for (let index = 0; index < earlier.start; index += 1) {
+        const message = earlier.messages[index];
+        if (message.role !== 'user' || message.isRebuiltContext || isInterruptMarker(message)) continue;
+        const title = formatConversationDirectoryTitle(getUserDisplayText(message));
+        if (title) entries.push({ title, reveal: () => {
+          this.#revealThrough(message.id);
+          return this.findMessageEl(message.id);
+        } });
+      }
+    }
+    return entries.concat(getRenderedConversationDirectory(this.messagesEl));
+  }
+
+  #revealFrom(start: number): void {
+    const earlier = this.#earlier;
+    if (!earlier || start >= earlier.start || this.#markdown.isDisposed) return;
+    const { messages, live, control } = earlier;
+    const end = earlier.start;
+    const firstPromptId = this.messagesEl.querySelector<HTMLElement>('[data-role="user"]')?.dataset.messageId;
+    const fromBottom = this.messagesEl.scrollHeight - this.messagesEl.scrollTop;
+    const last = this.messagesEl.lastChild;
+    this.#renderRange(messages, start, end, live);
+    const added: ChildNode[] = [];
+    for (let node = last ? last.nextSibling : null; node; node = node.nextSibling) added.push(node);
+    control.after(...added);
+    earlier.start = start;
+    if (start === 0) {
+      this.#earlier = null;
+      // Keep keyboard focus in the transcript when its focused control goes away.
+      if (control.contains(control.ownerDocument.activeElement)) {
+        if (!this.messagesEl.hasAttribute('tabindex')) this.messagesEl.tabIndex = -1;
+        this.messagesEl.focus({ preventScroll: true });
+      }
+      control.remove();
+    }
+    // Only the transcript's first prompt lacks branch controls; the old and new first prompts change role.
+    const newFirstPromptId = this.messagesEl.querySelector<HTMLElement>('[data-role="user"]')?.dataset.messageId;
+    this.#actions.refreshBranchButtons(messages.filter(message => message.id === firstPromptId || message.id === newFirstPromptId));
+    this.messagesEl.scrollTop = this.messagesEl.scrollHeight - fromBottom;
+  }
+
+  /** The reading position by message, which survives rerendering and messages added below it. */
+  captureReadingAnchor(): ReadingAnchor | null {
+    if (this.messagesEl.clientHeight === 0) return null;
+    const top = this.messagesEl.getBoundingClientRect().top;
+    for (const child of Array.from(this.messagesEl.children) as HTMLElement[]) {
+      const messageId = child.dataset.messageId;
+      if (!messageId) continue;
+      const rect = child.getBoundingClientRect();
+      if (rect.bottom > top) return { messageId, offset: rect.top - top };
+    }
+    return null;
+  }
+
+  /** Renders the window down to the anchor's message if needed, then shows it where the reader left it. */
+  restoreReadingAnchor(anchor: ReadingAnchor): void {
+    if (this.messagesEl.clientHeight === 0) return;
+    this.#revealThrough(anchor.messageId);
+    const el = this.findMessageEl(anchor.messageId);
+    if (!el) return;
+    const offset = el.getBoundingClientRect().top - this.messagesEl.getBoundingClientRect().top;
+    this.messagesEl.scrollTop += offset - anchor.offset;
+    this.follow.keepReadingPosition();
+  }
+
+  /** A removed message must not come back when its earlier block is revealed. */
+  #forgetEarlier(messageId: string): void {
+    const earlier = this.#earlier;
+    const index = earlier?.messages.findIndex(message => message.id === messageId) ?? -1;
+    if (!earlier || index < 0) return;
+    earlier.messages.splice(index, 1);
+    if (index < earlier.start) earlier.start--;
+  }
+
+  /** Renders the window down to an unrendered earlier message, e.g. before inserting beside it. */
+  #revealThrough(messageId: string): void {
+    const earlier = this.#earlier;
+    const index = earlier?.messages.findIndex(message => message.id === messageId) ?? -1;
+    if (earlier && index >= 0) this.#revealFrom(findWindowStart(earlier.messages, index));
+  }
+
+  #createEarlierControl(): HTMLElement {
+    const control = this.messagesEl.createDiv({ cls: 'claudian-earlier-messages' });
+    const button = control.createEl('button', {
+      cls: 'claudian-earlier-messages-btn', text: t('chat.showEarlierMessages'), attr: { type: 'button' },
+    });
+    button.addEventListener('click', () => this.revealEarlierMessages());
+    return control;
+  }
+
+  #renderRange(messages: ChatMessage[], start: number, end: number, live?: LiveTranscriptOptions): void {
+    const openIds = live ? new Set(messages.filter(message => live.isResponseOpen(message.id))
+      .flatMap(message => getResponseSegments(message, messages).map(segment => segment.id))) : undefined;
+    for (let i = start; i < end; i++) {
+      this.renderStoredMessage(messages[i], messages, i, live && { options: live, open: openIds?.has(messages[i].id) === true });
+    }
+  }
+
+  renderStoredMessage(msg: ChatMessage, allMessages?: ChatMessage[], index?: number, scope?: MessageLiveScope): void {
+    const open = !!scope && (scope.options.isResponseOpen(msg.id)
+      || (msg.isAutomaticResponse === true && msg.completedAt === undefined && !this.#hasVisibleContent(msg)));
+    const live = scope && { options: scope.options, open: scope.open || open };
+    // Bare interrupt marker: user-role interrupts (Claude bracket markers) and
+    // assistant-role interrupts without content (Codex aborted turns). The
+    // interrupted response it ends already shows it inside its disclosure.
+    if (isInterruptMarker(msg)) {
+      const previous = allMessages?.[(index ?? 0) - 1];
+      if (!previous || !isConsumedInterruptMarker(msg, allMessages ?? [], index)
+        || !this.messageEls.get(previous.id)?.isConnected) this.#renderInterruptMessage();
       return;
     }
 
     // Skip rebuilt context messages (history sent to SDK on session reset)
     // These are internal context for the AI, not actual user messages to display
-    if (msg.isRebuiltContext) {
+    if (msg.isRebuiltContext || (msg.role === 'user' && msg.displayContent === '' && !msg.images?.length)) {
       return;
     }
 
-    // Render images above bubble for user messages
-    if (msg.role === 'user' && msg.images && msg.images.length > 0) {
-      this.renderMessageImages(this.messagesEl, msg.images);
+    if (msg.role === 'user') {
+      this.#renderUserMessage(msg, { live: false, allMessages, index });
+      return;
+    }
+    const interrupted = isInterruptedResponse(msg, allMessages ?? [msg], index);
+    // An interrupted reply whose output is all hidden still ends its turn's fold.
+    if (msg.role === 'assistant' && !this.#hasVisibleContent(msg) && !open && !interrupted) {
+      // A pre-output notification can leave an empty first segment that still
+      // anchors its continuation's work disclosure when the transcript rerenders.
+      const anchorsContinuation = allMessages?.some(message => message !== msg
+        && getResponseSegments(message, allMessages).includes(msg));
+      if (!anchorsContinuation) return;
     }
 
-    // Skip empty bubble for image-only messages
-    if (msg.role === 'user') {
-      const textToShow = this.getUserMessageTextToShow(msg);
-      if (!textToShow) {
-        return;
+    const { msgEl, contentEl } = this.#createMessageEl(msg);
+    if (msg.role === 'assistant') {
+      this.#renderAssistantContent(msg, contentEl, live);
+      for (const card of contentEl.querySelectorAll<HTMLElement>('[data-subagent-id], [data-async-subagent-id]')) {
+        const id = card.dataset.subagentId ?? card.dataset.asyncSubagentId;
+        const info = msg.toolCalls?.find(tool => tool.id === id)?.subagent;
+        if (info) renderSubagentHistory(card, info, allMessages ?? [msg]);
+      }
+      if (msg.isInterrupt || interrupted) {
+        this.appendInterruptIndicator(contentEl);
       }
     }
-    if (msg.role === 'assistant' && !this.hasVisibleContent(msg)) {
-      return;
-    }
 
+    this.#actions.appendTimestamp(msgEl, msg.completedAt);
+    const next = index === undefined ? undefined : allMessages?.[index + 1];
+    if (msg.role === 'assistant' && !open && !isFoldedByLaterInterrupt(msg, allMessages ?? [msg], index)
+      && (msg.durationSeconds !== undefined || next?.role !== 'assistant'
+      || interrupted || msg.contentBlocks?.some(block => block.type === 'task_notification'))) {
+      this.finalizeResponse(msg, allMessages ?? [msg], true, index);
+    }
+  }
+
+  /**
+   * Renders a prompt's images above its bubble, then the bubble unless it would
+   * be empty and carry no branch controls. Returns the bubble when rendered.
+   */
+  #renderUserMessage(
+    msg: ChatMessage,
+    context: { live: true } | { live: false; allMessages?: ChatMessage[]; index?: number },
+  ): HTMLElement | null {
+    const text = getUserDisplayText(msg);
+    if (msg.images && msg.images.length > 0) {
+      const imagesEl = this.#renderMessageImages(msg.images);
+      imagesEl.dataset.userMessageId = msg.id;
+      if (!text) this.#actions.appendTimestamp(imagesEl, msg.timestamp);
+    }
+    if (!text && !this.#actions.branchesEnabled) return null;
+
+    const { msgEl, contentEl } = this.#createMessageEl(msg);
+    if (msg.displayLinkedContentPath) {
+      contentEl.createEl('small', { text: t('chat.linkedContent.path', { path: msg.displayLinkedContentPath }) });
+    }
+    if (msg.sessionMessage) {
+      const { from, sessionId } = msg.sessionMessage;
+      // Only the session name is the link; the label stays plain text beside it.
+      const senderEl = contentEl.createDiv({ cls: 'claudian-session-message-sender' });
+      senderEl.createSpan({ text: t('chat.sessionMessage.fromLabel') });
+      createSessionLink(senderEl, { sessionId, text: from });
+    }
+    if (text) void this.renderContent(createResponseTextBlock(contentEl), text);
+    this.#actions.decorateUserMessage(msgEl, msg, text, context.live ? undefined : context);
+    return msgEl;
+  }
+
+  #createMessageEl(msg: ChatMessage): { msgEl: HTMLElement; contentEl: HTMLElement } {
     const msgEl = this.messagesEl.createDiv({
       cls: `claudian-message claudian-message-${msg.role}`,
       attr: {
@@ -315,34 +522,22 @@ export class MessageRenderer {
         'data-role': msg.role,
       },
     });
-
+    this.messageEls.set(msg.id, msgEl);
     const contentEl = msgEl.createDiv({ cls: 'claudian-message-content', attr: { dir: 'auto' } });
-
-    if (msg.role === 'user') {
-      const textToShow = this.getUserMessageTextToShow(msg);
-      if (textToShow) {
-        const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
-        void this.renderContent(textEl, textToShow);
-        this.addUserCopyButton(msgEl, textToShow);
-        this.applyTocTitle(msgEl, textToShow);
-      }
-      if (msg.userMessageId) {
-        if (this.rewindCallback && this.isRewindEligible(allMessages, index)) {
-          this.addRewindButton(msgEl, msg.id);
-        }
-        if (this.forkCallback && this.isForkEligible(allMessages, index)) {
-          this.addForkButton(msgEl, msg.id);
-        }
-      }
-    } else if (msg.role === 'assistant') {
-      const hadLegacyInterruptIndicator = this.renderAssistantContent(msg, contentEl);
-      if (msg.isInterrupt || hadLegacyInterruptIndicator) {
-        this.appendInterruptIndicator(contentEl);
-      }
-    }
+    return { msgEl, contentEl };
   }
 
-  private hasVisibleContent(msg: ChatMessage): boolean {
+  /** Reparents completed output without replacing live tool or Markdown elements. */
+  finalizeResponse(msg: ChatMessage, messages: ChatMessage[], collapse = true, index?: number): void {
+    const msgEl = this.findMessageEl(msg.id);
+    const contentEl = msgEl?.querySelector<HTMLElement>('.claudian-message-content');
+    if (!msgEl || !contentEl) return;
+    const finalized = this.#finalizer.finalize(msgEl, contentEl, msg, messages, collapse, index);
+    if (finalized === null) return;
+    this.#actions.decorateResponse(msgEl, contentEl, msg, finalized.answer);
+  }
+
+  #hasVisibleContent(msg: ChatMessage): boolean {
     if (msg.content && msg.content.trim().length > 0) return true;
     if (msg.contentBlocks && msg.contentBlocks.length > 0) {
       for (const block of msg.contentBlocks) {
@@ -350,51 +545,37 @@ export class MessageRenderer {
         if (block.type === 'text' && block.content.trim().length > 0) return true;
         if (block.type === 'citations' && block.citations.entries.length > 0) return true;
         if (block.type === 'context_compacted') return true;
+        if (block.type === 'task_notification') return true;
+        if (block.type === 'stop_hook') return true;
         if (block.type === 'subagent') return true;
         if (block.type === 'tool_use') {
           const toolCall = msg.toolCalls?.find(tc => tc.id === block.toolId);
-          if (toolCall && this.shouldRenderToolCall(toolCall, msg)) return true;
+          if (toolCall && this.#shouldRenderToolCall(toolCall, msg)) return true;
         }
       }
     }
-    if (msg.toolCalls?.some(toolCall => this.shouldRenderToolCall(toolCall, msg))) return true;
+    if (msg.toolCalls?.some(toolCall => this.#shouldRenderToolCall(toolCall, msg))) return true;
     return false;
   }
 
-  private isRewindEligible(allMessages?: ChatMessage[], index?: number): boolean {
-    if (!allMessages || index === undefined) return false;
-    const ctx = findRewindContext(allMessages, index);
-    return ctx.hasResponse;
-  }
-
-  private isForkEligible(allMessages?: ChatMessage[], index?: number): boolean {
-    if (!allMessages || index === undefined) return false;
-    const ctx = findRewindContext(allMessages, index);
-    return !!ctx.prevAssistantUuid && ctx.hasResponse;
-  }
-
-  private renderInterruptMessage(): void {
+  #renderInterruptMessage(): void {
     const msgEl = this.messagesEl.createDiv({ cls: 'claudian-message claudian-message-assistant' });
     const contentEl = msgEl.createDiv({ cls: 'claudian-message-content', attr: { dir: 'auto' } });
     this.appendInterruptIndicator(contentEl);
   }
 
   appendInterruptIndicator(contentEl: HTMLElement): void {
-    const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
-    textEl.createSpan({ cls: 'claudian-interrupted', text: 'Interrupted' });
-    textEl.appendText(' ');
-    textEl.createSpan({
-      cls: 'claudian-interrupted-hint',
-      text: '\u00B7 What should Claudian do instead?',
-    });
+    appendInterruptLabel(markResponseElement(contentEl.createDiv({ cls: 'claudian-text-block' }), 'interrupt'));
+  }
+
+  renderTaskNotification(contentEl: HTMLElement, content: string): void {
+    this.#finalizer.renderTaskNotification(contentEl, content);
   }
 
   /**
    * Renders assistant message content (content blocks or fallback).
    */
-  private renderAssistantContent(msg: ChatMessage, contentEl: HTMLElement): boolean {
-    let hadLegacyInterruptIndicator = false;
-
+  #renderAssistantContent(msg: ChatMessage, contentEl: HTMLElement, live?: MessageLiveScope): void {
     if (msg.contentBlocks && msg.contentBlocks.length > 0) {
       const renderedToolIds = new Set<string>();
       for (const block of msg.contentBlocks) {
@@ -406,36 +587,38 @@ export class MessageRenderer {
             (el, md) => this.renderContent(el, md)
           );
         } else if (block.type === 'text') {
-          const normalized = stripLegacyInterruptIndicator(block.content);
-          hadLegacyInterruptIndicator ||= normalized.interrupted;
           // Skip empty or whitespace-only text blocks to avoid extra gaps
-          if (!normalized.content.trim()) {
+          if (!block.content.trim()) {
             continue;
           }
-          const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
-          void this.renderContent(textEl, normalized.content);
-          this.addTextCopyButton(textEl, normalized.content);
+          const textEl = createResponseTextBlock(contentEl);
+          void this.renderContent(textEl, ProviderRegistry.prepareAssistantMarkdown(this.getCapabilities().providerId, block.content));
+          this.addTextCopyButton(textEl, block.content);
         } else if (block.type === 'citations') {
-          this.renderCitationGroup(contentEl, block.citations);
+          renderCitationGroup(contentEl, block.citations);
         } else if (block.type === 'tool_use') {
           const toolCall = msg.toolCalls?.find(tc => tc.id === block.toolId);
           if (toolCall) {
-            this.renderToolCall(contentEl, toolCall, msg);
+            this.#renderToolCall(contentEl, toolCall, msg, live);
             renderedToolIds.add(toolCall.id);
           }
+        } else if (block.type === 'task_notification') {
+          this.#finalizer.renderTaskNotification(contentEl, block.content);
+        } else if (block.type === 'stop_hook') {
+          renderStopHook(contentEl, block.content, block.elapsedSeconds);
         } else if (block.type === 'context_compacted') {
           const boundaryEl = contentEl.createDiv({ cls: 'claudian-compact-boundary' });
           boundaryEl.createSpan({ cls: 'claudian-compact-boundary-label', text: 'Conversation compacted' });
         } else if (block.type === 'subagent') {
           const taskToolCall = msg.toolCalls?.find((toolCall) => {
             if (toolCall.id !== block.subagentId) return false;
-            const adapter = this.getSubagentAdapter(toolCall.name);
+            const adapter = this.#resolveSubagentAdapter(toolCall.name);
             return adapter?.protocol === 'managed-agent'
               && adapter.isSpawnTool(toolCall.name);
           });
           if (!taskToolCall) continue;
 
-          this.renderTaskSubagent(contentEl, taskToolCall, block.mode);
+          this.#renderTaskSubagent(contentEl, taskToolCall, block.mode, live);
           renderedToolIds.add(taskToolCall.id);
         }
       }
@@ -444,81 +627,57 @@ export class MessageRenderer {
       if (msg.toolCalls && msg.toolCalls.length > 0) {
         for (const toolCall of msg.toolCalls) {
           if (renderedToolIds.has(toolCall.id)) continue;
-          this.renderToolCall(contentEl, toolCall, msg);
+          this.#renderToolCall(contentEl, toolCall, msg, live);
           renderedToolIds.add(toolCall.id);
         }
       }
     } else {
       // Fallback for old conversations without contentBlocks
-      if (msg.content) {
-        const normalized = stripLegacyInterruptIndicator(msg.content);
-        hadLegacyInterruptIndicator ||= normalized.interrupted;
-        if (normalized.content.trim()) {
-          const textEl = contentEl.createDiv({ cls: 'claudian-text-block' });
-          void this.renderContent(textEl, normalized.content);
-          this.addTextCopyButton(textEl, normalized.content);
-        }
+      if (msg.content.trim() && !live?.options.isResponseOpen(msg.id)) {
+        const textEl = createResponseTextBlock(contentEl);
+        void this.renderContent(textEl, ProviderRegistry.prepareAssistantMarkdown(this.getCapabilities().providerId, msg.content));
+        this.addTextCopyButton(textEl, msg.content);
       }
       if (msg.toolCalls) {
         for (const toolCall of msg.toolCalls) {
-          this.renderToolCall(contentEl, toolCall, msg);
+          this.#renderToolCall(contentEl, toolCall, msg, live);
         }
       }
     }
-
-    // Render response duration footer (skip when message contains a compaction boundary)
-    const hasCompactBoundary = msg.contentBlocks?.some(b => b.type === 'context_compacted');
-    if (msg.durationSeconds && msg.durationSeconds > 0 && !hasCompactBoundary) {
-      const flavorWord = msg.durationFlavorWord || 'Baked';
-      const footerEl = contentEl.createDiv({ cls: 'claudian-response-footer' });
-      footerEl.createSpan({
-        text: `* ${flavorWord} for ${formatDurationMmSs(msg.durationSeconds)}`,
-        cls: 'claudian-baked-duration',
-      });
-    }
-
-    return hadLegacyInterruptIndicator;
-  }
-
-  renderCitationGroup(parentEl: HTMLElement, citations: CitationGroup): HTMLElement {
-    return renderCitationBlock(parentEl, citations);
   }
 
   /**
    * Renders a tool call with special handling for Write/Edit, Agent (subagent),
    * and Codex collab agent lifecycle tools.
    */
-  private renderToolCall(contentEl: HTMLElement, toolCall: ToolCallInfo, msg?: ChatMessage): void {
-    if (!this.shouldRenderToolCall(toolCall, msg)) return;
-    const subagentAdapter = this.getSubagentAdapter(toolCall.name);
+  #renderToolCall(contentEl: HTMLElement, toolCall: ToolCallInfo, msg?: ChatMessage, live?: MessageLiveScope): void {
+    if (!this.#shouldRenderToolCall(toolCall, msg)) return;
+    const subagentAdapter = this.#resolveSubagentAdapter(toolCall.name);
 
-    if (isWriteEditTool(toolCall.name)) {
-      renderStoredWriteEdit(contentEl, toolCall, {
-        initiallyExpanded: this.shouldExpandFileEditsByDefault(),
-      });
-    } else if (
+    if (
       subagentAdapter?.protocol === 'managed-agent'
       && subagentAdapter.isSpawnTool(toolCall.name)
     ) {
-      this.renderTaskSubagent(contentEl, toolCall);
+      this.#renderTaskSubagent(contentEl, toolCall, undefined, live);
     } else if (
       subagentAdapter?.protocol === 'lifecycle'
-      && subagentAdapter.isSpawnTool(toolCall.name)
+      && (subagentAdapter.isSpawnTool(toolCall.name) || toolCall.subagent?.lifecycleSource === 'session')
       && msg
     ) {
-      this.renderProviderLifecycleSubagent(contentEl, toolCall, msg);
+      this.#renderProviderLifecycleSubagent(contentEl, toolCall, msg, live);
     } else {
-      renderStoredToolCall(contentEl, toolCall, {
-        initiallyExpanded: toolCall.name === TOOL_APPLY_PATCH && this.shouldExpandFileEditsByDefault(),
+      const view = renderToolCard(contentEl, toolCall, {
+        mode: live?.open ? 'live' : 'stored', expandFileEditsByDefault: this.plugin.settings?.expandFileEditsByDefault === true,
       });
+      if (live?.open) live.options.onToolRendered(toolCall, view);
     }
   }
 
-  private shouldRenderToolCall(toolCall: ToolCallInfo, msg?: ChatMessage): boolean {
-    if (toolCall.name === TOOL_WRITE_STDIN && this.isSilentWriteStdinTool(toolCall)) return false;
+  #shouldRenderToolCall(toolCall: ToolCallInfo, msg?: ChatMessage): boolean {
+    if (isSilentWriteStdinTool(toolCall)) return false;
     if (toolCall.name === 'custom_tool_call_output') return false;
 
-    const subagentAdapter = this.getSubagentAdapter(toolCall.name);
+    const subagentAdapter = this.#resolveSubagentAdapter(toolCall.name);
     if (
       subagentAdapter?.protocol === 'managed-agent'
       && subagentAdapter.isOutputTool(toolCall.name)
@@ -527,38 +686,43 @@ export class MessageRenderer {
       subagentAdapter?.protocol === 'lifecycle'
       && subagentAdapter.isHiddenTool(toolCall.name)
       && msg
-      && this.isFullyOwnedProviderSubagentTool(toolCall, msg, subagentAdapter)
+      && this.#isFullyOwnedProviderSubagentTool(toolCall, msg, subagentAdapter)
     ) return false;
 
     return true;
   }
 
-  private isFullyOwnedProviderSubagentTool(
+  #isFullyOwnedProviderSubagentTool(
     toolCall: ToolCallInfo,
     msg: ChatMessage,
     adapter: ProviderSubagentLifecycleAdapter,
   ): boolean {
     const agentIdToSpawnId = new Map<string, string>();
     for (const sibling of msg.toolCalls ?? []) {
-      if (!adapter.isSpawnTool(sibling.name)) continue;
+      if (!adapter.isSpawnTool(sibling.name) && sibling.subagent?.lifecycleSource !== 'session') continue;
       const spawnResult = adapter.extractSpawnResult(sibling.result, sibling);
       const agentId = spawnResult.agentId
         ?? adapter.buildSubagentInfo(sibling, msg.toolCalls ?? []).agentId;
       if (agentId) agentIdToSpawnId.set(agentId, sibling.id);
+      for (const alias of spawnResult.aliases ?? []) agentIdToSpawnId.set(alias, sibling.id);
     }
     return adapter.isToolCallFullyOwned(toolCall, agentIdToSpawnId);
   }
 
-  private isSilentWriteStdinTool(toolCall: ToolCallInfo): boolean {
-    return typeof toolCall.input.chars !== 'string' || toolCall.input.chars.length === 0;
-  }
-
-  private renderTaskSubagent(
+  #renderTaskSubagent(
     contentEl: HTMLElement,
     toolCall: ToolCallInfo,
-    modeHint?: 'sync' | 'async'
+    modeHint?: 'sync' | 'async',
+    live?: MessageLiveScope,
   ): void {
-    const subagentInfo = this.resolveTaskSubagent(toolCall, modeHint);
+    if (live && (live.open || live.options.isSubagentTracked(toolCall.id))) {
+      if (toolCall.subagent) {
+        live.options.renderSubagent(contentEl, toolCall.subagent);
+        return;
+      }
+      if (live.options.reservePendingSubagent(contentEl, toolCall.id)) return;
+    }
+    const subagentInfo = resolveStoredTaskSubagent(toolCall, modeHint);
     if (subagentInfo.mode === 'async') {
       renderStoredAsyncSubagent(contentEl, subagentInfo);
       return;
@@ -570,14 +734,19 @@ export class MessageRenderer {
    * Consolidates provider lifecycle tools (spawn + wait/close)
    * into a single subagent block with prompt and result.
    */
-  private renderProviderLifecycleSubagent(
+  #renderProviderLifecycleSubagent(
     contentEl: HTMLElement,
     spawnToolCall: ToolCallInfo,
     msg: ChatMessage,
+    live?: MessageLiveScope,
   ): void {
-    const subagentAdapter = this.getSubagentAdapter(spawnToolCall.name);
+    if (live && spawnToolCall.subagent && (live.open || live.options.isSubagentTracked(spawnToolCall.id))) {
+      live.options.renderSubagent(contentEl, spawnToolCall.subagent);
+      return;
+    }
+    const subagentAdapter = this.#resolveSubagentAdapter(spawnToolCall.name);
     if (!subagentAdapter || subagentAdapter.protocol !== 'lifecycle') {
-      renderStoredToolCall(contentEl, spawnToolCall);
+      renderToolCard(contentEl, spawnToolCall, { mode: 'stored', expandFileEditsByDefault: this.plugin.settings?.expandFileEditsByDefault === true });
       return;
     }
 
@@ -592,400 +761,82 @@ export class MessageRenderer {
     renderStoredSubagent(contentEl, subagentInfo);
   }
 
-  private resolveTaskSubagent(toolCall: ToolCallInfo, modeHint?: 'sync' | 'async'): SubagentInfo {
-    if (toolCall.subagent) {
-      if (!modeHint || toolCall.subagent.mode === modeHint) {
-        return toolCall.subagent;
-      }
-      return {
-        ...toolCall.subagent,
-        mode: modeHint,
-      };
-    }
-
-    const description = (toolCall.input?.description as string) || 'Subagent task';
-    const prompt = (toolCall.input?.prompt as string) || '';
-    const mode = modeHint ?? (toolCall.input?.run_in_background === true ? 'async' : 'sync');
-
-    if (mode !== 'async') {
-      return {
-        id: toolCall.id,
-        description,
-        prompt,
-        status: this.mapToolStatusToSubagentStatus(toolCall.status),
-        toolCalls: [],
-        isExpanded: false,
-        result: toolCall.result,
-      };
-    }
-
-    const asyncStatus = this.inferAsyncStatusFromTaskTool(toolCall);
-    return {
-      id: toolCall.id,
-      description,
-      prompt,
-      mode: 'async',
-      status: asyncStatus,
-      asyncStatus,
-      toolCalls: [],
-      isExpanded: false,
-      result: toolCall.result,
-    };
-  }
-
-  private mapToolStatusToSubagentStatus(
-    status: ToolCallInfo['status']
-  ): 'completed' | 'error' | 'running' {
-    switch (status) {
-      case 'completed':
-        return 'completed';
-      case 'error':
-      case 'blocked':
-        return 'error';
-      default:
-        return 'running';
-    }
-  }
-
-  private inferAsyncStatusFromTaskTool(toolCall: ToolCallInfo): 'running' | 'completed' | 'error' {
-    if (toolCall.status === 'error' || toolCall.status === 'blocked') return 'error';
-    if (toolCall.status === 'running') return 'running';
-
-    const lowerResult = extractToolResultContent(toolCall.result, { fallbackIndent: 2 }).toLowerCase();
-    if (
-      lowerResult.includes('not_ready') ||
-      lowerResult.includes('not ready') ||
-      lowerResult.includes('"status":"running"') ||
-      lowerResult.includes('"status":"pending"') ||
-      lowerResult.includes('"retrieval_status":"running"') ||
-      lowerResult.includes('"retrieval_status":"not_ready"')
-    ) {
-      return 'running';
-    }
-
-    return 'completed';
-  }
-
   // ============================================
   // Image Rendering
   // ============================================
 
-  /**
-   * Renders image attachments above a message.
-   */
-  renderMessageImages(containerEl: HTMLElement, images: ImageAttachment[]): void {
-    const imagesEl = containerEl.createDiv({ cls: 'claudian-message-images' });
+  /** Renders image attachments above a message; each opens a full-size preview. */
+  #renderMessageImages(images: ImageAttachment[]): HTMLElement {
+    const imagesEl = this.messagesEl.createDiv({ cls: 'claudian-message-images' });
 
     for (const image of images) {
       const imageWrapper = imagesEl.createEl('button', {
         cls: 'claudian-message-image',
         attr: {
-          'aria-label': `Preview ${image.name}`,
+          'aria-label': t('chat.images.previewImage', { name: image.name }),
           type: 'button',
         },
       });
-      const imgEl = imageWrapper.createEl('img', {
+      imageWrapper.createEl('img', {
         attr: {
           alt: image.name,
+          src: `data:${image.mediaType};base64,${image.data}`,
         },
       });
 
-      void this.setImageSrc(imgEl, image);
-
-      imageWrapper.addEventListener('click', () => {
-        void this.showFullImage(image);
-      });
+      imageWrapper.addEventListener('click', () => this.#openImagePreview(imageAttachmentPreview(image)));
     }
-  }
-
-  /**
-   * Shows full-size image in modal overlay.
-   */
-  showFullImage(image: ImageAttachment): void {
-    if (this.isDisposed) return;
-
-    const ownerDocument = this.messagesEl.ownerDocument ?? window.document;
-    this.imagePreviewModal.open(ownerDocument, image);
-  }
-
-  /**
-   * Sets image src from attachment data.
-   */
-  setImageSrc(imgEl: HTMLImageElement, image: ImageAttachment): void {
-    const dataUri = `data:${image.mediaType};base64,${image.data}`;
-    imgEl.setAttribute('src', dataUri);
+    return imagesEl;
   }
 
   // ============================================
   // Content Rendering
   // ============================================
 
-  /**
-   * Renders markdown content with code block enhancements.
-   */
-  async renderContent(
+  #openImagePreview(image: ImagePreviewSource): void {
+    if (this.#markdown.isDisposed) return;
+    this.imagePreviewModal.open(this.messagesEl.ownerDocument ?? window.document, image, this.app.keymap);
+  }
+
+  /** Opens images embedded in rendered replies; one delegated handler covers every render path. */
+  readonly #onEmbeddedImageClick = (event: MouseEvent): void => {
+    const preview = getImagePreview(event.target as HTMLElement);
+    if (preview) this.#openImagePreview(preview);
+  };
+
+  /** Renders markdown content with code block enhancements. */
+  renderContent(
     el: HTMLElement,
     markdown: string,
     options?: RenderContentOptions
   ): Promise<void> {
-    el.empty();
+    return this.#markdown.render(el, markdown, options);
+  }
 
-    try {
-      const normalizedMarkdown = normalizeLatexMathDelimiters(markdown);
-      const renderMarkdown = options?.deferMath
-        ? escapeMathDelimitersForStreaming(normalizedMarkdown)
-        : normalizedMarkdown;
-      // Escape user-authored HTML first so placeholders like <meta-name> render
-      // as plain text. Trusted plugin markup (image embeds) is injected only
-      // after this step, otherwise it would be escaped too.
-      const safeMarkdown = escapeRawHtmlTags(renderMarkdown);
-      const displayOnlyCodeFences = prepareDisplayOnlyCodeFences(safeMarkdown);
-      const processedMarkdown = replaceImageEmbedsWithHtml(
-        displayOnlyCodeFences.markdown,
-        this.app,
-        { mediaFolder: this.plugin.settings.mediaFolder }
-      );
-      await MarkdownRenderer.render(
-        this.app,
-        processedMarkdown,
-        el,
-        '',
-        this.component
-      );
-      await restoreDisplayOnlyCodeFences(el, displayOnlyCodeFences.fences);
-
-      el.querySelectorAll('pre').forEach(enhanceRenderedCodeFence);
-
-      // Process wikilinks only when the source can contain them; the DOM pass is expensive.
-      if (processedMarkdown.includes('[[')) {
-        processFileLinks(this.app, el);
-      }
-    } catch {
-      el.createDiv({
-        cls: 'claudian-render-error',
-        text: 'Failed to render message content.',
-      });
-    }
+  private findMessageEl(id: string): HTMLElement | null {
+    const cached = this.messageEls.get(id);
+    if (cached && this.messagesEl.contains(cached)) return cached;
+    this.messageEls.delete(id);
+    return this.messagesEl.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
   }
 
   // ============================================
-  // Copy Button
+  // Message Actions
   // ============================================
 
-  /**
-   * Adds a copy button to a text block.
-   * Button shows clipboard icon on hover, changes to "copied!" on click.
-   * @param textEl The rendered text element
-   * @param markdown The original markdown content to copy
-   */
   addTextCopyButton(textEl: HTMLElement, markdown: string): void {
-    const copyBtn = textEl.createEl('button', {
-      cls: 'claudian-text-copy-btn',
-      attr: {
-        'aria-label': 'Copy message',
-        type: 'button',
-      },
-    });
-    setIcon(copyBtn, 'copy');
-
-    let feedbackTimeout: number | null = null;
-
-    copyBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      runRendererAction(async () => {
-
-        try {
-          await navigator.clipboard.writeText(markdown);
-        } catch {
-          // Clipboard API may fail in non-secure contexts
-          return;
-        }
-
-        // Clear any pending timeout from rapid clicks
-        if (feedbackTimeout) {
-          window.clearTimeout(feedbackTimeout);
-        }
-
-        // Show "copied!" feedback
-        copyBtn.empty();
-        copyBtn.setText('Copied!');
-        copyBtn.classList.add('copied');
-
-        feedbackTimeout = window.setTimeout(() => {
-          copyBtn.empty();
-          setIcon(copyBtn, 'copy');
-          copyBtn.classList.remove('copied');
-          feedbackTimeout = null;
-        }, 1500);
-      });
-    });
+    this.#actions.addTextCopyButton(textEl, markdown);
   }
 
   refreshActionButtons(msg: ChatMessage, allMessages?: ChatMessage[], index?: number): void {
-    if (!msg.userMessageId) return;
-    const canRewind = this.isRewindEligible(allMessages, index);
-    const canFork = this.isForkEligible(allMessages, index);
-    if (!canRewind && !canFork) return;
-    const msgEl = this.liveMessageEls.get(msg.id);
-    if (!msgEl) return;
-
-    if (canRewind && this.rewindCallback && !msgEl.querySelector('.claudian-message-rewind-btn')) {
-      this.addRewindButton(msgEl, msg.id);
-    }
-    if (canFork && this.forkCallback && !msgEl.querySelector('.claudian-message-fork-btn')) {
-      this.addForkButton(msgEl, msg.id);
-    }
-    this.cleanupLiveMessageEl(msg.id, msgEl, { canRewind, canFork });
+    this.#actions.refreshActionButtons(msg, allMessages, index);
   }
 
-  private cleanupLiveMessageEl(
-    msgId: string,
-    msgEl: HTMLElement,
-    expectedActions: { canRewind: boolean; canFork: boolean },
-  ): void {
-    const needsRewind = expectedActions.canRewind
-      && this.rewindCallback
-      && !msgEl.querySelector('.claudian-message-rewind-btn');
-    const needsFork = expectedActions.canFork
-      && this.forkCallback
-      && !msgEl.querySelector('.claudian-message-fork-btn');
-    if (!needsRewind && !needsFork) {
-      this.liveMessageEls.delete(msgId);
-    }
+  refreshBranchButtons(messages: readonly ChatMessage[]): void {
+    this.#actions.refreshBranchButtons(messages);
   }
 
-  private getOrCreateActionsToolbar(msgEl: HTMLElement): HTMLElement {
-    const existing = msgEl.querySelector<HTMLElement>('.claudian-user-msg-actions');
-    if (existing) return existing;
-    return msgEl.createDiv({ cls: 'claudian-user-msg-actions' });
+  refreshBranchButtonState(): void {
+    this.#actions.refreshBranchButtonState();
   }
-
-  private addUserCopyButton(msgEl: HTMLElement, content: string): void {
-    const toolbar = this.getOrCreateActionsToolbar(msgEl);
-    const copyBtn = toolbar.createEl('button', {
-      cls: 'claudian-user-msg-copy-btn',
-      attr: { type: 'button' },
-    });
-    setIcon(copyBtn, 'copy');
-    copyBtn.setAttribute('aria-label', 'Copy message');
-
-    let feedbackTimeout: number | null = null;
-
-    copyBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      runRendererAction(async () => {
-        try {
-          await navigator.clipboard.writeText(content);
-        } catch {
-          return;
-        }
-        if (feedbackTimeout) window.clearTimeout(feedbackTimeout);
-        copyBtn.empty();
-        copyBtn.setText('Copied!');
-        copyBtn.classList.add('copied');
-        feedbackTimeout = window.setTimeout(() => {
-          copyBtn.empty();
-          setIcon(copyBtn, 'copy');
-          copyBtn.classList.remove('copied');
-          feedbackTimeout = null;
-        }, 1500);
-      });
-    });
-  }
-
-  private addRewindButton(msgEl: HTMLElement, messageId: string): void {
-    if (!this.getCapabilities().supportsRewind) return;
-    const toolbar = this.getOrCreateActionsToolbar(msgEl);
-    const btn = toolbar.createEl('button', {
-      cls: 'claudian-message-rewind-btn',
-      attr: { type: 'button' },
-    });
-    if (toolbar.firstChild !== btn) toolbar.insertBefore(btn, toolbar.firstChild);
-    setIcon(btn, 'rotate-ccw');
-    btn.setAttribute('aria-label', t('chat.rewind.ariaLabel'));
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.showRewindMenu(e, messageId, btn);
-    });
-  }
-
-  private showRewindMenu(
-    event: MouseEvent,
-    messageId: string,
-    anchor: HTMLButtonElement,
-  ): void {
-    const menu = new Menu();
-    this.addRewindMenuItem(menu, messageId, 'conversation');
-    this.addRewindMenuItem(menu, messageId, 'code-and-conversation');
-    if (event.detail > 0) {
-      menu.showAtMouseEvent(event);
-      return;
-    }
-    const rect = anchor.getBoundingClientRect();
-    menu.showAtPosition({ x: rect.left, y: rect.bottom }, anchor.ownerDocument);
-  }
-
-  private addRewindMenuItem(menu: Menu, messageId: string, mode: ChatRewindMode): void {
-    menu.addItem((item) => {
-      item
-        .setTitle(
-          mode === 'conversation'
-            ? t('chat.rewind.menuConversationOnly')
-            : t('chat.rewind.menuCodeAndConversation')
-        )
-        .setIcon(mode === 'conversation' ? 'message-square' : 'rotate-ccw')
-        .onClick(() => {
-          runRendererAction(async () => {
-            try {
-              await this.rewindCallback?.(messageId, mode);
-            } catch (err) {
-              new Notice(t('chat.rewind.failed', { error: err instanceof Error ? err.message : 'Unknown error' }));
-            }
-          });
-        });
-    });
-  }
-
-  private addForkButton(msgEl: HTMLElement, messageId: string): void {
-    if (!this.getCapabilities().supportsFork) return;
-    const toolbar = this.getOrCreateActionsToolbar(msgEl);
-    const btn = toolbar.createEl('button', {
-      cls: 'claudian-message-fork-btn',
-      attr: { type: 'button' },
-    });
-    if (toolbar.firstChild !== btn) toolbar.insertBefore(btn, toolbar.firstChild);
-    setIcon(btn, 'git-fork');
-    btn.setAttribute('aria-label', t('chat.fork.ariaLabel'));
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      runRendererAction(async () => {
-        try {
-          await this.forkCallback?.(messageId);
-        } catch (err) {
-          new Notice(t('chat.fork.failed', { error: err instanceof Error ? err.message : 'Unknown error' }));
-        }
-      });
-    });
-  }
-
-  // ============================================
-  // Utilities
-  // ============================================
-
-  /** Scrolls messages container to bottom. */
-  scrollToBottom(): void {
-    this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
-  }
-
-  /** Scrolls to bottom if already near bottom (within threshold). */
-  scrollToBottomIfNeeded(threshold = 100): void {
-    const { scrollTop, scrollHeight, clientHeight } = this.messagesEl;
-    const isNearBottom = scrollHeight - scrollTop - clientHeight < threshold;
-    if (isNearBottom) {
-      window.requestAnimationFrame(() => {
-        this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
-      });
-    }
-  }
-
 }

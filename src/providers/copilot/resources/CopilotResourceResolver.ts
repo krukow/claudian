@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import { isAbsoluteCopilotPath } from '../runtime/CopilotAbsolutePath';
-import type { CopilotSdkMcpServerConfig } from '../sdk/CopilotSdkPort';
+import type { CopilotSdkMcpServerConfig } from '../sdk/CopilotSDKPort';
 import {
   type CopilotSkillPackage,
   discoverCopilotRepositorySkills,

@@ -1,4 +1,4 @@
-import type { Conversation } from '@/core/types';
+import { parseEnvironmentVariables } from '@/core/process/env';
 import {
   computeCopilotEnvironmentHash,
   copilotSettingsReconciler,
@@ -8,21 +8,6 @@ import {
   getCopilotProviderSettings,
   updateCopilotProviderSettings,
 } from '@/providers/copilot/settings';
-import { parseEnvironmentVariables } from '@/utils/env';
-
-function createConversation(overrides: Partial<Conversation> = {}): Conversation {
-  return {
-    createdAt: 0,
-    id: 'conversation-1',
-    messages: [],
-    providerId: 'copilot',
-    sessionId: 'copilot-session',
-    title: 'Conversation',
-    updatedAt: 0,
-    ...overrides,
-  } as Conversation;
-}
-
 function enabledSettings(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const settings: Record<string, unknown> = { ...overrides };
   updateCopilotProviderSettings(settings, {
@@ -117,61 +102,25 @@ describe('copilotSettingsReconciler.reconcileModelWithEnvironment', () => {
   it('does nothing while the provider is disabled', () => {
     const settings: Record<string, unknown> = {};
 
-    expect(copilotSettingsReconciler.reconcileModelWithEnvironment(settings, []))
-      .toEqual({ changed: false, invalidatedConversations: [] });
+    expect(copilotSettingsReconciler.reconcileModelWithEnvironment(settings))
+      .toEqual({ changed: false });
     expect(getCopilotProviderSettings(settings).environmentHash).toBe('');
   });
 
-  it('clears the discovered catalog and invalidates sessions on first reconcile', () => {
+  it('invalidates live discovery but retains explicit model selections', () => {
     const settings = enabledSettings();
-    const conversation = createConversation();
-
-    const result = copilotSettingsReconciler.reconcileModelWithEnvironment(
-      settings,
-      [conversation],
-    );
-
-    expect(result.changed).toBe(true);
-    expect(result.invalidatedConversations).toEqual([conversation]);
-    expect(conversation.sessionId).toBeNull();
-    const providerSettings = getCopilotProviderSettings(settings);
-    expect(providerSettings.discoveredModels).toEqual([]);
-    expect(providerSettings.environmentHash).not.toBe('');
+    expect(copilotSettingsReconciler.reconcileModelWithEnvironment(settings)).toEqual({ changed: true });
+    expect(getCopilotProviderSettings(settings)).toMatchObject({ discoveredModels: [], visibleModels: ['gpt-5'] });
   });
 
   it('is idempotent once the fingerprint is recorded', () => {
     const settings = enabledSettings();
-    copilotSettingsReconciler.reconcileModelWithEnvironment(settings, []);
+    copilotSettingsReconciler.reconcileModelWithEnvironment(settings);
 
-    expect(copilotSettingsReconciler.reconcileModelWithEnvironment(settings, []))
-      .toEqual({ changed: false, invalidatedConversations: [] });
+    expect(copilotSettingsReconciler.reconcileModelWithEnvironment(settings))
+      .toEqual({ changed: false });
   });
 
-  it('leaves conversations owned by another provider alone', () => {
-    const settings = enabledSettings();
-    const other = createConversation({ id: 'other', providerId: 'grok' });
-
-    const result = copilotSettingsReconciler.reconcileModelWithEnvironment(settings, [other]);
-
-    expect(result.invalidatedConversations).toEqual([]);
-    expect(other.sessionId).toBe('copilot-session');
-  });
-});
-
-describe('copilotSettingsReconciler.invalidateConversationSessions', () => {
-  it('only drops session references for Copilot conversations that have one', () => {
-    const withSession = createConversation();
-    const withoutSession = createConversation({ id: 'no-session', sessionId: null });
-    const otherProvider = createConversation({ id: 'other', providerId: 'pi' });
-
-    expect(copilotSettingsReconciler.invalidateConversationSessions([
-      withSession,
-      withoutSession,
-      otherProvider,
-    ])).toEqual([withSession]);
-    expect(withSession.sessionId).toBeNull();
-    expect(otherProvider.sessionId).toBe('copilot-session');
-  });
 });
 
 describe('copilotSettingsReconciler.normalizeModelVariantSettings', () => {
@@ -182,7 +131,7 @@ describe('copilotSettingsReconciler.normalizeModelVariantSettings', () => {
       titleGenerationModel: 'copilot/gpt-5',
     };
 
-    expect(copilotSettingsReconciler.normalizeModelVariantSettings(settings)).toBe(true);
+    expect(copilotSettingsReconciler.normalizeModelVariantSettings?.(settings)).toBe(true);
     expect(settings.model).toBe('copilot/gpt-5');
     expect(settings.savedProviderModel).toEqual({ copilot: 'copilot/gpt-5' });
     expect(settings.titleGenerationModel).toBe('copilot/gpt-5');
@@ -191,7 +140,7 @@ describe('copilotSettingsReconciler.normalizeModelVariantSettings', () => {
   it('leaves selections owned by other providers untouched', () => {
     const settings: Record<string, unknown> = { model: 'grok/grok-4' };
 
-    expect(copilotSettingsReconciler.normalizeModelVariantSettings(settings)).toBe(false);
+    expect(copilotSettingsReconciler.normalizeModelVariantSettings?.(settings)).toBe(false);
     expect(settings.model).toBe('grok/grok-4');
   });
 });

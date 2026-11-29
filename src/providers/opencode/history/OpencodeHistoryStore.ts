@@ -1,168 +1,40 @@
-import * as fs from 'node:fs';
+import {
+  buildImageAttachmentFromBase64,
+  parseImageDataUri,
+} from '@/core/execution/imageAttachment';
+import type { ExecutionTarget } from '@/core/process/execution-target/types';
+import { extractUserQuery } from '@/core/prompt/promptContext';
+import { decodeRecoveryPrompt } from '@/core/prompt/recoveryPrompt';
+import { decodeSessionMessage } from '@/core/session-tools/sessionMessageEnvelope';
+import { resolveToolDiffData } from '@/core/tools/toolDiff';
 
 import { extractResolvedAnswersFromResultText } from '../../../core/tools/toolInput';
 import { isWriteEditTool, TOOL_ASK_USER_QUESTION } from '../../../core/tools/toolNames';
 import type { ChatMessage, ContentBlock, ImageAttachment, ToolCallInfo } from '../../../core/types';
-import { extractUserQuery } from '../../../utils/context';
-import { extractDiffData } from '../../../utils/diff';
-import {
-  buildImageAttachmentFromBase64,
-  parseImageDataUri,
-} from '../../../utils/imageAttachment';
-import { encodeOpencodeModelId } from '../models';
+import { settleInterruptedTurn } from '../../../core/types';
+import { formatOpencodeShellReport } from '../normalization/opencodeSyntheticReports';
 import {
   normalizeOpencodeToolInput,
   normalizeOpencodeToolName,
-  normalizeOpencodeToolUseResult,
+  normalizeOpencodeToolResult,
+  normalizeOpencodeToolResultDetails,
 } from '../normalization/opencodeToolNormalization';
-import { resolveExistingOpencodeDatabasePath } from '../runtime/OpencodePaths';
-import type { OpencodeProviderState } from '../types';
-import {
-  loadOpencodeSessionRows,
-  type StoredRow,
-} from './OpencodeSqliteReader';
+import { getMessageCompletedAt, getMessageCreatedAt, OpencodeTurnStats } from './OpencodeTurnStats';
 
-export { OPENCODE_MESSAGE_ROW_SQL } from './OpencodeSqliteReader';
+type StoredRow = Record<string, unknown>;
 
 interface StoredMessage {
   info: StoredRow;
   parts: StoredRow[];
 }
 
-interface OpencodeHydrationDiagnosticContext {
-  databasePath?: string;
-  sessionId?: string;
-}
-
 const OPENCODE_HYDRATION_DIAGNOSTIC_ID_PREFIX = 'opencode-hydration-error';
 
-export async function loadOpencodeSessionMessages(
-  sessionId: string,
-  providerState?: OpencodeProviderState,
-): Promise<ChatMessage[]> {
-  const databasePath = resolveExistingOpencodeDatabasePath(providerState?.databasePath);
-  if (!databasePath || databasePath === ':memory:' || !fs.existsSync(databasePath)) {
-    return [];
-  }
-
-  const rows = await loadOpencodeSessionRows(databasePath, sessionId);
-  if (!rows) {
-    return [createOpencodeHydrationDiagnosticMessage({
-      databasePath,
-      reason: 'Could not read OpenCode session rows from SQLite.',
-      sessionId,
-    })];
-  }
-
-  return mapOpencodeMessages(
-    hydrateStoredMessages(rows.messageRows, rows.partRows),
-    { databasePath, sessionId },
-  );
-}
-
-export async function loadOpencodeSessionModel(
-  sessionId: string,
-  providerState?: OpencodeProviderState,
-): Promise<string | null> {
-  const databasePath = resolveExistingOpencodeDatabasePath(providerState?.databasePath);
-  if (!databasePath || databasePath === ':memory:' || !fs.existsSync(databasePath)) {
-    return null;
-  }
-
-  const rows = await loadOpencodeSessionRows(databasePath, sessionId);
-  let rawModelId: string | null = null;
-  for (const row of rows?.messageRows ?? []) {
-    const data = parseJsonObject(row.data);
-    const providerId = getString(row.provider_id) ?? getString(data?.providerID);
-    const modelId = getString(row.model_id) ?? getString(data?.modelID);
-    if (providerId && modelId) {
-      rawModelId = `${providerId}/${modelId}`;
-    }
-  }
-  return rawModelId ? encodeOpencodeModelId(rawModelId) : null;
-}
-
-export function mapOpencodeMessages(
-  messages: StoredMessage[],
-  context: OpencodeHydrationDiagnosticContext = {},
-): ChatMessage[] {
-  const mappedMessages: ChatMessage[] = [];
-
-  for (const message of messages) {
-    try {
-      const mappedMessage = mapStoredMessage(message, context);
-      if (mappedMessage) {
-        mappedMessages.push(mappedMessage);
-      }
-    } catch (error) {
-      mappedMessages.push(createOpencodeHydrationDiagnosticMessage({
-        ...context,
-        messageId: getString(message.info.id) ?? undefined,
-        reason: formatUnknownError(error),
-      }));
-    }
-  }
-
-  return mergeAdjacentAssistantMessages(mappedMessages);
-}
-
-function hydrateStoredMessages(
-  messageRows: StoredRow[],
-  partRows: StoredRow[],
-): StoredMessage[] {
-  const partsByMessage = new Map<string, StoredRow[]>();
-
-  for (const row of partRows) {
-    const messageId = getString(row.message_id);
-    const id = getString(row.id);
-    const data = parseJsonObject(row.data);
-    if (!messageId || !id || !data) {
-      continue;
-    }
-
-    const parts = partsByMessage.get(messageId) ?? [];
-    parts.push({ ...data, id });
-    partsByMessage.set(messageId, parts);
-  }
-
-  return messageRows.flatMap((row) => {
-    const id = getString(row.id);
-    if (!id) {
-      return [];
-    }
-
-    const data = parseJsonObject(row.data);
-    return [{
-      info: data
-        ? { ...data, id, time_created: row.time_created }
-        : {
-            data_time_completed: row.data_time_completed,
-            data_time_created: row.data_time_created,
-            data_valid: row.data_valid,
-            id,
-            role: row.role,
-            time_created: row.time_created,
-          },
-      parts: partsByMessage.get(id) ?? [],
-    }];
-  });
-}
-
-function mapStoredMessage(
-  message: StoredMessage,
-  context: OpencodeHydrationDiagnosticContext,
-): ChatMessage | null {
+function mapStoredMessage(message: StoredMessage, target?: ExecutionTarget): ChatMessage | null {
   const role = getString(message.info.role);
   const id = getString(message.info.id);
   if (!id) {
     return null;
-  }
-  if (isInvalidStoredMessageData(message.info)) {
-    return createOpencodeHydrationDiagnosticMessage({
-      ...context,
-      messageId: id,
-      reason: 'OpenCode message metadata is not valid JSON.',
-    });
   }
   if (role !== 'user' && role !== 'assistant') {
     return null;
@@ -172,11 +44,18 @@ function mapStoredMessage(
     ?? Date.now();
 
   if (role === 'user') {
-    const promptText = extractUserQuery(getJoinedTextParts(message.parts));
+    const nativePrompt = getJoinedTextParts(message.parts);
+    // Replayed Claudian history is already shown from the sessions it came from.
+    const recovery = decodeRecoveryPrompt(nativePrompt);
     const images = buildUserImages(message.parts, id);
+    if (recovery?.currentInput === null && images.length === 0) return null;
+    const rawPrompt = recovery ? recovery.currentInput ?? '' : nativePrompt;
+    const sessionMessage = decodeSessionMessage(rawPrompt);
+    const promptText = extractUserQuery(rawPrompt);
     return {
       assistantMessageId: undefined,
       content: promptText,
+      ...(sessionMessage ? { sessionMessage: { from: sessionMessage.from, sessionId: sessionMessage.sessionId } } : {}),
       id,
       ...(images.length > 0 ? { images } : {}),
       role: 'user',
@@ -186,7 +65,7 @@ function mapStoredMessage(
   }
 
   const contentBlocks = buildAssistantContentBlocks(message.parts);
-  const toolCalls = buildAssistantToolCalls(message.parts);
+  const toolCalls = buildAssistantToolCalls(message.parts, target);
   const completedAt = getMessageCompletedAt(message.info);
   const durationSeconds = completedAt && completedAt >= createdAt
     ? Math.max(0, (completedAt - createdAt) / 1_000)
@@ -200,6 +79,7 @@ function mapStoredMessage(
       .join(''),
     contentBlocks: contentBlocks.length > 0 ? contentBlocks : undefined,
     durationSeconds,
+    completedAt: durationSeconds !== undefined ? completedAt ?? undefined : undefined,
     id,
     role: 'assistant',
     timestamp: createdAt,
@@ -217,13 +97,15 @@ function mergeAdjacentAssistantMessages(messages: ChatMessage[]): ChatMessage[] 
       && previous?.role === 'assistant'
       && !message.isInterrupt
       && !previous.isInterrupt
-      && !isOpencodeHydrationDiagnosticMessage(message)
-      && !isOpencodeHydrationDiagnosticMessage(previous)
+      && !message.contentBlocks?.some(block => block.type === 'context_compacted')
+      && !previous.contentBlocks?.some(block => block.type === 'context_compacted')
     ) {
       previous.content += message.content;
       previous.assistantMessageId = message.assistantMessageId ?? previous.assistantMessageId;
       previous.durationFlavorWord = message.durationFlavorWord ?? previous.durationFlavorWord;
       previous.durationSeconds = mergeAssistantDurationSeconds(previous, message);
+      previous.completedAt = message.completedAt;
+      previous.turnStats = message.turnStats;
       previous.toolCalls = mergeOptionalArrays(previous.toolCalls, message.toolCalls);
       previous.contentBlocks = mergeOptionalArrays(previous.contentBlocks, message.contentBlocks);
       continue;
@@ -268,67 +150,40 @@ function getMessageCompletionTime(message: ChatMessage): number | null {
   return message.timestamp + (message.durationSeconds * 1_000);
 }
 
-function getMessageCreatedAt(info: StoredRow): number | null {
-  return getNestedNumber(info, ['time', 'created'])
-    ?? getNumber(info.data_time_created)
-    ?? getNumber(info.time_created);
-}
-
-function getMessageCompletedAt(info: StoredRow): number | null {
-  return getNestedNumber(info, ['time', 'completed'])
-    ?? getNumber(info.data_time_completed);
-}
-
-function isInvalidStoredMessageData(info: StoredRow): boolean {
-  return getNumber(info.data_valid) === 0;
-}
-
-function createOpencodeHydrationDiagnosticMessage(params: {
+export function createOpencodeHydrationDiagnosticMessage(params: {
   databasePath?: string;
-  messageId?: string;
   reason: string;
-  sessionId?: string;
+  sessionId: string;
 }): ChatMessage {
   const detailLines = [
     'Failed to hydrate OpenCode session.',
     'provider: OpenCode',
-    ...(params.sessionId ? [`sessionId: ${params.sessionId}`] : []),
+    `sessionId: ${params.sessionId}`,
     ...(params.databasePath ? [`databasePath: ${params.databasePath}`] : []),
-    ...(params.messageId ? [`messageId: ${params.messageId}`] : []),
     `reason: ${params.reason}`,
   ];
-  const content = detailLines.join('\n');
+  const details = detailLines.join('\n');
+  const fenceLength = (details.match(/`+/g) ?? []).reduce((length, run) => Math.max(length, run.length + 1), 3);
+  const fence = '`'.repeat(fenceLength);
+  const content = `${fence}text\n${details}\n${fence}`;
 
   return {
     assistantMessageId: undefined,
     content,
     contentBlocks: [{ content, type: 'text' }],
-    id: buildOpencodeHydrationDiagnosticId(params),
+    id: buildOpencodeHydrationDiagnosticId(params.sessionId),
     role: 'assistant',
     timestamp: Date.now(),
   };
 }
 
-function buildOpencodeHydrationDiagnosticId(params: {
-  messageId?: string;
-  sessionId?: string;
-}): string {
-  const scope = params.messageId ? 'message' : 'session';
-  const rawId = params.messageId ?? params.sessionId ?? String(Date.now());
-  const safeId = rawId.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 120) || String(Date.now());
-  return `${OPENCODE_HYDRATION_DIAGNOSTIC_ID_PREFIX}-${scope}-${safeId}`;
+function buildOpencodeHydrationDiagnosticId(sessionId: string): string {
+  const safeId = sessionId.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 120) || String(Date.now());
+  return `${OPENCODE_HYDRATION_DIAGNOSTIC_ID_PREFIX}-session-${safeId}`;
 }
 
 export function isOpencodeSessionHydrationDiagnosticMessage(message: ChatMessage): boolean {
   return message.id.startsWith(`${OPENCODE_HYDRATION_DIAGNOSTIC_ID_PREFIX}-session-`);
-}
-
-function isOpencodeHydrationDiagnosticMessage(message: ChatMessage): boolean {
-  return message.id.startsWith(OPENCODE_HYDRATION_DIAGNOSTIC_ID_PREFIX);
-}
-
-function formatUnknownError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function buildAssistantContentBlocks(parts: StoredRow[]): ContentBlock[] {
@@ -360,7 +215,7 @@ function buildAssistantContentBlocks(parts: StoredRow[]): ContentBlock[] {
         break;
       }
       case 'tool': {
-        const toolId = getString(part.callID);
+        const toolId = getString(part.callID) ?? getString(part.id);
         if (!toolId) {
           break;
         }
@@ -376,43 +231,62 @@ function buildAssistantContentBlocks(parts: StoredRow[]): ContentBlock[] {
   return blocks;
 }
 
-function buildAssistantToolCalls(parts: StoredRow[]): ToolCallInfo[] {
+function buildAssistantToolCalls(parts: StoredRow[], target?: ExecutionTarget): ToolCallInfo[] {
   return parts.flatMap((part) => {
     if (getString(part.type) !== 'tool') {
       return [];
     }
 
-    const id = getString(part.callID);
-    const rawName = getString(part.tool);
+    const id = getString(part.callID) ?? getString(part.id);
+    const rawName = getString(part.tool) ?? getString(part.name);
     const state = getObject(part.state);
-    const status = mapToolStatus(getString(state?.status));
-    if (!id || !rawName || !status) {
+    const nativeStatus = mapToolStatus(getString(state?.status));
+    if (!id || !rawName || !nativeStatus) {
       return [];
     }
 
-    const input = normalizeOpencodeToolInput(rawName, getObject(state?.input) ?? {});
+    const input = normalizeOpencodeToolInput(rawName, getObject(state?.input) ?? {}, target);
     const name = normalizeOpencodeToolName(rawName);
-    const result = getString(state?.output) ?? getString(state?.error) ?? undefined;
-    const toolUseResult = normalizeOpencodeToolUseResult(rawName, input, {
-      ...(result ? { output: result } : {}),
+    const nativeContent = Array.isArray(state?.content) ? state.content.filter(isPlainObject) : [];
+    const nativeResult = getString(state?.output) ?? getString(state?.error)
+      ?? getString(getObject(state?.error)?.message)
+      ?? (nativeContent.length ? nativeContent.filter((item) => item.type === 'text').map((item) => getString(item.text) ?? '').join('\n') : undefined);
+    const rawOutput = {
+      ...(nativeResult ? { output: nativeResult } : {}),
       ...(getObject(state?.metadata) ? { metadata: getObject(state?.metadata) } : {}),
-    });
+    };
+    const details = normalizeOpencodeToolResultDetails(rawName, input, rawOutput, target);
+    const normalizedResult = nativeResult === undefined || nativeStatus === 'running'
+      ? undefined
+      : normalizeOpencodeToolResult(rawName, nativeResult, rawOutput);
+    const result = normalizedResult?.content ?? nativeResult;
+    const status = nativeStatus === 'completed' && normalizedResult?.isError ? 'error' : nativeStatus;
 
     const toolCall: ToolCallInfo = {
       id,
       input,
       name,
       result,
+      resultFormat: details?.resultFormat,
       status,
+      providerPayload: {
+        rawInput: state?.input,
+        rawName,
+        rawOutput: state,
+      },
     };
 
+    if (details?.webSearchResults) {
+      toolCall.webSearchResults = details.webSearchResults;
+    }
+
     if (name === TOOL_ASK_USER_QUESTION) {
-      toolCall.resolvedAnswers = toolUseResult?.answers as ToolCallInfo['resolvedAnswers']
+      toolCall.resolvedAnswers = details?.resolvedAnswers
         ?? extractResolvedAnswersFromResultText(result);
     }
 
     if (status === 'completed' && isWriteEditTool(name)) {
-      const diffData = extractDiffData(toolUseResult, toolCall);
+      const diffData = resolveToolDiffData(details?.diff, toolCall);
       if (diffData) {
         toolCall.diffData = diffData;
       }
@@ -440,7 +314,7 @@ function buildUserImages(parts: StoredRow[], messageId: string): ImageAttachment
     const parsed = parseImageDataUri(getString(part.url));
     const mime = getString(part.mime);
     const mediaType = parsed?.mediaType ?? mime;
-    const data = parsed?.data;
+    const data = parsed?.data ?? getString(part.data);
     if (!data || !mediaType) {
       continue;
     }
@@ -460,8 +334,8 @@ function buildUserImages(parts: StoredRow[], messageId: string): ImageAttachment
 }
 
 function getDurationSeconds(part: StoredRow): number | undefined {
-  const start = getNestedNumber(part, ['time', 'start']);
-  const end = getNestedNumber(part, ['time', 'end']);
+  const start = getNestedNumber(part, ['time', 'start']) ?? getNestedNumber(part, ['time', 'created']);
+  const end = getNestedNumber(part, ['time', 'end']) ?? getNestedNumber(part, ['time', 'completed']);
   if (start === null || end === null || end < start) {
     return undefined;
   }
@@ -471,6 +345,7 @@ function getDurationSeconds(part: StoredRow): number | undefined {
 
 function mapToolStatus(status: string | null): ToolCallInfo['status'] | null {
   switch (status) {
+    case 'streaming':
     case 'pending':
     case 'running':
       return 'running';
@@ -480,19 +355,6 @@ function mapToolStatus(status: string | null): ToolCallInfo['status'] | null {
       return 'error';
     default:
       return null;
-  }
-}
-
-function parseJsonObject(value: unknown): StoredRow | null {
-  if (typeof value !== 'string') {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(value) as unknown;
-    return isPlainObject(parsed) ? parsed : null;
-  } catch {
-    return null;
   }
 }
 
@@ -528,4 +390,92 @@ function getNestedNumber(
     current = current[key];
   }
   return getNumber(current);
+}
+
+/**
+ * A stopped turn has no completion: its replies after the last prompt, across
+ * compaction, lose their timing and the last carries the interrupt; or the marker
+ * stands in for a reply that never started.
+ */
+function markInterruptedTurn(messages: ChatMessage[], turnStart: number, marker: ChatMessage): void {
+  const turn = messages.slice(turnStart);
+  const replies = turn.slice(turn.findLastIndex(message => message.role === 'user') + 1)
+    .filter(message => message.role === 'assistant');
+  settleInterruptedTurn(replies);
+  const last = replies.at(-1);
+  if (last) last.isInterrupt = true;
+  else if (turn.some(message => message.role === 'user')) messages.push(marker);
+}
+
+/** v2 control entries delimit turns even when they have no chat presentation. */
+export function mapOpencodeNativeMessages(messages: StoredRow[], target?: ExecutionTarget): ChatMessage[] {
+  const result: ChatMessage[] = [];
+  let segment: ChatMessage[] = [];
+  const stats = new OpencodeTurnStats();
+  let previousAssistant: ChatMessage | undefined;
+  // Compaction flushes segments mid-turn; only an idle entry ends the turn.
+  let turnStart = 0;
+  const flush = () => {
+    result.push(...mergeAdjacentAssistantMessages(segment));
+    // Merging can replace the last native step with an earlier assistant object.
+    if (segment.length > 0 && previousAssistant) previousAssistant = result.at(-1);
+    segment = [];
+  };
+  for (const row of messages) {
+    if (row.type !== 'user' && row.type !== 'assistant') {
+      flush();
+      if (row.type !== 'compaction') {
+        stats.reset();
+        previousAssistant = undefined;
+      }
+      if (row.type === 'idle') {
+        // V2 rows carry no turn ID: an idle entry ends the turn, so the rows since the last one share it.
+        for (const message of result.slice(turnStart)) if (message.role === 'assistant') message.turnId = `opencode-turn-${turnStart}`;
+        // The idle entry's outcome is the turn's authority: a step can abort and still resume.
+        if (row.outcome === 'interrupted') {
+          markInterruptedTurn(result, turnStart, {
+            id: getString(row.id) ?? `opencode-interrupt-${result.length}`, role: 'assistant', content: '',
+            timestamp: getMessageCreatedAt(row) ?? Date.now(), isInterrupt: true,
+            turnId: `opencode-turn-${turnStart}`,
+          });
+        }
+        turnStart = result.length;
+      }
+      const shellReport = row.type === 'synthetic' && typeof row.id === 'string' ? formatOpencodeShellReport(row) : null;
+      if (shellReport) {
+        result.push({
+          id: String(row.id), role: 'assistant', content: '',
+          timestamp: getMessageCreatedAt(row) ?? Date.now(),
+          contentBlocks: [{ type: 'task_notification', content: shellReport }],
+        });
+      }
+      if (row.type === 'compaction' && row.status === 'completed' && typeof row.id === 'string') {
+        result.push({
+          id: row.id, role: 'assistant', content: '',
+          timestamp: getMessageCreatedAt(row) ?? Date.now(),
+          contentBlocks: [{ type: 'context_compacted' }],
+        });
+      }
+      continue;
+    }
+    const parts = row.type === 'user'
+      ? [
+          { type: 'text', text: row.text },
+          ...(Array.isArray(row.files) ? row.files.filter(isPlainObject).map((file) => ({ ...file, type: 'file' })) : []),
+        ]
+      : Array.isArray(row.content) ? row.content.filter(isPlainObject) : [];
+    const info = { ...row, role: row.type };
+    const message = mapStoredMessage({ info, parts }, target);
+    if (message) {
+      if (message.role === 'user') previousAssistant = undefined;
+      else {
+        if (previousAssistant) previousAssistant.turnStats = undefined;
+        previousAssistant = message;
+      }
+      message.turnStats = stats.add(info);
+      segment.push(message);
+    }
+  }
+  flush();
+  return result;
 }

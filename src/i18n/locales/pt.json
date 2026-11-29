@@ -1,36 +1,46 @@
 {
   "common": {
+    "inputSuggestions": "Sugestões de entrada",
     "save": "Salvar",
     "cancel": "Cancelar",
     "delete": "Excluir",
     "edit": "Editar",
-    "preview": "Pré-visualização",
     "add": "Adicionar",
-    "remove": "Remover",
-    "clear": "Limpar",
     "clearAll": "Limpar tudo",
-    "loading": "Carregando",
     "error": "Erro",
-    "success": "Sucesso",
-    "warning": "Aviso",
     "confirm": "Confirmar",
-    "settings": "Configurações",
-    "advanced": "Avançado",
-    "enabled": "Ativado",
-    "disabled": "Desativado",
-    "platform": "Plataforma",
     "refresh": "Atualizar",
-    "rewind": "Retroceder"
+    "retry": "Tentar novamente",
+    "none": "Nenhum"
   },
   "chat": {
+    "responseControl": {
+      "label": "Parar resposta",
+      "stop": "Parar",
+      "stopping": "Parando…"
+    },
+    "queue": {
+      "queued": "Na fila",
+      "steering": "Redirecionando",
+      "steerNow": "Redirecionar agora",
+      "steerShortcut": "Atalho: {shortcut}",
+      "edit": "Editar mensagem na fila",
+      "discard": "Descartar mensagem na fila",
+      "images": "[imagens]"
+    },
+    "promptSuggestionHint": "Tab para aceitar",
+    "selectAvailableModel": "Selecione um modelo disponível antes de enviar.",
+    "reloadingHistory": "Este chat foi alterado fora do Claudian e está sendo recarregado. Envie novamente quando terminar.",
+    "changedOutsideWithBackgroundTask": "Este chat continuou fora do Claudian enquanto uma tarefa em segundo plano da sessão anterior ainda está em execução. Pare a tarefa ou aguarde até que termine e envie novamente.",
+    "selectAvailableTitleModel": "Selecione um modelo de título disponível nas configurações do Claudian.",
     "rewind": {
       "confirmMessage": "Retroceder até este ponto? As alterações de arquivos após esta mensagem podem ser sobrescritas ou removidas. Esta ação não pode ser desfeita.",
-      "confirmMessageConflicts": "Retroceder até este ponto? {count} arquivo(s) modificados fora do agente serão sobrescritos:\n{files}",
+      "confirmMessageConflicts": "Retroceder até este ponto? {count} arquivo(s) modificado(s) fora do Agent serão sobrescritos:\n{files}",
       "confirmMessageConversationOnly": "Retroceder a conversa até este ponto? As alterações de arquivos serão mantidas.",
       "confirmButton": "Retroceder",
       "inProgress": "Aguarde a conclusão do retrocesso atual.",
       "ariaLabel": "Retroceder até aqui",
-      "menuConversationOnly": "Retroceder somente conversa",
+      "menuConversationOnly": "Retroceder somente a conversa",
       "menuCodeAndConversation": "Retroceder código + conversa",
       "notice": "Retrocedido: {count} arquivo(s) revertido(s)",
       "noticeConversationOnly": "Conversa retrocedida; alterações de arquivos mantidas",
@@ -46,397 +56,749 @@
       "chooseTarget": "Bifurcar conversa",
       "targetNewTab": "Nova aba",
       "targetCurrentTab": "Aba atual",
-      "notice": "Bifurcado para nova aba",
-      "noticeCurrentTab": "Bifurcado na aba atual",
+      "notice": "Bifurcada em uma nova aba",
+      "noticeCurrentTab": "Bifurcada na aba atual",
       "failed": "Falha ao bifurcar: {error}",
       "unavailableStreaming": "Não é possível bifurcar durante a transmissão",
       "unavailableNoUuid": "Não é possível bifurcar: identificadores de mensagem ausentes",
-      "unavailableNoResponse": "Não é possível bifurcar: nenhuma resposta para bifurcar",
       "errorMessageNotFound": "Mensagem não encontrada",
       "errorNoSession": "Nenhum ID de sessão disponível",
-      "errorNoActiveTab": "Nenhuma aba ativa",
-      "commandNoMessages": "Não é possível bifurcar: não há mensagens na conversa",
-      "commandNoAssistantUuid": "Não é possível bifurcar: não há resposta do assistente com identificadores"
+      "errorNoActiveTab": "Nenhuma aba ativa"
     },
-    "bangBash": {
-      "placeholder": "> Executar um comando bash...",
-      "commandPanel": "Painel de comandos",
-      "copyAriaLabel": "Copiar a saída do comando mais recente",
-      "clearAriaLabel": "Limpar a saída do bash",
-      "commandLabel": "{command}",
-      "statusLabel": "Estado: {status}",
-      "collapseOutput": "Recolher a saída do comando",
-      "expandOutput": "Expandir a saída do comando",
-      "running": "Executando...",
-      "copyFailed": "Falha ao copiar para a área de transferência"
-    }
-  },
-  "collab": {
-    "surfaceGroupLabel": "Vista da barra lateral",
-    "sessionsSurfaceLabel": "Sessões",
-    "commands": {
-      "open": "Abrir Collab",
-      "createProject": "Criar projeto Collab",
-      "joinProject": "Entrar em um projeto Collab",
-      "resumeSetup": "Retomar configuração do projeto Collab"
+    "quote": {
+      "buttonLabel": "Citar"
     },
-    "notices": {
-      "desktopRequired": "O Collab requer um vault local no computador.",
-      "createRequiresGit": "É necessário configurar o Native Git antes de criar um projeto Collab.",
-      "joinRequiresGit": "É necessário configurar o Native Git antes de entrar em um projeto Collab.",
-      "initializationFailed": "Não foi possível iniciar o Collab. Abra o Collab para ver as opções de recuperação.",
-      "setupReady": "O projeto Collab \"{name}\" está pronto.",
-      "setupNeedsAttention": "A configuração do projeto Collab ainda precisa de atenção.",
-      "noInterruptedSetup": "Nenhuma configuração interrompida de projeto Collab foi encontrada.",
-      "projectFilesAvailable": "Os arquivos do projeto estão disponíveis em {path}.",
-      "conflictUnavailable": "A resolução de conflitos do Collab não está disponível.",
-      "reviewUnavailable": "A revisão da solicitação do Collab não está disponível."
+    "codeBlock": {
+      "copyAriaLabel": "Copiar código {language}",
+      "copied": "Copiado!"
     },
-    "surfaceLabel": "Collab",
-    "gitSetup": {
-      "title": "Git nativo obrigatório",
-      "ready": "Git nativo {version} está pronto.",
-      "missing": "Instale o Git nativo 2.38 ou posterior para usar o Collab.",
-      "incompatible": "Esta instalação do Git não atende aos requisitos do Collab.",
-      "officialGuide": "Abrir o guia oficial de instalação do Git",
-      "agentPrompt": "Prompt de instalação para o agente",
-      "copyPrompt": "Copiar prompt",
-      "rescan": "Verificar novamente",
-      "manualPath": "Caminho avançado do Git",
-      "savePath": "Salvar caminho"
+    "mermaid": {
+      "diagramAlt": "Diagrama Mermaid",
+      "showSource": "Mostrar código-fonte do diagrama"
     },
-    "createProject": {
-      "title": "Criar projeto Collab",
-      "projectName": "Nome do projeto",
-      "projectNamePlaceholder": "Research notes",
-      "memberName": "Seu nome de exibição",
-      "memberNamePlaceholder": "Alice",
-      "create": "Criar projeto",
-      "creating": "Criando projeto...",
-      "createFailed": "Não foi possível criar o projeto.",
-      "resumeRequired": "O projeto foi salvo, mas a configuração está incompleta.",
-      "resume": "Retomar configuração",
-      "resumeFailed": "A configuração ainda precisa de atenção. Tente retomar novamente."
+    "sideChat": {
+      "title": "Conversa lateral",
+      "collapse": "Recolher",
+      "fullHeight": "Altura total",
+      "discard": "Descartar",
+      "statusPreparing": "Preparando",
+      "statusQueued": "{count} na fila",
+      "statusWorking": "Trabalhando",
+      "statusError": "Requer atenção",
+      "statusActionRequired": "Precisa de resposta",
+      "placeholder": "Faça uma pergunta na conversa lateral",
+      "composerLabel": "Mensagem da conversa lateral",
+      "needsPrompt": "Adicione um prompt após /side para iniciar uma conversa lateral.",
+      "unsupportedProvider": "Este provedor não oferece suporte à conversa lateral.",
+      "unavailableBusy": "A conversa lateral precisa de uma resposta concluída. Aguarde o turno atual terminar.",
+      "unavailableNoCheckpoint": "A conversa lateral precisa primeiro de uma resposta concluída nesta conversa.",
+      "unavailableNoSession": "A conversa lateral não conseguiu identificar a sessão do provedor desta conversa.",
+      "alreadyExists": "Já existe uma conversa lateral aqui. Descarte-a para iniciar outra.",
+      "nestedUnavailable": "Uma conversa lateral não pode iniciar outra. Recolha para a conversa principal primeiro.",
+      "mainOnlyCommand": "/{command} está disponível apenas na conversa principal.",
+      "startFailed": "Não foi possível iniciar a conversa lateral: {error}",
+      "queued": "Adicionada à fila da conversa lateral.",
+      "busySide": "A conversa lateral ainda está respondendo. Aguarde a conclusão."
     },
-    "joinProject": {
-      "title": "Entrar em um projeto Collab",
-      "invitation": "Convite",
-      "invitationPlaceholder": "Cole a sequência de convite",
-      "memberName": "Seu nome de exibição",
-      "memberNamePlaceholder": "Alice",
-      "join": "Entrar no projeto",
-      "joining": "Entrando no projeto...",
-      "joinFailed": "Não foi possível entrar no projeto.",
-      "resumeRequired": "Sua participação foi salva, mas a configuração está incompleta.",
-      "resume": "Retomar entrada",
-      "resumeFailed": "A entrada ainda precisa de atenção. Tente novamente."
+    "zen": {
+      "regionLabel": "Chat do Claudian",
+      "showHistory": "Mostrar conversa",
+      "move": "Mover painel de chat",
+      "working": "Trabalhando…",
+      "thinking": "Pensando…",
+      "interrupted": "Interrompido",
+      "workedFor": "Trabalhou por {duration}",
+      "workedForResult": "Trabalhou por {duration} · {result}",
+      "actionRequired": "Precisa da sua resposta",
+      "error": "Erro: {message}",
+      "toolRunning": "{tool} · em execução",
+      "toolCompleted": "{tool} · concluído",
+      "toolFailed": "{tool} · falhou",
+      "toolBlocked": "{tool} · bloqueado"
     },
-    "reconnectProject": {
-      "title": "Reconectar projeto",
-      "description": "Cole um novo convite do Host para reconectar {name}.",
-      "invitation": "Convite",
-      "invitationPlaceholder": "Cole a nova sequência de convite",
-      "reconnect": "Reconectar",
-      "reconnecting": "Reconectando projeto...",
-      "failed": "Não foi possível reconectar o projeto. Verifique o convite e tente novamente."
+    "composer": {
+      "placeholder": "Peça alterações, mencione arquivos com @, execute /comandos",
+      "message": "Mensagem",
+      "dropImage": "Solte a imagem aqui",
+      "moreContext": "Mostrar mais {count} itens de contexto",
+      "showLess": "Mostrar menos",
+      "moreItems": "+{count} mais"
     },
-    "panel": {
-      "title": "Collab",
-      "addProject": "Adicionar projeto",
-      "createProject": "Criar",
-      "projectPicker": "Selecionar projeto",
-      "emptyDescription": "Crie um projeto local ou entre no projeto de outro usuário Claudian.",
-      "joinProject": "Entrar",
-      "reconnectProject": "Reconectar projeto...",
-      "joinUnavailable": "A entrada ficará disponível com a colaboração LAN.",
-      "openProject": "Abrir projeto",
-      "setupIncomplete": "A configuração está incompleta, mas a authority salva está segura.",
-      "workingCopyMissing": "A cópia de trabalho está ausente. O projeto salvo não foi excluído.",
-      "myChanges": "Minhas alterações",
-      "myChangesReady": "O projeto está pronto. A publicação chegará no próximo marco.",
-      "membersAccess": "Membros e acesso",
-      "lanHost": "LAN Host",
-      "startHost": "Iniciar host LAN",
-      "stopHost": "Parar host",
-      "createInvitation": "Criar convite",
-      "invitation": "String de convite",
-      "hostUnavailable": "Somente o host do projeto pode iniciar o compartilhamento LAN.",
-      "hostRunning": "Host em execução",
-      "hostStopped": "Host parado",
-      "offline": "Offline",
-      "manager": "Manager",
-      "member": "Membro",
-      "loading": "Carregando Collab...",
-      "loadFailed": "Collab precisa de atenção antes de continuar.",
-      "retry": "Tentar novamente"
+    "welcome": {
+      "sunday": "Bom domingo",
+      "sundayNamed": "Bom domingo, {name}",
+      "monday": "Boa segunda-feira",
+      "mondayNamed": "Boa segunda-feira, {name}",
+      "tuesday": "Boa terça-feira",
+      "tuesdayNamed": "Boa terça-feira, {name}",
+      "wednesday": "Boa quarta-feira",
+      "wednesdayNamed": "Boa quarta-feira, {name}",
+      "thursday": "Boa quinta-feira",
+      "thursdayNamed": "Boa quinta-feira, {name}",
+      "friday": "Boa sexta-feira",
+      "fridayNamed": "Boa sexta-feira, {name}",
+      "saturday": "Bom sábado!",
+      "saturdayNamed": "Bom sábado, {name}",
+      "backAtIt": "De volta à ativa!",
+      "backAtItNamed": "De volta à ativa, {name}",
+      "fridayFeeling": "Aquele clima de sexta-feira",
+      "fridayFeelingNamed": "Aquele clima de sexta-feira, {name}",
+      "weekend": "Chegou o fim de semana",
+      "weekendNamed": "{name}, chegou o fim de semana",
+      "sundaySession": "Sessão de domingo?",
+      "morning": "Bom dia",
+      "morningNamed": "Bom dia, {name}",
+      "coffee": "Hora de um café com {brand}?",
+      "afternoon": "Boa tarde",
+      "afternoonNamed": "Boa tarde, {name}",
+      "hey": "Olá",
+      "heyNamed": "Olá, {name}",
+      "howGoing": "Como vão as coisas?",
+      "howGoingNamed": "Como vão as coisas, {name}?",
+      "evening": "Boa noite",
+      "eveningNamed": "Boa noite, {name}",
+      "eveningShort": "Boa noite",
+      "eveningShortNamed": "Boa noite, {name}",
+      "howDay": "Como foi o seu dia?",
+      "howDayNamed": "Como foi o seu dia, {name}?",
+      "nightOwl": "Olá, corujinha",
+      "hiHow": "Oi, como vai?",
+      "hiHowNamed": "Oi, {name}, como vai?",
+      "welcomeBack": "Que bom ter você de volta!",
+      "welcomeBackNamed": "Que bom ter você de volta, {name}!",
+      "whatsNew": "Quais são as novidades?",
+      "whatsNewNamed": "Quais são as novidades, {name}?",
+      "returnsNamed": "{name} voltou!",
+      "right": "Você tem toda a razão!"
     },
-    "projectManagement": {
-      "title": "Gestão do projeto"
+    "worked": "Trabalho realizado",
+    "taskNotification": "Notificação de tarefa",
+    "stopHook": "Hook de parada",
+    "copyMessage": "Copiar mensagem",
+    "showEarlierMessages": "Mostrar mensagens anteriores",
+    "renderFailed": "Não foi possível exibir o conteúdo da mensagem.",
+    "interruptedHint": "· O que o Claudian deve fazer em vez disso?",
+    "sessions": {
+      "deleteOneConfirm": "Excluir “{title}” do Claudian? Esta ação não pode ser desfeita. Suas notas e o histórico do provedor serão preservados.",
+      "deleteManyConfirm": "Excluir permanentemente {count} sessões?",
+      "empty": "Nenhuma conversa",
+      "noMatch": "Nenhuma sessão correspondente",
+      "resume": "Retomar conversa",
+      "loading": "Carregando conversa…",
+      "current": "Sessão atual",
+      "loadFailed": "Não foi possível carregar a conversa",
+      "search": "Pesquisar sessões",
+      "searchArchived": "Pesquisar sessões arquivadas",
+      "clearSearch": "Limpar pesquisa",
+      "showArchive": "Mostrar sessões arquivadas",
+      "showSessions": "Mostrar sessões ativas"
     },
-    "access": {
-      "memberCount": "{count} membros",
-      "noMembers": "Nenhum membro disponível.",
-      "loading": "A carregar membros…",
-      "loadFailed": "Não foi possível carregar os membros.",
-      "retry": "Tentar novamente",
-      "invitations": "Convites",
-      "createInvitation": "Criar convite",
-      "creatingInvitation": "A criar convite…",
-      "invitation": "Código de convite",
-      "copyInvitation": "Copiar convite",
-      "revokeInvitation": "Revogar convite",
-      "invitationCopied": "Convite copiado.",
-      "invitationRevoked": "Convite revogado.",
-      "invitationFailed": "Não foi possível concluir a ação do convite.",
-      "copyFailed": "Não foi possível copiar o convite.",
-      "manager": "Manager",
-      "managerCount": "Total de Managers: {count}",
-      "host": "Host",
-      "you": "Você",
+    "linkedContent": {
+      "label": "Conteúdo vinculado:",
+      "choices": "Opções de conteúdo vinculado",
+      "noMatch": "Nenhum arquivo ou pasta correspondente",
+      "missing": "Conteúdo ausente",
+      "path": "Conteúdo vinculado: {path}",
+      "missingPath": "Conteúdo vinculado: {path}. Conteúdo ausente",
+      "noContent": "Nenhum conteúdo vinculado",
+      "missingNotice": "Conteúdo vinculado ausente: {path}",
+      "openFailed": "Não foi possível abrir o conteúdo vinculado: {error}"
+    },
+    "selectedContext": {
+      "line": "{count} linha selecionada",
+      "lines": "{count} linhas selecionadas",
+      "node": "{count} nó selecionado",
+      "nodes": "{count} nós selecionados"
+    },
+    "questions": {
+      "title": "Pergunta",
+      "submit": "Enviar",
+      "review": "Revise suas respostas",
+      "ready": "Pronto para enviar suas respostas?",
+      "sending": "Enviando…",
+      "submitAnswers": "Enviar respostas",
+      "notAnswered": "Sem resposta",
+      "customAnswer": "Digite sua resposta…",
+      "secret": "Digite o valor secreto…",
+      "editAnswer": "Editar resposta para {question}",
+      "waiting": "Aguardando resposta…",
+      "noOptions": "Nenhuma opção registrada",
+      "sendFailed": "Não foi possível enviar a resposta. Tente novamente.",
+      "answerBelow": "Responda no painel de perguntas abaixo.",
+      "expired": "A pergunta expirou.",
+      "notSent": "A resposta não foi enviada. Tente novamente.",
+      "unsupportedReply": "Esta pergunta não aceita essa resposta.",
+      "uncertainDelivery": "Não foi possível confirmar a entrega da resposta. Ela não foi recolocada na fila para evitar envio duplicado.",
+      "differentConversation": "Esta pergunta pertence a outra conversa.",
+      "sideUnavailable": "Esta conversa lateral não está mais disponível."
+    },
+    "tools": {
+      "calls": "Chamadas de ferramentas",
+      "output": "Saída",
+      "noResult": "Sem resultado",
+      "noMatches": "Nenhuma correspondência encontrada",
+      "tasksUpdated": "Tarefas atualizadas",
+      "noChanges": "Sem alterações",
+      "moreLines": "… mais {count} linhas",
+      "moreCharacters": "… mais {count} caracteres",
+      "running": "Em execução…",
+      "noOutput": "Sem saída",
       "status": {
-        "active": "Ativo",
-        "pending": "Pendente",
-        "revoked": "Removido",
-        "left": "Saiu"
+        "running": "Status: em execução",
+        "completed": "Status: concluído",
+        "error": "Status: erro",
+        "cancelled": "Status: cancelado",
+        "blocked": "Status: bloqueado"
       },
-      "makeManager": "Tornar Manager",
-      "makeMember": "Tornar membro",
-      "completePromotion": "Concluir promoção",
-      "promotionPending": "A aguardar confirmação",
-      "cancelPromotion": "Cancelar promoção",
-      "cancelManagerSuccession": "Cancelar seleção do sucessor",
-      "removeMember": "Remover",
-      "leaveProject": "Sair do projeto",
-      "hostRemovalBlocked": "A associação do Host LAN não pode ser removida.",
-      "confirmPromote": "Tornar {name} Manager? Ambos continuarão Managers.",
-      "confirmDemote": "Tornar {name} membro?",
-      "demoteHostUnchanged": "Isto altera apenas o cargo. Se for o Host LAN, a responsabilidade de Host permanece com essa pessoa.",
-      "confirmRemove": "Remover {name} da colaboração?",
-      "confirmLeave": "Sair desta colaboração?",
-      "removedFilesRetained": "Os ficheiros locais do projeto e o histórico permanecem no dispositivo dessa pessoa.",
-      "confirm": "Confirmar",
-      "actionFailed": "Não foi possível concluir a alteração de acesso. Pode tentar novamente com segurança.",
-      "transferHost": "Transfer Host",
-      "acceptHost": "Accept Host",
-      "decline": "Decline",
-      "cancelTransfer": "Cancel transfer",
-      "managerSuccessorRequired": "Choose a successor before leaving.",
-      "lastManagerRequired": "Tem de permanecer pelo menos um Manager.",
-      "chooseManagerSuccessor": "Choose a successor to receive Manager responsibility.",
-      "waitingForManagerAcknowledgement": "A aguardar que {name} confirme a responsabilidade de Manager.",
-      "managerSuccessorAcknowledged": "O sucessor confirmou. Já pode sair.",
-      "hostTransferRequired": "Transfer Host before leaving.",
-      "retireProject": "Retire project",
-      "confirmRetire": "Retire this project for everyone?",
-      "leaveCleanupWarning": "Choose what happens to this local copy. Git history and unpublished Git-only work cannot be recovered after cleanup.",
-      "retireWarning": "This ends collaboration for every Member. Visible files remain on each device, but collaboration history and Git-only work are not recoverable.",
-      "actionComplete": "Acesso atualizado."
+      "inProgress": "Status: em andamento",
+      "writing": "Gravando…",
+      "done": "CONCLUÍDO",
+      "errorResult": "ERRO",
+      "tasks": "Tarefas",
+      "taskProgress": "Tarefas {completed}/{total}",
+      "taskProgressLabel": "Tarefas ({completed}/{total})",
+      "changes": "Alterações: +{added} -{removed}",
+      "fileDeleted": "Arquivo excluído",
+      "noTextDiff": "Nenhuma diferença de texto disponível",
+      "patch": "patch",
+      "files": "{count} arquivos",
+      "file": "arquivo",
+      "enteringPlan": "Entrando no modo de planejamento",
+      "planComplete": "Plano concluído",
+      "messageAgent": "Enviar mensagem ao Agent",
+      "listDestinations": "Listar destinos",
+      "messageSession": "Enviar mensagem à sessão",
+      "stopSession": "Parar sessão",
+      "readSession": "Ler sessão",
+      "continueAgent": "Continuar Agent",
+      "listAgents": "Listar Agents",
+      "interruptAgent": "Interromper Agent",
+      "startAgent": "Iniciar Agent",
+      "closeAgent": "Encerrar Agent",
+      "allAgents": "Todos os Agents",
+      "commandPlaceholder": "comando",
+      "filesPlaceholder": "arquivos",
+      "patternPlaceholder": "padrão",
+      "toolsPlaceholder": "ferramentas",
+      "agentCount": "{count} Agent",
+      "agentCountPlural": "{count} Agents"
     },
-    "host": {
-      "summary": "Host LAN",
-      "hostedHere": "Hospedado neste dispositivo",
-      "hostedElsewhere": "Hospedado em outro dispositivo",
-      "legacyClaimConfirmation": "Usar este dispositivo como proprietário do Host?",
-      "legacyClaimAction": "Usar este dispositivo",
-      "status": {
-        "stopped": "Parado",
-        "starting": "A iniciar",
-        "running": "Em execução",
-        "stopping": "A parar",
-        "needsAttention": "Requer atenção"
+    "subagentUI": {
+      "prompt": "Instrução",
+      "result": "Resultado",
+      "taskLabel": "Tarefa do Subagent: {description} - {status}",
+      "backgroundTaskLabel": "Tarefa em segundo plano: {description} - {status}",
+      "statusLabel": "Status: {status}",
+      "initializing": "Inicializando",
+      "error": "Erro",
+      "orphaned": "Incompleto",
+      "completed": "Concluído",
+      "runningInBackground": "Em execução em segundo plano",
+      "running": "Em execução",
+      "orphanedResult": "A conversa terminou antes da conclusão da tarefa",
+      "lastTool": "Última ferramenta: {name}",
+      "toolUse": "{count} uso de ferramenta",
+      "toolUses": "{count} usos de ferramentas",
+      "tokens": "{value} tokens",
+      "compactTokens": "{value}k tokens",
+      "previousRuns": "Execuções anteriores ({count})",
+      "runLabel": "Execução {number} · {status}"
+    },
+    "citations": {
+      "memoryUsed": "Memória utilizada",
+      "source": "{count} fonte",
+      "sources": "{count} fontes"
+    },
+    "web": {
+      "findInPage": "Buscar na página",
+      "openPage": "Abrir página",
+      "urlUnavailable": "URL indisponível",
+      "clickLink": "Clicar no link {id}",
+      "pattern": "Padrão: {pattern}",
+      "query": "Consulta: {query}",
+      "altQuery": "Consulta alternativa: {query}",
+      "search": "Pesquisar na web",
+      "moreQueries": "… mais {count} consultas",
+      "clickInPage": "Clicar no link {id} em {url}",
+      "open": "Abrir {url}",
+      "find": "Buscar “{pattern}”",
+      "inPage": "{action} em {url}",
+      "operations": "{count} operações web",
+      "searchTerm": "pesquisa"
+    },
+    "permissionMode": {
+      "label": "Modo de permissões",
+      "current": "Modo de permissões: {mode}",
+      "changeFailed": "Não foi possível alterar o modo de permissões",
+      "antigravity": {
+        "autoDesc": "Aprovar comandos em sandbox e edições, incluindo algumas fora do cofre; revisar acessos mais arriscados"
       },
-      "start": "Iniciar Host",
-      "starting": "A iniciar o Host…",
-      "stop": "Parar Host",
-      "stopping": "A parar o Host…",
-      "diagnostics": "Diagnóstico",
-      "copyDiagnostics": "Copy diagnostics",
-      "diagnosticsCopied": "Diagnostics copied.",
-      "diagnosticsCopyFailed": "Diagnostics could not be copied.",
-      "retry": "Tentar novamente",
-      "startFailed": "Não foi possível iniciar o Host. Verifique o diagnóstico e tente novamente.",
-      "stopFailed": "Não foi possível parar o Host corretamente. Verifique o diagnóstico e tente novamente."
-    },
-    "publish": {
-      "title": "Minhas alterações",
-      "loading": "Verificando alterações…",
-      "updateAvailable": "Atualização disponível",
-      "clean": "Atualizado",
-      "changedFiles": "{count} arquivos alterados",
-      "action": "Publicar",
-      "publishing": "Publicando…",
-      "offline": "Offline · alterações salvas localmente",
-      "pushed": "Alterações enviadas ao Host",
-      "awaitingRequest": "Sincronização da solicitação pendente",
-      "conflict": "O conflito precisa de revisão",
-      "cancelled": "Publicação cancelada",
-      "error": "A publicação precisa de atenção",
-      "description": "Description",
-      "descriptionRequired": "Add a description before publishing.",
-      "descriptionPlaceholder": "Describe this review point. Use #171 to reference a Ticket or Fixes #171 to resolve it.",
-      "saveDescription": "Save description",
-      "savingDescription": "Saving description…",
-      "descriptionSaved": "Description saved.",
-      "descriptionNotSynced": "Local draft — not synced.",
-      "descriptionSaveFailed": "Could not save the description.",
-      "references": "References",
-      "resolves": "Resolves",
-      "fileKind": {
-        "added": "Adicionado",
-        "modified": "Modificado",
-        "deleted": "Excluído",
-        "renamed": "Renomeado",
-        "copied": "Copiado",
-        "typeChanged": "Alterado"
+      "claude": {
+        "autoDesc": "O Claude decide as permissões",
+        "manualDesc": "Sempre perguntar antes de alterar",
+        "acceptEditsDesc": "Aceitar automaticamente todas as edições de arquivos",
+        "yoloDesc": "Aceitar todas as permissões sem perguntar"
+      },
+      "codex": {
+        "autoReviewDesc": "Revisar automaticamente acessos adicionais.",
+        "readOnlyDesc": "Perguntar antes de editar ou usar a internet.",
+        "normalDesc": "Perguntar antes de acessos adicionais.",
+        "yoloDesc": "Acesso irrestrito a arquivos e internet."
       }
     },
-    "review": {
-      "title": "Revisar alterações",
-      "publicationTitle": "Revisar antes de publicar",
-      "reviewAndPublish": "Revisar e publicar",
-      "confirmPublish": "Confirmar e publicar",
-      "confirmingPublish": "Publicando…",
-      "confirmPublishFailed": "Não foi possível publicar as alterações",
-      "readyToPublish": "Pronto para publicar",
-      "openRequest": "Abra uma alteração da equipe para revisá-la.",
-      "loading": "Carregando revisão…",
-      "loadFailed": "Esta alteração mudou ou não pôde ser carregada. Abra-a novamente.",
-      "fileCount": "{count} arquivos alterados",
-      "sections": "Seções da revisão",
-      "overview": "Visão geral",
-      "changes": "Alterações ({count})",
-      "scope": "Escopo de arquivos",
-      "currentFile": "Arquivo atual",
-      "allFiles": "Todos os arquivos",
-      "openFile": "Abrir este arquivo",
-      "layout": "Layout de diferenças",
-      "unified": "Unificado",
-      "split": "Lado a lado",
-      "clean": "Pronto para aceitar",
-      "conflicting": "Há conflitos para resolver",
-      "stale": "Alterações mais recentes foram publicadas",
-      "noFiles": "Nenhum arquivo alterado",
-      "loadingFile": "Carregando arquivo…",
-      "accept": "Aceitar alterações",
-      "acceptRequiresSync": "Reconnect and synchronize with the Host before accepting.",
-      "largeText": "Este arquivo de texto é grande demais para revisão linha a linha.",
-      "binary": "Arquivo binário",
-      "fileSize": "Antes: {oldSize} · Depois: {newSize}",
-      "fileLoadFailed": "Não foi possível carregar este arquivo para revisão.",
-      "accepting": "Aceitando…",
-      "accepted": "Alterações aceitas",
-      "acceptFailed": "Não foi possível aceitar as alterações"
+    "thinking": {
+      "active": "Pensando há {seconds}s…",
+      "completed": "Pensou por {seconds}s",
+      "label": "Raciocínio"
     },
-    "tickets": {
-      "editorTitle": "Ticket",
-      "sectionTitle": "Tickets",
-      "open": "Open",
-      "closed": "Closed",
-      "add": "Add Ticket",
-      "loading": "Loading Tickets…",
-      "loadMore": "Load more",
-      "offlineReadOnly": "Offline · showing saved Tickets read-only",
-      "offlineCreateUnavailable": "Reconnect to create a Ticket.",
-      "offlineCacheUnavailable": "No saved Tickets are available offline.",
-      "loadFailed": "Tickets could not be loaded.",
-      "empty": "No Tickets",
-      "createTitle": "Create Ticket",
-      "create": "Create Ticket",
-      "title": "Title",
-      "body": "Description",
-      "save": "Save",
-      "saving": "Saving…",
-      "saveFailed": "The Ticket could not be saved.",
-      "close": "Close",
-      "reopen": "Reopen",
-      "acceptedChanges": "Accepted changes",
-      "noAcceptedChanges": "No accepted changes reference this Ticket.",
-      "resolvedBy": "Resolved by",
-      "referencedBy": "Referenced by",
-      "activity": "Atividade ({count})",
-      "comments": "Comments ({count})",
-      "addComment": "Add a comment",
-      "comment": "Comment"
-    },
-    "conflict": {
-      "title": "Ver conflitos",
-      "requestTitle": "Conflito na solicitação",
-      "myChangesTitle": "Conflito nas minhas alterações",
-      "fileCount": "{count} arquivos com conflito",
-      "editAndPublish": "Edite os arquivos do projeto e publique novamente.",
-      "loading": "Carregando conflitos…",
-      "loadFailed": "Não foi possível carregar estes conflitos. Tente novamente.",
-      "loadingFile": "Carregando versões do arquivo…",
-      "fileLoadFailed": "Não foi possível carregar este arquivo.",
-      "kind": {
-        "text": "Conflito de texto",
-        "binary": "Arquivo binário",
-        "deleteModify": "Excluído de um lado",
-        "renameDelete": "Renomeado de um lado",
-        "directoryFile": "Colisão entre arquivo e pasta",
-        "portability": "Colisão de nomes de arquivo"
+    "busyIndicator": {
+      "flavors": {
+        "thinking": "Pensando…",
+        "pondering": "Ponderando…",
+        "processing": "Processando…",
+        "analyzing": "Analisando…",
+        "considering": "Considerando…",
+        "workingOnIt": "Trabalhando nisso…",
+        "vibing": "Entrando no ritmo…",
+        "oneMoment": "Um momento…",
+        "onIt": "Já estou cuidando disso…",
+        "ruminating": "Remoendo…",
+        "contemplating": "Contemplando…",
+        "reflecting": "Refletindo…",
+        "mullingItOver": "Pensando com calma…",
+        "letMeThink": "Deixa eu pensar…",
+        "hmm": "Hmm…",
+        "cogitating": "Matutando…",
+        "deliberating": "Deliberando…",
+        "weighingOptions": "Pesando as opções…",
+        "gatheringThoughts": "Organizando os pensamentos…",
+        "brewingIdeas": "Elaborando ideias…",
+        "connectingDots": "Ligando os pontos…",
+        "assemblingThoughts": "Juntando pensamentos…",
+        "spinningUpNeurons": "Colocando os neurônios para funcionar…",
+        "loadingBrilliance": "Carregando a genialidade…",
+        "consultingTheOracle": "Consultando o oráculo…",
+        "summoningKnowledge": "Invocando conhecimento…",
+        "crunchingThoughts": "Triturando pensamentos…",
+        "dustingOffNeurons": "Tirando a poeira dos neurônios…",
+        "wranglingIdeas": "Domando ideias…",
+        "herdingThoughts": "Pastoreando pensamentos…",
+        "jugglingConcepts": "Fazendo malabarismo com conceitos…",
+        "untanglingThis": "Desembaraçando tudo…",
+        "piecingItTogether": "Encaixando as peças…",
+        "sippingCoffee": "Tomando um café…",
+        "warmingUp": "Aquecendo…",
+        "gettingCozyWithThis": "Ficando à vontade com isso…",
+        "settlingIn": "Me acomodando…",
+        "makingTea": "Preparando um chá…",
+        "grabbingASnack": "Pegando um lanche…",
+        "parsing": "Analisando a sintaxe…",
+        "compilingThoughts": "Compilando pensamentos…",
+        "runningInference": "Executando a inferência…",
+        "queryingTheVoid": "Consultando o vazio…",
+        "defragmentingBrain": "Desfragmentando o cérebro…",
+        "allocatingMemory": "Alocando memória…",
+        "optimizing": "Otimizando…",
+        "indexing": "Indexando…",
+        "syncingNeurons": "Sincronizando neurônios…",
+        "breathing": "Respirando…",
+        "findingClarity": "Buscando clareza…",
+        "channelingFocus": "Canalizando o foco…",
+        "centering": "Centrando a mente…",
+        "aligningChakras": "Alinhando os chacras…",
+        "meditatingOnThis": "Meditando sobre isso…",
+        "askingTheStars": "Perguntando às estrelas…",
+        "readingTeaLeaves": "Lendo folhas de chá…",
+        "shakingTheMagic8Ball": "Sacudindo a bola 8 mágica…",
+        "consultingAncientScrolls": "Consultando pergaminhos antigos…",
+        "decodingTheMatrix": "Decifrando a Matrix…",
+        "communingWithTheEther": "Comungando com o éter…",
+        "peeringIntoTheAbyss": "Encarando o abismo…",
+        "channelingTheCosmos": "Canalizando o cosmos…",
+        "divingIn": "Mergulhando de cabeça…",
+        "rollingUpSleeves": "Arregaçando as mangas…",
+        "gettingToWork": "Começando o trabalho…",
+        "tacklingThis": "Enfrentando o desafio…",
+        "onTheCase": "Seguindo a pista…",
+        "investigating": "Investigando…",
+        "exploring": "Explorando…",
+        "diggingDeeper": "Indo mais fundo…",
+        "bearWithMe": "Um pouco de paciência…",
+        "hangTight": "Aguente firme…",
+        "justASec": "Só um segundo…",
+        "workingMyMagic": "Fazendo minha mágica…",
+        "almostThere": "Quase pronto…",
+        "giveMeAMoment": "Só um instante…"
       },
-      "mine": "Minha versão",
-      "accepted": "Versão aceita",
-      "deleted": "Excluído",
-      "sideSummary": "{path} · {size}",
-      "blocking": "Esta colisão não pode ser resolvida automaticamente. Renomeie o arquivo afetado fora do Collab e tente novamente.",
-      "reload": "Recarregar conflitos"
+      "hint": " (pressione Esc para interromper · {duration})"
     },
-    "team": {
-      "title": "Alterações da equipe",
-      "loading": "A carregar pedidos de alteração…",
-      "loadFailed": "Não foi possível carregar os pedidos de alteração.",
-      "retry": "Tentar novamente",
-      "stale": "A mostrar pedidos guardados · Offline",
-      "empty": "Sem alterações abertas",
-      "unknownMember": "Membro desconhecido",
-      "ownMember": "Você",
-      "comments": "{count} comentários"
+    "contextUsage": {
+      "label": "Uso do contexto",
+      "details": "Uso do contexto: {details}",
+      "nearLimit": " (Próximo do limite, execute {command} para continuar)"
     },
-    "comments": {
-      "title": "Comentários ({count})",
-      "empty": "Ainda não há comentários",
-      "input": "Adicionar comentário",
-      "placeholder": "Adicione contexto ou feedback…",
-      "required": "Digite um comentário.",
-      "tooLarge": "O comentário é grande demais.",
-      "submitFailed": "Não foi possível adicionar o comentário.",
-      "submit": "Comentar",
-      "submitting": "Adicionando…",
-      "retry": "Tentar comentário novamente",
-      "outdated": "Desatualizado"
+    "suggestions": {
+      "loading": "Carregando…",
+      "noMatches": "Sem correspondências",
+      "loadFailed": "Não foi possível carregar as sugestões",
+      "retryHint": "Digite novamente para tentar de novo",
+      "providerLoading": "Carregando comandos do provedor…",
+      "providerRetry": "Tentar novamente a descoberta de comandos do provedor",
+      "builtInDescriptions": {
+        "new": "Iniciar uma nova conversa",
+        "compact": "Compactar o histórico da conversa",
+        "sessions": "Retomar uma conversa anterior",
+        "fast": "Alternar o modo rápido",
+        "side": "Fazer uma pergunta lateral temporária a partir da última resposta"
+      }
     },
-    "retired": {
-      "title": "Retired",
-      "ended": "Collaboration ended on {date}.",
-      "unknownDate": "an unknown date",
-      "files": "Your current files are still in {path}.",
-      "keepFiles": "Keep files",
-      "deleteFiles": "Delete files",
-      "retryCleanup": "Retry cleanup",
-      "finishingCleanup": "Finishing local cleanup…",
-      "cleanupFailed": "Project cleanup needs attention. Retry when ready."
+    "approval": {
+      "title": "Permissão necessária",
+      "question": "Permitir esta ação?",
+      "deny": "Negar",
+      "allowOnce": "Permitir uma vez",
+      "alwaysAllow": "Sempre permitir",
+      "alwaysAllowActionInProject": "Sempre permitir {action} neste projeto.",
+      "alwaysAllowPatternsInProject": "Sempre permitir estes padrões neste projeto: {patterns}",
+      "mcpRequest": "Solicitação MCP",
+      "mcpServer": "Servidor MCP: {server}",
+      "decline": "Recusar",
+      "allow": "Permitir",
+      "cancelRequest": "Cancelar esta solicitação.",
+      "declineRequest": "Recusar esta solicitação.",
+      "acceptRequest": "Aceitar esta solicitação.",
+      "fileChange": "Alteração de arquivo",
+      "fileChangeReason": "Alteração de arquivo: {reason}",
+      "permissionRequest": "Solicitação de permissão",
+      "permissionReason": "Solicitação de permissão: {reason}",
+      "permissionRead": "Leitura: {paths}",
+      "permissionWrite": "Escrita: {paths}",
+      "permissionDenyRead": "Leitura negada: {paths}",
+      "permissionNetwork": "Acesso à rede",
+      "permissionFullDisk": "todo o sistema de arquivos",
+      "permissionMinimalPaths": "caminhos mínimos do sistema",
+      "permissionProjectRoots": "raízes do projeto",
+      "permissionProjectRootsSubpath": "{subpath} nas raízes do projeto",
+      "networkAccess": "Permitir acesso {protocol} a {host}",
+      "execute": "Executar: {command}",
+      "executeCommand": "Executar comando",
+      "allowSimilar": "Permitir comandos semelhantes",
+      "execPolicy": "Aprovar e salvar uma alteração da política de execução.",
+      "host": "host",
+      "allowHost": "Sempre permitir {host}",
+      "denyHost": "Sempre bloquear {host}",
+      "allowRule": "Aplicar uma regra de permissão para {host}.",
+      "denyRule": "Aplicar uma regra de negação para {host}.",
+      "allowStrictTurn": "Permitir neste turno com revisão automática rigorosa",
+      "review": {
+        "inProgress": "Revisando {action}",
+        "approved": "A revisão automática aprovou {action}",
+        "denied": "A revisão automática negou {action}",
+        "timedOut": "O tempo de revisão de {action} expirou",
+        "aborted": "A revisão de {action} foi interrompida",
+        "retryHint": "Enquanto esta sessão estiver conectada, use /approve para autorizar uma nova tentativa.",
+        "terminalInput": "Entrada do terminal para {process}: {input}",
+        "risk": "Risco: {level}",
+        "riskLevels": {
+          "low": "baixo",
+          "medium": "médio",
+          "high": "alto",
+          "critical": "crítico"
+        },
+        "strictRequired": "Este turno exige revisão automática rigorosa.",
+        "noDenials": "Nenhuma ação foi negada recentemente pela revisão automática nesta sessão.",
+        "chooseRetry": "Selecione uma ação negada para autorizar uma nova tentativa.",
+        "pickerSubtitle": "Aprovar permite uma nova tentativa. A revisão automática ainda a verifica.",
+        "pickerTitle": "Aprovar uma ação negada",
+        "selectHint": "Selecionar",
+        "approveHint": "Aprovar",
+        "cancelHint": "Cancelar",
+        "retryUnconfirmed": "Não foi possível confirmar se o Codex registrou a aprovação.",
+        "retryRecorded": "Uma nova tentativa foi autorizada. O Codex vai revisá-la."
+      },
+      "allowForTurn": "Permitir neste turno",
+      "allowForSession": "Permitir nesta sessão",
+      "allowFilesForSession": "Permitir alterações nestes arquivos nesta sessão",
+      "denyAndStop": "Negar e interromper o turno",
+      "execPolicyPrefix": "Salvar uma regra que permite comandos que começam com: {prefix}",
+      "details": "Detalhes de aprovação de {tool}",
+      "unexpectedSelection": "Seleção de aprovação inesperada: “{value}”",
+      "runCommand": "Executar comando: {pattern}",
+      "readFile": "Ler arquivo: {pattern}",
+      "writeFile": "Gravar no arquivo: {pattern}",
+      "editFile": "Editar arquivo: {pattern}",
+      "searchFiles": "Pesquisar arquivos correspondentes a: {pattern}",
+      "searchContent": "Pesquisar conteúdo correspondente a: {pattern}",
+      "unknownPattern": "(desconhecido)",
+      "deepseekRequest": "O DeepSeek solicita permissão.",
+      "deepseekTool": "Ferramenta do DeepSeek"
+    },
+    "disclosure": {
+      "expand": "{label} - clique para expandir",
+      "collapse": "{label} - clique para recolher"
+    },
+    "removeItem": "Remover {item}",
+    "agent": "Agent: {agent}",
+    "promptLine": "Instrução: {prompt}",
+    "executionNotices": {
+      "initializeFailed": "Não foi possível inicializar a execução do Agent. Tente novamente.",
+      "unavailable": "A execução do Agent não está disponível. Recarregue o plugin.",
+      "sessionUnavailable": "A sessão nativa desta conversa não está disponível na configuração atual da CLI. Inicie um novo chat para continuar.",
+      "unsentFallback": "A mensagem não foi enviada. Tente novamente.",
+      "providerRetry": "Tentando novamente após um erro do provedor (tentativa {attempt}): {message}"
+    },
+    "images": {
+      "unsupportedProvider": "Este provedor não oferece suporte a imagens anexadas.",
+      "tooLarge": "A imagem excede o limite de {size}.",
+      "unsupportedType": "Formato de imagem não suportado.",
+      "attachFailed": "Não foi possível anexar a imagem.",
+      "label": "Imagem",
+      "numbered": "Imagem {number}",
+      "attachment": "Imagem anexada: {name} · {size}",
+      "fileNotFound": "{message} (Arquivo não encontrado)",
+      "permissionDenied": "{message} (Permissão negada)",
+      "preview": "Prévia da imagem: {name}",
+      "closePreview": "Fechar prévia da imagem",
+      "previewImage": "Ver prévia de {name}",
+      "zoomLevel": "{percent}%"
+    },
+    "pi": {
+      "extension": "Extensão Pi",
+      "notification": "Notificação da extensão Pi.",
+      "retrying": "O Pi está repetindo o turno (tentativa {attempt} de {maxAttempts}).",
+      "retryingUnknownAttempt": "O Pi está repetindo o turno.",
+      "retryFinished": "O Pi concluiu a nova tentativa.",
+      "compacting": "O Pi está compactando o contexto da conversa."
+    },
+    "sessionMessage": {
+      "undelivered": "Não foi possível entregar as mensagens de {senders}.",
+      "fromLabel": "Da sessão:"
+    },
+    "lifecycleFeedback": {
+      "runningArchive": "Não é possível arquivar sessões em execução",
+      "archiveSkippedOne": "{count} sessão aberta ou em execução foi ignorada",
+      "archiveSkippedOther": "{count} sessões abertas ou em execução foram ignoradas",
+      "runningDelete": "Não é possível excluir sessões em execução",
+      "deleteSkippedOne": "{count} sessão em execução foi ignorada",
+      "deleteSkippedOther": "{count} sessões em execução foram ignoradas",
+      "deletedCloseFallback": "Não foi possível fechar a sessão excluída",
+      "autoFailed": "Não foi possível arquivar automaticamente as sessões inativas",
+      "autoOne": "{count} sessão inativa foi arquivada automaticamente",
+      "autoOther": "{count} sessões inativas foram arquivadas automaticamente",
+      "nativeFailure": "{provider} não conseguiu arquivar ou restaurar suas sessões: {reason}"
+    },
+    "sessionTools": {
+      "mentionsUnavailable": "Este provedor não pode ler as sessões mencionadas. Remova a menção ou cole o texto relevante.",
+      "noSessions": "Nenhuma sessão",
+      "thisSession": "Esta sessão",
+      "truncated": "Há mais sessões não exibidas",
+      "recipient": "Destinatário",
+      "model": "Modelo",
+      "reasoning": "Raciocínio",
+      "message": "Mensagem",
+      "openSession": "Abrir a sessão {sessionId}",
+      "openProviderSession": "Abrir a sessão de {provider} {sessionId}",
+      "sessionMissing": "Essa sessão não existe mais.",
+      "openFailed": "Não foi possível abrir a sessão: {message}",
+      "openUnavailable": "Não é possível abrir sessões aqui.",
+      "providersIncluded": "Provedores e modelos disponíveis incluídos",
+      "newSession": "Nova sessão",
+      "session": "Sessão",
+      "turns": "Turnos",
+      "turnRange": "{from}–{to} de {total}",
+      "noTurns": "Nenhum ainda",
+      "mode": "Entrega",
+      "modeSteer": "Redirecionar o turno em andamento",
+      "modeInterrupt": "Interromper o trabalho atual"
+    },
+    "modelPicker": {
+      "options": "Opções do modelo",
+      "provider": "Provedor",
+      "modelLabel": "Modelo: {label}",
+      "unavailable": "Modelo indisponível",
+      "setup": "Configurar modelos",
+      "guidance": "Escolha um modelo ativado nas configurações do provedor. Se a descoberta falhou, atualize a lista de modelos.",
+      "model": "Modelo",
+      "empty": "Nenhum modelo disponível. Verifique as configurações do provedor e atualize a lista de modelos se a descoberta falhou.",
+      "changeModelFailed": "Não foi possível alterar o modelo",
+      "defaultEffort": "Padrão",
+      "effortLabel": "esforço de raciocínio {label}",
+      "thinking": "Raciocínio",
+      "changeEffortFailed": "Não foi possível alterar o nível de esforço",
+      "fastActive": "modo rápido ativado",
+      "fast": "Rápido",
+      "fastLabel": "Modo rápido: {label}",
+      "speed": "Velocidade",
+      "speedActive": "velocidade {label}",
+      "standard": "Padrão",
+      "changeTierFailed": "Não foi possível alterar o nível de serviço"
+    },
+    "navigation": {
+      "scrollToTop": "Rolar até o topo",
+      "previousMessage": "Mensagem anterior",
+      "directory": "Índice da conversa",
+      "nextMessage": "Próxima mensagem",
+      "scrollToBottom": "Rolar até o fim",
+      "emptyDirectory": "Não há prompts do usuário nesta conversa"
+    },
+    "tabNavigation": {
+      "tabName": "Nome da aba",
+      "renameTab": "Renomear aba…",
+      "resetName": "Redefinir nome da aba",
+      "showNumber": "Mostrar número",
+      "showName": "Mostrar nome",
+      "showTitle": "Mostrar título",
+      "moveLeft": "Mover para a esquerda",
+      "moveRight": "Mover para a direita",
+      "closeTab": "Fechar aba",
+      "active": "ativa",
+      "needsInput": "precisa da sua resposta",
+      "working": "em andamento",
+      "errorReview": "interrompida por um erro, pronta para revisão",
+      "finishedReview": "concluída, pronta para revisão",
+      "idle": "ociosa",
+      "badge": "{title}, {status}",
+      "namedBadge": "{label} ({title}), {status}",
+      "newTab": "Nova aba",
+      "newConversation": "Nova conversa",
+      "showWideFailed": "Não foi possível exibir a sessão no layout amplo",
+      "createTabFailed": "Não foi possível criar a aba",
+      "createConversationFailed": "Não foi possível criar a conversa",
+      "startConversationFailed": "Não foi possível iniciar uma nova conversa",
+      "switchFailed": "Não foi possível trocar de aba",
+      "closeFailed": "Não foi possível fechar a aba",
+      "resize": "Ajustar a largura dos painéis de conversa",
+      "previewCloseFailed": "Não foi possível fechar a prévia provisória da sessão",
+      "commandNew": "Nova",
+      "commandReplace": "Substituir conversa atual",
+      "commandClose": "Fechar aba atual",
+      "commandRename": "Renomear aba atual"
+    },
+    "projects": {
+      "header": "Projetos",
+      "noSessions": "Nenhuma sessão",
+      "newSessionIn": "Nova sessão em {name}",
+      "actionsFor": "Ações de {name}",
+      "newProjectAction": "Novo projeto",
+      "chipLabel": "Projeto: {name}",
+      "noProject": "Sem projeto",
+      "menu": {
+        "edit": "Editar projeto",
+        "openMemory": "Abrir memória do projeto",
+        "archive": "Arquivar projeto",
+        "restore": "Restaurar projeto",
+        "pin": "Fixar projeto",
+        "unpin": "Desafixar projeto",
+        "delete": "Excluir projeto",
+        "moveTo": "Mover para um projeto…",
+        "moveSelectionTo": "Mover {count} sessões para um projeto…",
+        "removeFrom": "Remover do projeto",
+        "removeSelectionFrom": "Remover {count} sessão do projeto",
+        "removeSelectionFromPlural": "Remover {count} sessões do projeto",
+        "newProject": "Novo projeto…"
+      },
+      "deleteConfirm": "Excluir o projeto “{name}” e mover o arquivo de memória para a lixeira? As sessões permanecem, fora de qualquer projeto.",
+      "errors": {
+        "create": "Falha ao criar o projeto",
+        "update": "Falha ao atualizar o projeto",
+        "delete": "Falha ao excluir o projeto",
+        "archive": "Não foi possível arquivar o projeto",
+        "restore": "Não foi possível restaurar o projeto",
+        "pin": "Falha ao alterar a fixação do projeto",
+        "reorder": "Falha ao reordenar os projetos",
+        "move": "Falha ao mover as sessões para o projeto",
+        "remove": "Falha ao remover as sessões do projeto",
+        "start": "Falha ao iniciar uma sessão neste projeto"
+      },
+      "editor": {
+        "titleNew": "Novo projeto",
+        "titleEdit": "Editar projeto",
+        "name": "Nome",
+        "nameDesc": "Exibido no gerenciador de sessões e nas sessões do projeto.",
+        "namePlaceholder": "Nome do projeto",
+        "iconButton": "Ícone do projeto: {icon}",
+        "iconDefault": "Pasta padrão",
+        "iconPicker": "Escolher ícone do projeto",
+        "iconSearch": "Pesquisar ícones",
+        "iconNoMatches": "Nenhum ícone encontrado.",
+        "instructions": "Instruções",
+        "instructionsDesc": "Adicionadas ao prompt de sistema de cada sessão do projeto a partir do próximo turno.",
+        "memoryPath": "Arquivo de memória",
+        "memoryPathDesc": "Caminho do arquivo de memória do projeto no cofre. A extensão .md é adicionada automaticamente se estiver ausente. Alterá-lo move o arquivo.",
+        "memoryPathPlaceholder": "Pasta/MEMORY.md",
+        "memoryPathInvalid": "Digite um caminho de arquivo dentro do cofre, como Projects/MEMORY.md.",
+        "memoryPathTaken": "{path} já está em uso por um arquivo ou outro projeto.",
+        "openMemory": "Abrir",
+        "nameRequired": "Digite um nome para o projeto."
+      },
+      "memory": {
+        "title": "Memória do projeto: {name}",
+        "reload": "Recarregar",
+        "overwrite": "Sobrescrever",
+        "recreate": "Recriar a partir do modelo",
+        "edit": "Editar",
+        "preview": "Pré-visualizar",
+        "missing": "O arquivo de memória do projeto não existe.",
+        "conflict": "O arquivo de memória mudou desde que foi carregado. Recarregue para descartar suas edições ou sobrescreva para mantê-las.",
+        "loadFailed": "Falha ao carregar a memória do projeto",
+        "saveFailed": "Falha ao salvar a memória do projeto",
+        "saved": "Memória do projeto salva",
+        "loading": "Carregando…",
+        "updated": "Atualizado {time}",
+        "changedOutside": "O arquivo de memória foi atualizado fora desta janela, provavelmente por um Agent.",
+        "keepMine": "Manter minhas edições",
+        "discardConfirm": "Descartar as alterações não salvas na memória do projeto?",
+        "discard": "Descartar",
+        "emptyHint": "Os Agents preenchem este arquivo conforme o projeto avança."
+      }
     }
   },
+  "inlineEdit": {
+    "commandName": "Edição em linha",
+    "viewUnavailable": "Edição em linha indisponível: não foi possível acessar a visualização Markdown ativa.",
+    "inserted": "Inserção concluída",
+    "applied": "Edição aplicada",
+    "editorUnavailable": "Edição em linha indisponível: não foi possível acessar o editor ativo. Tente reabrir a nota.",
+    "stale": "A edição em linha não foi aplicada porque o documento de origem ou a seleção mudou.",
+    "initialProviderFailed": "Edição em linha indisponível: não foi possível iniciar o provedor {provider}.",
+    "vaultFailed": "Não foi possível carregar os arquivos do cofre. As menções com @ do cofre podem estar indisponíveis.",
+    "editLabel": "Instruções de edição",
+    "insertLabel": "Instruções de inserção",
+    "editPlaceholder": "Instruções de edição…",
+    "insertPlaceholder": "Instruções de inserção…",
+    "modelUnavailable": "Selecione um modelo disponível nas configurações do Claudian.",
+    "providerFailed": "Não foi possível iniciar o provedor {provider}.",
+    "actionsLabel": "Ações de edição em linha",
+    "lineOne": "linha",
+    "lineOther": "linhas",
+    "reject": "Rejeitar",
+    "accept": "Aceitar",
+    "rejectLabel": "Rejeitar edição em linha",
+    "acceptLabel": "Aceitar edição em linha",
+    "retryFallback": "Ocorreu um erro. Tente novamente",
+    "replyPlaceholder": "Responda para continuar…",
+    "noResponseFallback": "O Agent não respondeu",
+    "followUpPlaceholder": "Peça alterações ou pressione Enter para aceitar"
+  },
   "settings": {
-    "title": "Configurações do Claudian",
     "tabs": {
       "general": "Geral",
-      "collab": "Colaboração",
       "providers": "Provedores",
-      "claude": "Claude",
-      "codex": "Codex"
+      "skills": "Skills"
+    },
+    "providerSettings": {
+      "unavailable": "As configurações do provedor não estão disponíveis.",
+      "loadFailed": "Não foi possível carregar as configurações do provedor: {message}"
     },
     "display": "Exibição",
     "conversations": "Conversas",
     "content": "Conteúdo",
     "input": "Entrada",
-    "setup": "Configuração",
     "models": "Modelos",
+    "responses": "Respostas",
     "experimental": "Experimental",
     "userName": {
-      "name": "Como o Claudian deve chamá-lo?",
+      "name": "Como o Claudian deve chamar você?",
       "desc": "Seu nome para saudações personalizadas (deixe vazio para saudações genéricas)"
     },
     "excludedTags": {
@@ -445,14 +807,22 @@
     },
     "mediaFolder": {
       "name": "Pasta de mídia",
-      "desc": "Pasta contendo anexos/imagens. Quando notas usam ![[image.jpg]], Claude procurará aqui. Deixe vazio para a raiz do repositório."
+      "desc": "Pasta que contém anexos e imagens. Quando as notas usarem ![[image.jpg]], o Claude procurará aqui. Deixe vazio para usar a raiz do cofre."
     },
     "systemPrompt": {
       "name": "Prompt de sistema personalizado",
       "desc": "Instruções adicionais anexadas ao prompt de sistema padrão"
     },
+    "showTabTitlesByDefault": {
+      "name": "Mostrar títulos das abas por padrão",
+      "desc": "As novas abas de chat mostram o título da conversa em vez de um número. As abas abertas mantêm a exibição atual, e qualquer aba pode alternar entre os modos."
+    },
+    "chatFontScale": {
+      "name": "Tamanho da fonte do chat",
+      "desc": "Ajusta o texto do chat em relação ao tamanho da fonte das notas. 100% corresponde às notas."
+    },
     "autoTitle": {
-      "name": "Gerar automaticamente títulos de conversa",
+      "name": "Gerar títulos de conversa automaticamente",
       "desc": "Gera automaticamente títulos de conversa após a primeira mensagem do usuário."
     },
     "titleLanguage": {
@@ -463,7 +833,8 @@
     "titleModel": {
       "name": "Modelo de geração de título",
       "desc": "Modelo usado para gerar automaticamente títulos de conversa.",
-      "auto": "Automático (Haiku)"
+      "select": "Selecionar um modelo",
+      "unavailableWarning": "A geração automática de títulos está pausada. Selecione um modelo disponível para os títulos."
     },
     "navMappings": {
       "name": "Mapeamentos de navegação estilo Vim",
@@ -471,124 +842,33 @@
     },
     "requireCommandOrControlEnterToSend": {
       "name": "Exigir Command/Ctrl+Enter para enviar",
-      "desc": "Quando ativado, Enter insere uma quebra de linha. Command+Enter envia no macOS; Ctrl+Enter envia no Windows e Linux."
-    },
-    "hotkeys": "Atalhos",
-    "inlineEditHotkey": {
-      "name": "Edição em linha",
-      "descWithKey": "Atalho atual: {hotkey}",
-      "descNoKey": "Nenhum atalho definido",
-      "btnChange": "Alterar",
-      "btnSet": "Definir"
-    },
-    "openChatHotkey": {
-      "name": "Abrir chat",
-      "descWithKey": "Atalho atual: {hotkey}",
-      "descNoKey": "Nenhum atalho definido",
-      "btnChange": "Alterar",
-      "btnSet": "Definir"
-    },
-    "newSessionHotkey": {
-      "name": "Substituir conversa atual",
-      "descWithKey": "Atalho atual: {hotkey}",
-      "descNoKey": "Nenhum atalho definido",
-      "btnChange": "Alterar",
-      "btnSet": "Definir"
-    },
-    "newTabHotkey": {
-      "name": "Novo",
-      "descWithKey": "Atalho atual: {hotkey}",
-      "descNoKey": "Nenhum atalho definido",
-      "btnChange": "Alterar",
-      "btnSet": "Definir"
-    },
-    "closeTabHotkey": {
-      "name": "Fechar aba",
-      "descWithKey": "Atalho atual: {hotkey}",
-      "descNoKey": "Nenhum atalho definido",
-      "btnChange": "Alterar",
-      "btnSet": "Definir"
-    },
-    "slashCommands": {
-      "name": "Comandos e habilidades",
-      "desc": "Gerencie comandos e habilidades a nível de vault armazenados em .claude/commands/ e .claude/skills/. Acionados por /nome."
-    },
-    "hiddenSlashCommands": {
-      "name": "Comandos e habilidades ocultos",
-      "desc": "Oculta comandos e habilidades específicos do menu suspenso. Útil para ocultar entradas do Claude Code que não são relevantes para o Claudian. Digite os nomes sem a barra inicial, um por linha.",
-      "placeholder": "commit\nbuild\ntest"
-    },
-    "mcpServers": {
-      "name": "Servidores MCP",
-      "descBeforeCommand": "O Claude Code gerencia servidores MCP por sua própria CLI. Configure com ",
-      "descAfterCommand": " e eles ficarão disponíveis no Claudian. ",
-      "learnMore": "Saiba mais"
-    },
-    "plugins": {
-      "name": "Plugins do Claude Code",
-      "desc": "Gerencie plugins do Claude Code descobertos em ~/.claude/plugins. Plugins ativados são armazenados por vault em .claude/settings.json."
-    },
-    "subagents": {
-      "name": "Subagentes",
-      "desc": "Gerencie subagentes a nível de vault armazenados em .claude/agents/. Cada arquivo Markdown define um agente personalizado.",
-      "noAgents": "Nenhum subagente configurado. Clique em + para criar um.",
-      "deleteConfirm": "Excluir o subagente \"{name}\"?",
-      "saveFailed": "Falha ao salvar o subagente: {message}",
-      "refreshFailed": "Falha ao atualizar subagentes: {message}",
-      "deleteFailed": "Falha ao excluir o subagente: {message}",
-      "renameCleanupFailed": "Aviso: não foi possível remover o arquivo antigo de \"{name}\"",
-      "created": "Subagente \"{name}\" criado",
-      "updated": "Subagente \"{name}\" atualizado",
-      "deleted": "Subagente \"{name}\" excluído",
-      "duplicateName": "Já existe um agente chamado \"{name}\"",
-      "descriptionRequired": "A descrição é obrigatória",
-      "promptRequired": "O prompt do sistema é obrigatório",
-      "modal": {
-        "titleEdit": "Editar subagente",
-        "titleAdd": "Adicionar subagente",
-        "name": "Nome",
-        "nameDesc": "Use apenas letras minúsculas, números e hífens",
-        "namePlaceholder": "code-reviewer",
-        "description": "Descrição",
-        "descriptionDesc": "Breve descrição deste agente",
-        "descriptionPlaceholder": "Revisa código em busca de bugs e estilo",
-        "advancedOptions": "Opções avançadas",
-        "model": "Modelo",
-        "modelDesc": "Substituir o modelo deste agente",
-        "tools": "Ferramentas",
-        "toolsDesc": "Lista de ferramentas permitidas separadas por vírgula (vazio = todas)",
-        "disallowedTools": "Ferramentas não permitidas",
-        "disallowedToolsDesc": "Lista de ferramentas a desativar separadas por vírgula",
-        "skills": "Habilidades",
-        "skillsDesc": "Lista de habilidades separadas por vírgula",
-        "prompt": "Prompt do sistema",
-        "promptDesc": "Instruções para o agente",
-        "promptPlaceholder": "Você é um revisor de código. Analise o código fornecido para..."
-      }
+      "descByDefault": "Enter envia, Shift+Enter insere uma quebra de linha e Cmd/Ctrl+Enter redireciona um turno em andamento.",
+      "descWhenRequired": "Enter insere uma quebra de linha, Cmd/Ctrl+Enter envia e Cmd/Ctrl+Shift+Enter redireciona um turno em andamento."
     },
     "safety": "Segurança",
     "loadUserSettings": {
-      "name": "Carregar configurações do usuário Claude",
-      "desc": "Carrega ~/.claude/settings.json. Quando habilitado, as regras de permissão do usuário podem ignorar o modo seguro."
+      "name": "Carregar configurações do usuário do Claude Code",
+      "desc": "Carrega a configuração do Claude Code no nível do usuário a partir de ~/.claude: settings.json, skills, comandos, Agents e plugins. Quando desativado, apenas a configuração no nível do cofre fica disponível. Quando ativado, as regras de permissão do usuário também se aplicam e podem permitir ações sem perguntar."
     },
-    "claudeSafeMode": {
-      "name": "Modo seguro",
-      "desc": "Modo de permissão usado quando o controle Safe está ativo."
-    },
-    "codexSafeMode": {
-      "name": "Modo seguro",
-      "desc": "Modo de sandbox usado quando o controle Safe está ativo."
+    "codexSandbox": {
+      "name": "Sandbox",
+      "desc": "Acesso a arquivos nos modos Approve for me e Ask for approval. Somente leitura pede aprovação antes de cada edição; Full access ignora esta opção."
     },
     "environment": "Ambiente",
+    "sharedEnvironment": {
+      "name": "Ambiente compartilhado",
+      "desc": "Variáveis de runtime neutras, compartilhadas por todos os provedores. Use para variáveis de PATH, proxy, certificados e arquivos temporários."
+    },
     "customVariables": {
       "name": "Variáveis personalizadas",
-      "desc": "Variáveis de ambiente para Claude SDK (formato KEY=VALUE, uma por linha). Prefixo export suportado."
+      "desc": "Variáveis de runtime exclusivas do Claude Code. Use para ANTHROPIC_* e opções específicas do Claude Code."
     },
     "envSnippets": {
-      "name": "Trechos",
+      "name": "Snippets",
       "addBtn": "Adicionar snippet",
-      "noSnippets": "Nenhum snippet de ambiente salvo. Clique em + para salvar sua configuração atual.",
-      "nameRequired": "Por favor, insira um nome para o snippet",
+      "saveCurrent": "Salvar o ambiente atual como snippet",
+      "nameRequired": "Digite um nome para o snippet",
+      "insert": "Inserir",
       "modal": {
         "titleEdit": "Editar snippet",
         "titleSave": "Salvar snippet",
@@ -601,65 +881,18 @@
         "save": "Salvar",
         "update": "Atualizar",
         "cancel": "Cancelar"
-      }
-    },
-    "customModelOverrides": {
-      "name": "Substituições de modelos personalizados",
-      "desc": "Defina aliases no seletor de modelos e tamanhos de janela de contexto para modelos personalizados."
+      },
+      "insertFailed": "Falha ao inserir o snippet",
+      "deleteConfirm": "Excluir o snippet de ambiente \"{name}\"?",
+      "deleteFailed": "Falha ao excluir o snippet"
     },
     "customModelAliases": {
-      "placeholder": "Apelido"
-    },
-    "customContextLimits": {
-      "name": "Limites de contexto personalizados",
-      "desc": "Defina tamanhos de janela de contexto para seus modelos personalizados. Deixe vazio para usar o padrão (200k tokens).",
-      "invalid": "Formato inválido. Use: 256k, 1m ou número exato (1000-10000000)."
-    },
-    "customModels": {
-      "name": "Modelos personalizados",
-      "desc": "Adicione IDs de modelos Claude ao seletor, um por linha. Substituições de modelo por ambiente continuam substituindo o seletor.",
-      "placeholder": "claude-opus-4-6\nclaude-opus-4-5-20251101"
+      "ariaLabel": "Alias de {model}",
+      "ariaDescription": "Rótulo personalizado exibido no seletor de modelos. Deixe vazio para usar o padrão."
     },
     "enableChrome": {
-      "name": "Habilitar extensão do Chrome",
-      "desc": "Permitir que o Claude interaja com o Chrome através da extensão claude-in-chrome. Requer que a extensão esteja instalada. Requer reinício de sessão."
-    },
-    "enableBangBash": {
-      "name": "Ativar modo bash (!)",
-      "desc": "Digite ! com a entrada vazia para entrar no modo bash. Executa comandos diretamente via Node.js child_process. Requer reabrir a visualização.",
-      "validation": {
-        "noNode": "Node.js não encontrado no PATH. Instale o Node.js ou verifique a configuração do PATH."
-      }
-    },
-    "maxWarmAgentProcesses": {
-      "name": "Máximo de sessões em execução simultâneas",
-      "desc": "Número máximo de sessões de agente mantidas prontas ao mesmo tempo (5-10). Sessões ociosas mais antigas pausam automaticamente e retomam quando usadas."
-    },
-    "collabGitInstallation": {
-      "summary": "Ajuda para configurar o Git",
-      "requirement": "O Claudian Collab usa Native Git 2.38 ou mais recente instalado neste computador.",
-      "verify": "Peça ao Claudian para verificar a sua instalação:",
-      "prompt": "Verifique a instalação do Git neste computador.\n1. Informe se o Git está instalado, o caminho do executável e a versão.\n2. Se o Git não estiver instalado, aconselhe-me sobre como instalá-lo neste dispositivo.\n3. Não instale nem altere nada."
-    },
-    "collabGitStatus": {
-      "checking": "Verificando o Git…",
-      "available": "Executável do Git detectado",
-      "unavailable": "Executável do Git não encontrado"
-    },
-    "collabReadMore": "Saiba mais sobre o modo Claudian Collab",
-    "collabGitPath": {
-      "name": "Caminho do Git nativo",
-      "desc": "Caminho absoluto opcional para o Git nativo usado pelo Collab. Deixe vazio para detectar o Git automaticamente.",
-      "placeholder": "Detectar Git automaticamente"
-    },
-    "collabEnabled": {
-      "name": "Ativar Collab",
-      "desc": "Ativa colaboração local, referências do Collab e o Agent Runtime para este cofre."
-    },
-    "collabProjectsFolder": {
-      "name": "Pasta de projetos",
-      "desc": "Pasta relativa ao cofre para futuros projetos Collab. Não é preciso criá-la antes; o Claudian cria ou adota a pasta na próxima criação ou entrada. Projetos existentes permanecem onde estão.",
-      "placeholder": "workspace"
+      "name": "Ativar extensão do Chrome",
+      "desc": "Permite que o Claude Code interaja com o Chrome pela extensão claude-in-chrome. Requer a extensão instalada e o reinício da sessão."
     },
     "enableDualPane": {
       "name": "Ativar modo de painel duplo",
@@ -669,9 +902,14 @@
       "name": "Restaurar abas ao iniciar",
       "desc": "Reabrir todas as abas no modo de painel único ou apenas a última aba ativa no modo de painel duplo."
     },
-    "enableFilePane": {
-      "name": "Ativar painel de arquivos",
-      "desc": "Mostrar uma aba Arquivos no gerenciador de sessões do modo de painel duplo."
+    "sessionAutoArchiveAfter": {
+      "name": "Arquivar sessões inativas automaticamente",
+      "desc": "Arquiva sessões não fixadas sem atividade durante o período escolhido. Sessões abertas e em execução são ignoradas.",
+      "multiSelectHint": "Clique com Option (Alt no Windows e Linux) nas sessões para selecionar várias e depois clique com o botão direito para fixá-las ou arquivá-las.",
+      "off": "Desativado",
+      "days7": "Após 7 dias",
+      "days14": "Após 14 dias",
+      "days30": "Após 30 dias"
     },
     "dualPaneSide": {
       "name": "Lado do painel duplo",
@@ -680,32 +918,53 @@
       "right": "Direita"
     },
     "enableAutoScroll": {
-      "name": "Rolagem automática durante streaming",
+      "name": "Rolagem automática durante o streaming",
       "desc": "Rolar automaticamente para baixo enquanto o Claude transmite respostas. Desativar para ficar no topo e ler desde o início."
     },
     "deferMathRenderingDuringStreaming": {
-      "name": "Adiar renderização matemática durante streaming",
+      "name": "Adiar renderização matemática durante o streaming",
       "desc": "Mostrar LaTeX bruto enquanto a resposta é transmitida e renderizar a matemática uma vez quando cada bloco de texto terminar."
+    },
+    "pluginRenderedFenceLanguages": {
+      "name": "Linguagens de blocos de código renderizadas por plugins",
+      "desc": "Linguagens de blocos de código, uma por linha, enviadas ao plugin que as renderiza nas notas (por exemplo, vega-lite). São renderizadas quando a resposta termina. Os outros blocos de código são sempre exibidos como código."
     },
     "expandFileEditsByDefault": {
       "name": "Expandir edições de arquivo por padrão",
       "desc": "Mostrar os diffs de Write e Edit expandidos quando aparecerem pela primeira vez."
     },
     "chatViewPlacement": {
-      "name": "Abrir Claudian em",
+      "name": "Abrir o Claudian em",
       "desc": "Escolha onde o painel de chat abre quando é criado",
       "rightSidebar": "Barra lateral direita",
       "leftSidebar": "Barra lateral esquerda",
       "mainTab": "Aba do editor principal"
     },
+    "enableZenMode": {
+      "name": "Ativar modo zen",
+      "desc": "Mantém uma interface de chat mínima visível quando a barra lateral está oculta."
+    },
+    "cliInstallation": {
+      "disclosure": "Instalação de {name}",
+      "description": "Caminho opcional da CLI para este computador. Deixe vazio para detectar automaticamente.",
+      "checking": "Verificando CLI…",
+      "versionUnavailable": "Versão indisponível",
+      "notFound": "Não encontrado",
+      "custom": "Caminho personalizado",
+      "auto": "Detectado automaticamente",
+      "checkFailed": "Não foi possível verificar a CLI",
+      "saveFailed": "Não foi possível salvar o caminho. Tente novamente."
+    },
     "cliPath": {
-      "name": "Caminho CLI Claude",
-      "desc": "Caminho personalizado para Claude Code CLI. Deixe vazio para detecção automática.",
-      "descWindows": "Para o instalador nativo, use claude.exe. Para instalações com npm/pnpm/yarn ou outros gerenciadores de pacotes, use o caminho cli-wrapper.cjs (não claude.cmd).",
-      "descUnix": "Cole a saída de \"which claude\" — funciona tanto para instalações nativas quanto npm/pnpm/yarn.",
+      "name": "Caminho da CLI do Claude Code",
+      "genericName": "Caminho da CLI",
       "validation": {
-        "notExist": "Caminho não existe",
-        "isDirectory": "Caminho é um diretório, não um arquivo"
+        "notExist": "O caminho não existe",
+        "isDirectory": "O caminho é um diretório, não um arquivo",
+        "mustBeAbsolute": "O caminho deve ser absoluto",
+        "notFile": "O caminho deve apontar para um arquivo",
+        "notAccessible": "O caminho não está acessível",
+        "notExecutable": "O caminho deve ser executável"
       }
     },
     "language": {
@@ -714,42 +973,77 @@
     },
     "providerEnablement": {
       "name": "Ativar {provider}",
-      "desc": "Disponibilizar os modelos {provider} ativados para novas conversas. As sessões existentes são preservadas quando o provedor é desativado.",
-      "lastProviderWarning": "Pelo menos um provedor deve permanecer habilitado para o Claudian funcionar.",
+      "lastProviderWarning": "Pelo menos um provedor deve permanecer ativado para o Claudian funcionar.",
       "noModelsWarning": "Nenhum modelo {provider} está ativado. Vá para Modelos abaixo e ative pelo menos um modelo."
     },
+    "modelPicker": {
+      "name": "Modelos visíveis",
+      "desc": "Escolha quais modelos ficam disponíveis no seletor do chat. Arraste para reordená-los; o provedor usa o primeiro modelo utilizável no momento como padrão. Selecione pelo menos um modelo para usar este provedor.",
+      "browse": "Explorar modelos",
+      "filterLabel": "Filtrar modelos {provider}",
+      "searchPlaceholder": "Filtrar por modelo, provedor ou ID...",
+      "providerFilterLabel": "Filtrar provedores de modelos",
+      "allProviders": "Todos os provedores ({count})",
+      "discover": "Descobrir",
+      "visible": "Visíveis: ",
+      "ofDiscovered": " de {count} descobertos",
+      "oneProvider": " | 1 provedor",
+      "manyProviders": " | {count} provedores",
+      "loadingModels": "Carregando modelos...",
+      "loading": "Carregando...",
+      "available": "{count} disponíveis",
+      "noneDiscovered": "Nenhum modelo descoberto ainda",
+      "selected": "Selecionados ({count})",
+      "clearAllLabel": "Limpar todos os modelos {provider} selecionados",
+      "reorderLabel": "Reordenar {model}; arraste ou use as teclas de seta para cima e para baixo",
+      "default": "Padrão",
+      "unavailable": "Indisponível",
+      "aliasLabel": "Alias (opcional)",
+      "removeLabel": "Remover {model}",
+      "noMatch": "Nenhum modelo corresponde ao filtro.",
+      "emptyCatalog": "Nenhum modelo {provider} encontrado. Verifique sua configuração e clique em Descobrir.",
+      "loadingCatalog": "Carregando modelos {provider}…",
+      "stale": "O catálogo de modelos {provider} está desatualizado. Clique em Descobrir para atualizá-lo."
+    },
+    "claude": {
+      "promptSuggestions": {
+        "name": "Sugestões de prompts",
+        "desc": "Mostra o próximo prompt previsto pelo Claude no campo vazio. Cada sugestão faz uma solicitação extra ao Claude após cada turno e pode consumir seus limites de uso mais rápido."
+      },
+      "configuration": "Configuração",
+      "responseStyle": {
+        "name": "Estilo de resposta",
+        "desc": "Estilo de saída do Claude Code para as respostas, incluindo estilos personalizados. “Configuração do Claude Code” segue a sua configuração do Claude Code. A lista é atualizada ao atualizar os modelos ou iniciar um chat.",
+        "default": "Padrão",
+        "inherit": "Configuração do Claude Code"
+      }
+    },
     "codex": {
-      "installationMethod": {
-        "name": "Método de instalação",
-        "desc": "Como o Claudian deve iniciar o Codex no Windows. Windows nativo usa um caminho de executável do Windows. WSL inicia a CLI Linux dentro de uma distro selecionada.",
-        "nativeWindows": "Windows nativo",
-        "wsl": "WSL"
-      },
       "cliPath": {
-        "name": "Caminho da CLI do Codex",
-        "descUnix": "Caminho personalizado para a CLI local do Codex. Deixe vazio para preferir instalações conhecidas do Codex e depois PATH.",
-        "descWindows": "Caminho personalizado para a CLI local do Codex. Deixe vazio para detectar automaticamente pelo PATH. Use o caminho do executável nativo do Windows, geralmente `codex.exe`.",
-        "descWsl": "Comando Codex do lado Linux ou caminho absoluto para executar dentro do WSL. Deixe vazio para procurar no PATH dentro da distro selecionada.",
-        "validation": {
-          "wslWindowsPath": "O modo WSL espera um comando Linux ou caminho absoluto Linux, não um caminho de executável do Windows."
-        }
-      },
-      "wslDistroOverride": {
-        "name": "Substituição de distro WSL",
-        "desc": "Substituição avançada opcional. Deixe vazio para inferir a distro a partir de um caminho de workspace WSL quando possível; caso contrário, usa a distro WSL padrão."
+        "name": "Caminho da CLI do Codex"
       },
       "safeMode": {
         "workspaceWrite": "Gravação no workspace",
         "readOnly": "Somente leitura"
       },
-      "customModels": {
-        "name": "Modelos personalizados",
-        "desc": "Adicione IDs de modelos Codex ao seletor, um por linha. `OPENAI_MODEL` continua tendo precedência quando definido.",
-        "placeholder": "gpt-5.4\ngpt-5.3-codex-spark"
+      "responseStyle": {
+        "name": "Estilo de resposta",
+        "desc": "Escolha como o Codex se comunica nos modelos compatíveis.",
+        "pragmatic": "Pragmático",
+        "friendly": "Amigável",
+        "neutral": "Neutro"
+      },
+      "responseVerbosity": {
+        "name": "Nível de detalhe das respostas",
+        "desc": "Escolha o nível de detalhe das respostas nos modelos compatíveis. A opção padrão usa sua configuração do Codex.",
+        "default": "Padrão",
+        "low": "Baixo",
+        "medium": "Médio",
+        "high": "Alto"
       },
       "reasoningSummary": {
         "name": "Resumo de raciocínio",
-        "desc": "Mostra um resumo do processo de raciocínio do modelo no bloco de pensamento.",
+        "desc": "Mostra um resumo do processo de raciocínio do modelo no bloco de raciocínio.",
         "auto": "Automático",
         "concise": "Conciso",
         "detailed": "Detalhado",
@@ -759,101 +1053,201 @@
         "name": "Ativar esforço ultra",
         "desc": "Exibe Ultra no seletor de esforço para modelos Codex compatíveis. Ultra usa o raciocínio máximo com delegação automática de tarefas."
       },
-      "skills": {
-        "name": "Habilidades Codex",
-        "desc": "Manage shared vault-level skills stored only in .agents/skills/.",
-        "hiddenName": "Habilidades ocultas",
-        "hiddenDesc": "Oculte habilidades Codex específicas do menu. Insira nomes sem o $ inicial, um por linha.",
-        "hiddenPlaceholder": "analyze\nexplain\nfix"
-      },
-      "subagents": {
-        "name": "Subagentes Codex",
-        "desc": "Gerencie subagentes Codex de nível vault armazenados em .codex/agents/. Cada arquivo TOML define um agente personalizado."
-      },
-      "mcp": {
-        "descBeforeCommand": "O Codex gerencia servidores MCP por sua própria CLI. Configure com ",
-        "descAfterCommand": " e eles ficarão disponíveis no Claudian. ",
-        "learnMore": "Saiba mais"
-      },
       "environment": {
         "name": "Ambiente do Codex",
-        "desc": "Somente variáveis de runtime pertencentes ao Codex. Use isto para configurações OPENAI_* e CODEX_*. Se a autodetecção do Codex precisar de ajuda, adicione o diretório de instalação ao PATH compartilhado em vez desta seção do provedor."
+        "desc": "Variáveis de runtime exclusivas do Codex. Use para configurações OPENAI_* e CODEX_*. Se a detecção automática do Codex falhar, adicione o diretório de instalação ao PATH compartilhado em vez desta seção do provedor."
       }
     },
     "agentSkills": {
-      "sectionTitle": "Skills", "fixedRoot": "Managed in .agents/skills", "sharedExpectation": "Manage shared skills in .agents/skills/ for compatible providers.", "noSkills": "No shared skills configured. Click + to create one.", "skillBadge": "skill", "diagnosticsTitle": "Skills needing attention", "loadFailed": "Could not load shared skills.", "savedRefreshFailed": "Saved, but provider refresh failed.", "validationFailed": "Invalid skill: {message}", "collisionFailed": "A skill named \"{name}\" already exists.", "saveFailed": "Failed to save shared skill: {message}", "deleteFailed": "Failed to move shared skill to trash: {message}", "staleConflict": "This skill changed elsewhere; refresh before saving.", "created": "Shared skill \"{name}\" created.", "updated": "Shared skill \"{name}\" updated.", "deleted": "Shared skill \"{name}\" moved to trash.",
-      "modal": { "titleEdit": "Edit Shared Skill", "titleAdd": "Add Shared Skill", "name": "Skill name", "nameDesc": "Lowercase letters and numbers separated by single hyphens", "namePlaceholder": "code-reviewer", "description": "Description", "descriptionDesc": "Required portable description used by providers to select the skill", "descriptionPlaceholder": "Reviews code for correctness and maintainability", "instructions": "Instructions", "instructionsDesc": "Required SKILL.md instructions", "instructionsPlaceholder": "Review the supplied code and report actionable findings..." },
-      "delete": { "title": "Delete Shared Skill", "description": "The entire skill folder, including scripts, references, and assets, will be moved to trash.", "confirm": "Move to trash" }
-    },
-    "codexSkills": {
+      "sharedExpectation": "Gerencie skills compartilhados em .agents/skills/ para provedores compatíveis.",
+      "noSkills": "Nenhum skill compartilhado configurado. Clique em + para criar um.",
+      "skillBadge": "skill",
+      "diagnosticsTitle": "Skills que precisam de atenção",
+      "loadFailed": "Não foi possível carregar os skills compartilhados.",
+      "savedRefreshFailed": "Salvo, mas a atualização do provedor falhou.",
+      "validationFailed": "Skill inválido: {message}",
+      "collisionFailed": "Já existe um skill chamado \"{name}\".",
+      "saveFailed": "Falha ao salvar o skill compartilhado: {message}",
+      "deleteFailed": "Falha ao mover o skill compartilhado para a lixeira: {message}",
+      "staleConflict": "Este skill foi alterado em outro lugar; atualize antes de salvar.",
+      "created": "Skill compartilhado \"{name}\" criado.",
+      "updated": "Skill compartilhado \"{name}\" atualizado.",
+      "deleted": "Skill compartilhado \"{name}\" movido para a lixeira.",
+      "fix": "Corrigir",
+      "fixed": "Skill \"{name}\" corrigido.",
       "modal": {
-        "titleEdit": "Editar habilidade Codex",
-        "titleAdd": "Adicionar habilidade Codex",
-        "directory": "Diretório",
-        "directoryDesc": "Onde armazenar a habilidade",
-        "skillName": "Nome da habilidade",
-        "skillNameDesc": "O nome usado após $ (ex.: \"analyze\" para $analyze)",
+        "titleEdit": "Editar skill compartilhado",
+        "titleAdd": "Adicionar skill compartilhado",
+        "titleFix": "Corrigir skill",
+        "name": "Nome do skill",
+        "nameDesc": "Letras minúsculas e números separados por hífens simples",
+        "namePlaceholder": "code-reviewer",
         "description": "Descrição",
-        "descriptionDesc": "Descrição opcional exibida no menu",
+        "descriptionDesc": "Descrição portátil obrigatória usada pelos provedores para selecionar o skill",
+        "descriptionPlaceholder": "Revisa código quanto à correção e à manutenibilidade",
         "instructions": "Instruções",
-        "instructionsDesc": "Instruções da habilidade (conteúdo de SKILL.md)",
-        "instructionsPlaceholder": "Analyze the code for..."
+        "instructionsDesc": "Instruções obrigatórias do SKILL.md",
+        "instructionsPlaceholder": "Revise o código fornecido e relate problemas e sugestões práticas..."
       },
-      "instructionsRequired": "Instruções são obrigatórias",
-      "saveFailed": "Falha ao salvar habilidade Codex",
-      "header": "Habilidades Codex",
-      "noSkills": "Não há habilidades Codex no vault. Clique em + para criar uma.",
-      "skillBadge": "habilidade",
-      "deleted": "Habilidade Codex \"{name}\" excluída",
-      "deleteFailed": "Falha ao excluir habilidade Codex",
-      "created": "Habilidade Codex \"{name}\" criada",
-      "updated": "Habilidade Codex \"{name}\" atualizada"
+      "delete": {
+        "title": "Excluir skill compartilhado",
+        "description": "Toda a pasta do skill, incluindo scripts, referências e recursos, será movida para a lixeira.",
+        "confirm": "Mover para a lixeira"
+      }
     },
-    "codexSubagents": {
-      "modal": {
-        "titleEdit": "Editar subagente Codex",
-        "titleAdd": "Adicionar subagente Codex",
-        "nameDesc": "Nome do agente que o Codex usa ao iniciar (minúsculas, hifens e underscores)",
-        "descriptionDesc": "Quando o Codex deve usar este agente",
-        "modelDesc": "Substituição de modelo (vazio = herdar)",
-        "namePlaceholder": "code_reviewer"
+    "copilot": {
+      "connect": "Conectar o Copilot",
+      "rememberSignIns": "Lembrar os logins do MCP"
+    },
+    "opencode": {
+      "emptyModels": "O servidor OpenCode não retornou modelos ativados para este cofre. Verifique .opencode/opencode.json no cofre e os logs do OpenCode (execute opencode debug paths para localizá-los). No OpenCode v2, plugins V1 configurados podem ser incompatíveis. Compare com opencode models --standalone no cofre e clique em Descobrir.",
+      "environment": {
+        "name": "Variáveis de ambiente do OpenCode",
+        "desc": "Variáveis de ambiente extras passadas ao OpenCode."
       },
-      "reasoningEffort": {
-        "name": "Esforço de raciocínio",
-        "desc": "Nível de esforço de raciocínio do modelo",
-        "inherit": "Herdar",
-        "low": "Baixo",
-        "medium": "Médio",
-        "high": "Alto",
-        "xhigh": "Muito alto"
+      "migrationNotice": {
+        "text": "O OpenCode v1 não é mais compatível. Atualize para o OpenCode v2 para usá-lo no Claudian.",
+        "link": "Migrar para o OpenCode v2"
+      }
+    },
+    "pi": {
+      "environment": {
+        "name": "Variáveis de ambiente do Pi",
+        "desc": "Variáveis de ambiente passadas somente ao Pi."
       },
-      "sandboxMode": {
-        "name": "Modo sandbox",
-        "desc": "Restrição de sandbox para este agente",
-        "inherit": "Herdar",
-        "readOnly": "Somente leitura",
-        "dangerFullAccess": "Acesso total",
-        "workspaceWrite": "Gravação no workspace"
+      "models": {
+        "desc": "O Claudian mantém sua própria lista de modelos, separada dos enabledModels do Pi. Descobrir lista todos os modelos que o Pi consegue autenticar no ambiente atual, agrupados pela rota de provedor que o Pi chamará. A rota determina as credenciais e a cobrança."
+      }
+    },
+    "grok": {
+      "environment": {
+        "name": "Variáveis de ambiente do Grok Build",
+        "desc": "Variáveis de ambiente passadas somente ao Grok Build. Os segredos de modelos personalizados permanecem no escopo deste provedor e são referenciados na configuração nativa por env_key."
+      }
+    },
+    "antigravity": {
+      "environment": {
+        "name": "Variáveis de ambiente do Antigravity",
+        "desc": "Variáveis de ambiente passadas apenas ao Antigravity (agy), como GEMINI_API_KEY."
       },
-      "nicknameCandidates": {
-        "name": "Candidatos de apelido",
-        "desc": "Apelidos exibidos separados por vírgula (ex.: atlas, delta, echo)"
+      "listModelsFailed": "Não foi possível listar os modelos do Antigravity. Execute agy models em um terminal para ver os detalhes. Para entrar, execute agy acp --login.",
+      "updateReminder": "O Claudian só é compatível com a versão mais recente do agy, que muda rapidamente. Mantenha-o atualizado:"
+    },
+    "deepseek": {
+      "installation": {
+        "desc": "A detecção automática prioriza dsh e depois procura Desktop no macOS ou no Windows. Se ambos estiverem instalados, informe o caminho .app do Desktop ou a pasta de instalação no Windows para selecioná-lo. Abra o Desktop uma vez para concluir a configuração.",
+        "wslDesc": "O WSL requer Node.js para Linux e npm dsh na distribuição selecionada, com o perfil Web nativo configurado. O DeepSeek Harness Desktop não serve como instalação do WSL. Instale @deepseek-ai/dsh na distribuição ou selecione Windows nativo para usar o Desktop."
       },
-      "developerInstructions": {
-        "name": "Instruções de desenvolvedor",
-        "desc": "Instruções centrais que definem o comportamento do agente",
-        "placeholder": "Review code like an owner.\nPrioritize correctness, security, and missing test coverage.",
-        "required": "Instruções de desenvolvedor são obrigatórias"
+      "preset": "Preset",
+      "codeMode": {
+        "name": "Ativar modo código",
+        "desc": "Aplica-se a partir do próximo turno de cada conversa, incluindo as existentes. O modelo chama as ferramentas a partir de programas run_code nativos em vez de diretamente."
       },
-      "validation": {
-        "nameRequired": "Nome do subagente é obrigatório",
-        "nameTooLong": "Nome do subagente deve ter {count} caracteres ou menos",
-        "nameInvalid": "Nome do subagente só pode conter letras minúsculas, números, hifens e underscores",
-        "nicknameInvalid": "Candidatos de apelido só podem conter letras ASCII, números, espaços, hifens e underscores",
-        "nicknameDuplicate": "Candidatos de apelido devem ser únicos"
+      "presetPlugins": {
+        "name": "Plugins adicionais do preset",
+        "desc": "Avançado. Uma lista YAML (formato do dsh) de linhas de plugins nativos do dsh adicionadas ao preset de chat do Claudian, cada uma com seu próprio \"id\" e \"name\". As linhas não podem substituir as do Claudian. Salvar reinicia o DeepSeek Harness, o que interrompe turnos em andamento. Plugins sem interface no Claudian, como o modo de planejamento, podem não funcionar."
       },
-      "header": "Subagentes Codex",
-      "noAgents": "Não há subagentes Codex no vault. Clique em + para criar um."
+      "presetPreview": "Pré-visualização do preset",
+      "environment": {
+        "name": "Variáveis de ambiente do DeepSeek Harness",
+        "desc": "Variáveis de ambiente passadas apenas para o DeepSeek Harness. Usa o perfil nativo Web ou Desktop selecionado, suas credenciais, modelos e servidores MCP."
+      }
+    },
+    "skills": {
+      "subTabs": {
+        "claude": "Claude Code",
+        "shared": "Outros provedores"
+      },
+      "claudeHelp": "Skills do Claude Code em .claude/skills/ e comandos em .claude/commands/.",
+      "sharedHelp": "Skills compartilhados em .agents/skills/ para Codex, OpenCode, Pi, Grok Build e DeepSeek Harness.",
+      "status": {
+        "error": "Não foi possível ler as pastas de skills: {message}"
+      },
+      "synced": "Sincronizado",
+      "actions": {
+        "sync": "Sincronizar",
+        "resync": "Sincronizar novamente"
+      },
+      "commands": {
+        "title": "Comandos do Claude Code",
+        "hint": "Os comandos só funcionam no Claude Code. Recomenda-se convertê-los em skills.",
+        "badge": "comando",
+        "empty": "Nenhum comando em .claude/commands.",
+        "convert": "Converter em skill",
+        "editTitle": "Editar comando",
+        "convertTitle": "Converter comando em skill",
+        "nameDesc": "Caminho em .claude/commands sem .md; comandos aninhados usam /",
+        "descriptionDesc": "Descrição opcional exibida no menu de comandos",
+        "updated": "Comando \"{name}\" atualizado.",
+        "converted": "Comando convertido no skill \"{name}\".",
+        "deleted": "Comando \"{name}\" movido para a lixeira.",
+        "deleteTitle": "Excluir comando",
+        "deleteDescription": "O arquivo do comando será movido para a lixeira.",
+        "collisionFailed": "Já existe um comando chamado \"{name}\"."
+      },
+      "droppedFrontmatterWarning": "Ao salvar, apenas o nome e a descrição são mantidos. Estas chaves serão removidas e o comportamento dos provedores pode mudar: {keys}",
+      "hidden": {
+        "name": "Comandos e skills ocultos",
+        "desc": "Oculta comandos e skills do menu de comandos de todos os provedores. Digite os nomes exatos sem a barra inicial, um por linha (skills do Pi usam skill:nome).",
+        "placeholder": "commit\ncompact\nskill:review"
+      },
+      "sync": {
+        "title": "Sincronizar skills",
+        "repairTitle": "Reparar o link de skills",
+        "loading": "Verificando as pastas de skills...",
+        "intro": "A sincronização reúne os skills e comandos do Claude Code em .agents/skills e cria um link de .claude/skills para essa pasta.",
+        "pros": {
+          "oneList": "Uma lista para todos os provedores.",
+          "newSkills": "Novos skills aparecem em todos os lugares."
+        },
+        "cons": {
+          "dropped": "Apenas nome e descrição são mantidos; configurações específicas de cada provedor são removidas e o comportamento pode mudar.",
+          "claudeSyntax": "A sintaxe exclusiva do Claude Code não funciona em outros provedores: {names}"
+        },
+        "attentionTitle": "Precisa de atenção",
+        "nothingNeedsAttention": "Nada precisa de atenção.",
+        "nameField": "Nome",
+        "descriptionField": "Descrição",
+        "ready": "Pronto",
+        "problems": {
+          "name": "Nome inválido. Use letras minúsculas, números e hífens.",
+          "description": "Descrição ausente.",
+          "instructions": "Sem instruções. Adicione-as ao arquivo e sincronize novamente.",
+          "unreadable": "Não é possível ler o frontmatter. Corrija o arquivo e sincronize novamente.",
+          "sharedConflict": "Já existe um skill compartilhado chamado \"{name}\".",
+          "itemConflict": "Outro item também se chama \"{name}\"."
+        },
+        "options": {
+          "fix": "Corrigir",
+          "replace": "Substituir o skill compartilhado",
+          "discard": "Descartar (mover para a lixeira)",
+          "keep": "Manter como comando"
+        },
+        "continue": "Continuar",
+        "confirmTitle": "Substituir .claude/skills por um link?",
+        "confirmBody": ".claude/skills será substituído por um link para .agents/skills. Isso não pode ser desfeito.",
+        "repairBody": ".claude/skills será substituído por um link para .agents/skills. A pasta para a qual ele aponta agora não é alterada.",
+        "linkBody": "Cria .claude/skills como um link para .agents/skills para que o Claude Code use os skills compartilhados. Nenhum arquivo é movido.",
+        "linkWithItemsBody": "Os comandos viram skills e depois .claude/skills é criado como um link para .agents/skills. Isso não pode ser desfeito.",
+        "devicesWarning": "Sincroniza este cofre entre dispositivos? O link pode não ser sincronizado; execute Sincronizar em cada dispositivo.",
+        "confirm": "Sincronizar e vincular",
+        "partial": "A sincronização parou antes de criar o link. Corrija os itens abaixo e sincronize novamente.",
+        "failed": "Falha na sincronização: {message}",
+        "summary": "{moved} movido(s), {converted} convertido(s), {trashed} na lixeira, {unlinked} link(s) removido(s)."
+      }
+    },
+    "executionTarget": {
+      "installationMethod": {
+        "name": "Método de instalação",
+        "desc": "Como o Claudian deve iniciar o {provider} no Windows. Windows nativo usa um caminho de executável do Windows. WSL inicia a CLI Linux dentro de uma distro selecionada.",
+        "nativeWindows": "Windows nativo",
+        "wsl": "WSL"
+      },
+      "wslDistroOverride": {
+        "name": "Substituição de distro WSL",
+        "desc": "Substituição avançada opcional. Deixe vazio para inferir a distro a partir de um caminho de workspace WSL quando possível; caso contrário, usa a distro WSL padrão."
+      },
+      "wslWindowsPath": "O modo WSL espera um comando Linux ou caminho absoluto Linux, não um caminho de executável do Windows."
     }
   }
 }

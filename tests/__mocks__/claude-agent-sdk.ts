@@ -1,31 +1,10 @@
+import type { Query, SDKControlInitializeResponse, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Mock } from 'vitest';
+
 // Mock for @anthropic-ai/claude-agent-sdk
 
-export interface HookCallbackMatcher {
-  matcher?: string;
-  hooks: Array<(hookInput: any, toolUseID: string, options: any) => Promise<{ continue: boolean; hookSpecificOutput?: any }>>;
-}
-
-export interface SpawnOptions {
-  command: string;
-  args: string[];
-  cwd?: string;
-  env: {
-    [envVar: string]: string | undefined;
-  };
-  signal: AbortSignal;
-}
-
-export interface SpawnedProcess {
-  stdin: NodeJS.WritableStream;
-  stdout: NodeJS.ReadableStream;
-  stderr?: NodeJS.ReadableStream | null;
-  killed: boolean;
-  exitCode: number | null;
-  kill: (signal?: NodeJS.Signals) => void;
-  on: (event: 'exit' | 'error', listener: (...args: any[]) => void) => void;
-  once: (event: 'exit' | 'error', listener: (...args: any[]) => void) => void;
-  off: (event: 'exit' | 'error', listener: (...args: any[]) => void) => void;
-}
+export type { HookCallbackMatcher, SpawnedProcess,SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import type { HookCallbackMatcher, SpawnedProcess,SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 
 export interface Options {
   cwd?: string;
@@ -72,10 +51,6 @@ export type AgentDefinition = {
   hooks?: Record<string, unknown>;
 };
 
-export type AgentMcpServerSpec = string | Record<string, unknown>;
-
-export type McpServerConfig = Record<string, unknown>;
-
 export type PermissionBehavior = 'allow' | 'deny' | 'ask';
 
 export type PermissionRuleValue = {
@@ -108,6 +83,14 @@ export type PermissionResult =
   | { behavior: 'allow'; updatedInput?: Record<string, unknown>; updatedPermissions?: PermissionUpdate[]; toolUseID?: string }
   | { behavior: 'deny'; message: string; interrupt?: boolean; toolUseID?: string };
 
+export type ModelInfo = {
+  value: string;
+  displayName: string;
+  description: string;
+  resolvedModel?: string;
+  supportedEffortLevels?: string[];
+};
+
 // Default mock messages for testing
 const mockMessages = [
   { type: 'system', subtype: 'init', session_id: 'test-session-123' },
@@ -115,35 +98,40 @@ const mockMessages = [
   { type: 'result', subtype: 'success', result: 'completed' },
 ];
 
-let customMockMessages: any[] | null = null;
+let customMockMessages: unknown[] | null = null;
 let appendResultMessage = true;
 let lastOptions: Options | undefined;
+let lastPrompt: unknown;
+let mockInitialization: (() => Promise<SDKControlInitializeResponse>) | undefined;
 let mockSupportedCommands: Array<{ name: string; description: string; argumentHint?: string }> = [];
 let mockSupportedCommandsImplementation: (() => Promise<Array<{
   name: string;
   description: string;
   argumentHint?: string;
 }>>) | null = null;
+let mockSupportedModels: ModelInfo[] = [];
+let mockOutputStyles: string[] = [];
 let mockContextUsage: { rawMaxTokens: number } | null = null;
-let mockContextUsageImplementation: (() => Promise<{ rawMaxTokens: number }>) | null = null;
-let lastResponse: (AsyncGenerator<any> & {
-  interrupt: jest.Mock;
-  setModel: jest.Mock;
-  setMaxThinkingTokens: jest.Mock;
-  setPermissionMode: jest.Mock;
-  applyFlagSettings: jest.Mock;
-  setMcpServers: jest.Mock;
-  supportedCommands: jest.Mock;
-  getContextUsage: jest.Mock;
+let mockRewindFiles: Query['rewindFiles'] = async () => ({ canRewind: true, filesChanged: [] });
+let lastResponse: (AsyncGenerator<unknown> & {
+  interrupt: Mock<Query['interrupt']>;
+  setModel: Mock<Query['setModel']>;
+  setMaxThinkingTokens: Mock;
+  setPermissionMode: Mock<Query['setPermissionMode']>;
+  applyFlagSettings: Mock<Query['applyFlagSettings']>;
+  setMcpServers: Mock<Query['setMcpServers']>;
+  supportedCommands: Mock<Query['supportedCommands']>;
+  initializationResult: Mock<Query['initializationResult']>;
+  close: Mock<Query['close']>;
+  getContextUsage: Mock;
+  rewindFiles: Mock<Query['rewindFiles']>;
 }) | null = null;
 
-// Crash simulation control
-let shouldThrowOnIteration = false;
-let throwAfterChunks = 0;
 let queryCallCount = 0;
+let receivedMessages: unknown[] = [];
 
 // Allow tests to set custom mock messages
-export function setMockMessages(messages: any[], options?: { appendResult?: boolean }) {
+export function setMockMessages(messages: unknown[], options?: { appendResult?: boolean }) {
   customMockMessages = messages;
   appendResultMessage = options?.appendResult ?? true;
 }
@@ -152,14 +140,17 @@ export function resetMockMessages() {
   customMockMessages = null;
   appendResultMessage = true;
   lastOptions = undefined;
+  lastPrompt = undefined;
+  mockInitialization = undefined;
   mockSupportedCommands = [];
   mockSupportedCommandsImplementation = null;
+  mockSupportedModels = [];
+  mockOutputStyles = [];
   mockContextUsage = null;
-  mockContextUsageImplementation = null;
+  mockRewindFiles = async () => ({ canRewind: true, filesChanged: [] });
   lastResponse = null;
-  shouldThrowOnIteration = false;
-  throwAfterChunks = 0;
   queryCallCount = 0;
+  receivedMessages = [];
 }
 
 export function setMockSupportedCommands(
@@ -178,31 +169,40 @@ export function setMockSupportedCommandsImplementation(
   mockSupportedCommandsImplementation = implementation;
 }
 
+export function setMockSupportedModels(models: ModelInfo[]) {
+  mockSupportedModels = models;
+}
+
+export function setMockOutputStyles(styles: string[]) {
+  mockOutputStyles = styles;
+}
+
 export function setMockContextUsage(contextUsage: { rawMaxTokens: number } | null) {
   mockContextUsage = contextUsage;
-}
-
-export function setMockContextUsageImplementation(
-  implementation: (() => Promise<{ rawMaxTokens: number }>) | null,
-) {
-  mockContextUsageImplementation = implementation;
-}
-
-/**
- * Configure the mock to throw an error during iteration.
- * @param afterChunks - Number of chunks to emit before throwing (0 = throw immediately)
- */
-export function simulateCrash(afterChunks = 0) {
-  shouldThrowOnIteration = true;
-  throwAfterChunks = afterChunks;
 }
 
 /**
  * Get the number of times query() was called (useful for verifying restart behavior).
  */
+/** The native CLI's file checkpoint answer, for previews (`dryRun`) and rewinds of the next queries. */
+export function setMockRewindFiles(implementation: Query['rewindFiles']): void {
+  mockRewindFiles = implementation;
+}
+
 export function getQueryCallCount(): number {
   return queryCallCount;
 }
+
+/** Native inputs actually consumed by the SDK query port. */
+export function getReceivedMessages(): readonly unknown[] {
+  return receivedMessages;
+}
+
+export function setMockInitializationResult(implementation: () => Promise<SDKControlInitializeResponse>): void {
+  mockInitialization = implementation;
+}
+
+export function getLastPrompt(): unknown { return lastPrompt; }
 
 export function getLastOptions(): Options | undefined {
   return lastOptions;
@@ -212,150 +212,260 @@ export function getLastResponse(): typeof lastResponse {
   return lastResponse;
 }
 
-// Helper to run PreToolUse hooks
-async function runPreToolUseHooks(
-  hooks: HookCallbackMatcher[] | undefined,
-  toolName: string,
-  toolInput: Record<string, unknown>,
-  toolId: string
-): Promise<{ blocked: boolean; reason?: string }> {
-  if (!hooks) return { blocked: false };
-
-  for (const hookMatcher of hooks) {
-    // Check if matcher matches the tool (no matcher = match all)
-    if (hookMatcher.matcher && hookMatcher.matcher !== toolName) {
-      continue;
-    }
-
-    for (const hookFn of hookMatcher.hooks) {
-      const hookInput = { tool_name: toolName, tool_input: toolInput };
-      const result = await hookFn(hookInput, toolId, {});
-
-      if (!result.continue) {
-        const reason = result.hookSpecificOutput?.permissionDecisionReason || 'Blocked by hook';
-        return { blocked: true, reason };
-      }
-    }
-  }
-
-  return { blocked: false };
-}
-
 // Mock query function that returns an async generator
-function isAsyncIterable(value: any): value is AsyncIterable<any> {
-  return !!value && typeof value[Symbol.asyncIterator] === 'function';
+function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
+  return !!value && typeof value === 'object' && Symbol.asyncIterator in value && typeof value[Symbol.asyncIterator] === 'function';
 }
 
-function getMessagesForPrompt(): any[] {
+function getMessagesForPrompt(): unknown[] {
   const baseMessages = customMockMessages || mockMessages;
   const messages = [...baseMessages];
-  if (appendResultMessage && !messages.some((msg) => msg.type === 'result')) {
+  if (appendResultMessage && !messages.some((msg) => msg !== null && typeof msg === 'object' && 'type' in msg && msg.type === 'result')) {
     messages.push({ type: 'result', subtype: 'success' });
   }
   return messages;
 }
 
-async function* emitMessages(messages: any[], options: Options) {
-  let chunksEmitted = 0;
-
+// Pending entries act as barriers; one that resolves to null emits nothing.
+async function* emitMessages(messages: unknown[]) {
   for (const pendingMessage of messages) {
-    const msg = await pendingMessage;
-    // Check if we should throw (crash simulation)
-    if (shouldThrowOnIteration && chunksEmitted >= throwAfterChunks) {
-      // Reset for next query (allows recovery to work)
-      shouldThrowOnIteration = false;
-      throw new Error('Simulated consumer crash');
+    const message = await pendingMessage;
+    if (message && typeof message === 'object' && 'type' in message && message.type === 'system' && 'subtype' in message && message.subtype === 'commands_changed' && 'commands' in message) {
+      mockSupportedCommands = message.commands as Awaited<ReturnType<Query['supportedCommands']>>;
     }
-
-    // Check for tool_use in assistant messages and run hooks
-    if (msg.type === 'assistant' && msg.message?.content) {
-      let wasBlocked = false;
-      for (const block of msg.message.content) {
-        if (block.type === 'tool_use') {
-          const hookResult = await runPreToolUseHooks(
-            options.hooks?.PreToolUse,
-            block.name,
-            block.input,
-            block.id || `tool-${Date.now()}`
-          );
-
-          if (hookResult.blocked) {
-            // Yield the assistant message first (with tool_use)
-            yield msg;
-            chunksEmitted++;
-            // Then yield a blocked indicator as a user message with error
-            yield {
-              type: 'user',
-              parent_tool_use_id: block.id,
-              tool_use_result: `BLOCKED: ${hookResult.reason}`,
-              message: { content: [] },
-              _blocked: true,
-              _blockReason: hookResult.reason,
-            };
-            chunksEmitted++;
-            wasBlocked = true;
-            break; // Exit inner loop since we already handled this message
-          }
-        }
-      }
-      // If the message was blocked, don't yield it again
-      if (wasBlocked) {
-        continue;
-      }
-    }
-    yield msg;
-    chunksEmitted++;
+    if (message != null) yield message;
   }
 }
 
-export function query({ prompt, options }: { prompt: any; options: Options }): AsyncGenerator<any> & { interrupt: () => Promise<void> } {
+export function query({ prompt, options }: { prompt: string | AsyncIterable<SDKUserMessage>; options: Options }): AsyncGenerator<unknown> & Pick<Query, 'interrupt'> {
   lastOptions = options;
+  lastPrompt = prompt;
   queryCallCount++;
 
   const generator = async function* () {
     if (isAsyncIterable(prompt)) {
-      for await (const _ of prompt) {
-        void _; // Consume async iterable input
+      for await (const message of prompt) {
+        receivedMessages.push(message);
         const messages = getMessagesForPrompt();
-        yield* emitMessages(messages, options);
+        yield* emitMessages(messages);
       }
       return;
     }
 
     const messages = getMessagesForPrompt();
-    yield* emitMessages(messages, options);
+    yield* emitMessages(messages);
   };
 
-  const gen = generator() as AsyncGenerator<any> & {
-    interrupt: jest.Mock;
-    setModel: jest.Mock;
-    setMaxThinkingTokens: jest.Mock;
-    setPermissionMode: jest.Mock;
-    applyFlagSettings: jest.Mock;
-    setMcpServers: jest.Mock;
-    supportedCommands: jest.Mock;
-    getContextUsage: jest.Mock;
+  const gen = generator() as AsyncGenerator<unknown> & {
+    interrupt: Mock<Query['interrupt']>;
+    setModel: Mock<Query['setModel']>;
+    setMaxThinkingTokens: Mock;
+    setPermissionMode: Mock<Query['setPermissionMode']>;
+    applyFlagSettings: Mock<Query['applyFlagSettings']>;
+    setMcpServers: Mock<Query['setMcpServers']>;
+    supportedCommands: Mock<Query['supportedCommands']>;
+    initializationResult: Mock<Query['initializationResult']>;
+    close: Mock<Query['close']>;
+    getContextUsage: Mock;
+    rewindFiles: Mock<Query['rewindFiles']>;
   };
-  gen.interrupt = jest.fn().mockResolvedValue(undefined);
+  gen.interrupt = vi.fn().mockResolvedValue(undefined);
   // Dynamic update methods for persistent queries
-  gen.setModel = jest.fn().mockResolvedValue(undefined);
-  gen.setMaxThinkingTokens = jest.fn().mockResolvedValue(undefined);
-  gen.setPermissionMode = jest.fn().mockResolvedValue(undefined);
-  gen.applyFlagSettings = jest.fn().mockResolvedValue(undefined);
-  gen.setMcpServers = jest.fn().mockResolvedValue({ added: [], removed: [], errors: {} });
-  gen.supportedCommands = jest.fn().mockImplementation(() => (
+  gen.setModel = vi.fn().mockResolvedValue(undefined);
+  gen.setMaxThinkingTokens = vi.fn().mockResolvedValue(undefined);
+  gen.setPermissionMode = vi.fn().mockResolvedValue(undefined);
+  gen.applyFlagSettings = vi.fn().mockResolvedValue(undefined);
+  gen.setMcpServers = vi.fn().mockResolvedValue({ added: [], removed: [], errors: {} });
+  gen.supportedCommands = vi.fn().mockImplementation(() => (
     mockSupportedCommandsImplementation
       ? mockSupportedCommandsImplementation()
       : Promise.resolve(mockSupportedCommands)
   ));
-  gen.getContextUsage = jest.fn().mockImplementation(() => (
-    mockContextUsageImplementation
-      ? mockContextUsageImplementation()
-      : mockContextUsage
+  gen.close = vi.fn();
+  gen.initializationResult = vi.fn().mockImplementation(async () => mockInitialization ? mockInitialization() : ({
+    commands: mockSupportedCommands,
+    models: mockSupportedModels,
+    agents: [],
+    account: {},
+    output_style: 'default',
+    available_output_styles: mockOutputStyles,
+  }));
+  gen.getContextUsage = vi.fn().mockImplementation(() => (
+    mockContextUsage
       ? Promise.resolve(mockContextUsage)
       : Promise.reject(new Error('Context usage unavailable'))
   ));
+  gen.rewindFiles = vi.fn<Query['rewindFiles']>().mockImplementation((...args) => mockRewindFiles(...args));
   lastResponse = gen;
 
   return gen;
+}
+
+export function receiveInput(query: ScriptedQuery) {
+  return ({ prompt }: { prompt: AsyncIterable<SDKUserMessage> }) => {
+    void (async () => {
+      for await (const message of prompt) receivedMessages.push(message);
+    })();
+    return query;
+  };
+}
+
+export function createInputDrivenQuery(
+  prompt: AsyncIterable<SDKUserMessage>,
+  script: (nextInput: () => Promise<SDKUserMessage>) => AsyncGenerator<unknown>,
+): ScriptedQuery {
+  let resolveFinished!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    resolveFinished = resolve;
+  });
+  const input = prompt[Symbol.asyncIterator]();
+  const nextInput = async () => {
+    const next = await input.next();
+    if (next.done) throw new Error('Native input closed');
+    return next.value;
+  };
+  const query = (async function* () {
+    try {
+      yield* script(nextInput);
+    } finally {
+      resolveFinished();
+    }
+  })();
+  return attachQueryMethods(query, finished);
+}
+
+export function createScriptedPersistentQuery(
+  turns: Array<Array<unknown | Promise<unknown>>>,
+): ScriptedQuery {
+  let resolveFinished!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    resolveFinished = resolve;
+  });
+  const query = (async function* () {
+    try {
+      for (const turn of turns) {
+        for (const message of turn) {
+          const resolved = await message;
+          if (resolved !== null) {
+            yield resolved;
+          }
+        }
+      }
+    } finally {
+      resolveFinished();
+    }
+  })();
+  return attachQueryMethods(query, finished);
+}
+
+export function createFailingPersistentQuery(
+  messages: Array<unknown | Promise<unknown>>,
+  error: Error,
+): ScriptedQuery {
+  let resolveFinished!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    resolveFinished = resolve;
+  });
+  const query = (async function* () {
+    try {
+      for (const message of messages) {
+        const resolved = await message;
+        if (resolved !== null) {
+          yield resolved;
+        }
+      }
+      throw error;
+    } finally {
+      resolveFinished();
+    }
+  })();
+  return attachQueryMethods(query, finished);
+}
+
+export function createPromptDrivenPersistentQuery(
+  prompt: AsyncIterable<SDKUserMessage>,
+  resolveTurn: (
+    promptText: string,
+  ) => Array<unknown | Promise<unknown>>,
+): ScriptedQuery {
+  let resolveFinished!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    resolveFinished = resolve;
+  });
+  const query = (async function* () {
+    try {
+      for await (const message of prompt) {
+        for (const event of resolveTurn(getNativePromptText(message))) {
+          const resolved = await event;
+          if (resolved !== null) {
+            yield resolved;
+          }
+        }
+      }
+    } finally {
+      resolveFinished();
+    }
+  })();
+  return attachQueryMethods(query, finished);
+}
+
+export function getNativePromptText(message: SDKUserMessage): string {
+  const content = message.message.content;
+  if (typeof content === 'string') return content;
+  return content
+    .filter((block): block is { type: 'text'; text: string } => (
+      block.type === 'text'
+    ))
+    .map(block => block.text)
+    .join('\n');
+}
+
+export type ScriptedQuery = AsyncGenerator<unknown> & {
+  interrupt: Mock<Query['interrupt']>;
+  setModel: Mock<Query['setModel']>;
+  setPermissionMode: Mock<Query['setPermissionMode']>;
+  setMcpServers: Mock<Query['setMcpServers']>;
+  applyFlagSettings: Mock<Query['applyFlagSettings']>;
+  supportedCommands: Mock<Query['supportedCommands']>;
+  rewindFiles: Mock<Query['rewindFiles']>;
+  finished: Promise<void>;
+};
+
+function attachQueryMethods(
+  query: AsyncGenerator<unknown>,
+  finished: Promise<void>,
+): ScriptedQuery {
+  return Object.assign(query, {
+    interrupt: vi.fn<Query['interrupt']>().mockResolvedValue(undefined),
+    setModel: vi.fn<Query['setModel']>().mockResolvedValue(undefined),
+    setPermissionMode: vi.fn<Query['setPermissionMode']>().mockResolvedValue(undefined),
+    setMcpServers: vi.fn<Query['setMcpServers']>().mockResolvedValue({ added: [], removed: [], errors: {} }),
+    applyFlagSettings: vi.fn<Query['applyFlagSettings']>().mockResolvedValue(undefined),
+    supportedCommands: vi.fn<Query['supportedCommands']>().mockResolvedValue([]),
+    rewindFiles: vi.fn<Query['rewindFiles']>().mockResolvedValue({ canRewind: true, filesChanged: [] }),
+    finished,
+  });
+}
+
+export function createThrowingPersistentQuery(error: Error): ReturnType<
+  typeof createScriptedPersistentQuery
+> {
+  const throwing = (async function* () {
+    await Promise.reject(error);
+    yield undefined;
+  })();
+  return attachQueryMethods(throwing, Promise.resolve());
+}
+
+export function createIdlePersistentQuery(): ReturnType<
+  typeof createScriptedPersistentQuery
+> {
+  const idle = (async function* () {
+    await new Promise<void>(() => undefined);
+    yield undefined;
+  })();
+  return attachQueryMethods(
+    idle,
+    new Promise<void>(() => undefined),
+  );
 }

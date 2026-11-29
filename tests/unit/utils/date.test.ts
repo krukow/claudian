@@ -1,28 +1,21 @@
-import { formatDurationMmSs, getTodayDate } from '../../../src/utils/date';
+import { testDate } from '@test/helpers/testClock';
+
+import { formatDurationMmSs, getTodayDate } from '@/utils/date';
 
 describe('getTodayDate', () => {
-  it('returns readable date with ISO suffix', () => {
+  afterEach(() => vi.useRealTimers());
+  it.each([0, 23])('uses the local calendar day in both portions at %i:30', hour => {
+    const now = testDate();
+    now.setHours(hour, 30, 0, 0);
+    vi.useFakeTimers().setSystemTime(now.getTime());
     const result = getTodayDate();
-    expect(result).toMatch(/\(\d{4}-\d{2}-\d{2}\)$/);
-  });
-
-  it('includes day of week and full date', () => {
-    const result = getTodayDate();
-    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const months = ['January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December'];
-    const now = new Date();
-    expect(result).toContain(days[now.getDay()]);
-    expect(result).toContain(months[now.getMonth()]);
-    expect(result).toContain(String(now.getFullYear()));
-  });
-
-  it('ISO portion matches current date', () => {
-    const result = getTodayDate();
-    const isoMatch = result.match(/\((\d{4}-\d{2}-\d{2})\)/);
+    const isoMatch = result.match(/\((\d{4}-\d{2}-\d{2})\)$/);
     expect(isoMatch).not.toBeNull();
-    const today = new Date().toISOString().split('T')[0];
-    expect(isoMatch![1]).toBe(today);
+    const localDate = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+    expect(isoMatch![1]).toBe(localDate);
+    expect(result).toContain(now.toLocaleDateString('en-US', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+    }));
   });
 });
 

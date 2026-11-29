@@ -5,21 +5,17 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
-
-import copilotSdkBundleEnvelopeHelpers from './copilotSdkBundleEnvelope.js';
 import { findProcessSpawnFiles } from './processSpawnDetector.mjs';
+
 import {
   evaluationIndicatorMs,
   evaluationReviewThresholdMs,
   inspectArtifactSize,
-  inspectCopilotBundleEnvelope,
   inspectEvaluationDuration,
   inspectPluginArtifactReferences,
   mainBudgetBytes,
-  preCollabReferenceMainBytes,
-  preCopilotSdkBaselineMainBytes,
+  referenceMainBytes,
   preStep11BundleHealthBaselineBytes,
-  upstreamMainBudgetBytes,
 } from './check-startup-performance.mjs';
 import {
   bundleCriticalRuntimeDependencies,
@@ -53,71 +49,13 @@ function findMatches(roots, pattern) {
   return matches;
 }
 
-const step12ProjectMembershipOperations = Object.freeze([
-  'createCloudProject',
-  'createProjectInvitation',
-  'listProjectInvitations',
-  'revokeProjectInvitation',
-  'joinCloudProject',
-  'listProjectMembers',
-  'reissueTransferredMembershipClaim',
-  'revokeTransferredMembershipClaim',
-  'createManagerResponsibilityOffer',
-  'listCurrentManagerResponsibilityOffers',
-  'getManagerResponsibilityOffer',
-  'acknowledgeManagerResponsibility',
-  'declineManagerResponsibility',
-  'cancelManagerResponsibilityOffer',
-  'promoteManager',
-  'demoteManager',
-  'removeMember',
-  'leaveProject',
-]);
+// Architecture checks inspect the same immutable source repeatedly in one process.
+// Include text in the key so inline negative fixtures never reuse disk results.
+const sourceImports = new Map();
 
-const step12CloudCapabilityTokens = Object.freeze([
-  'cloud-imported-membership-claims',
-  'cloud-project-create',
-  'cloud-project-invitations',
-  'cloud-project-join',
-  'cloud-project-leave',
-  'cloud-project-manager-responsibility',
-  'cloud-project-membership',
-]);
-
-function symbolPattern(symbols) {
-  return new RegExp(`\\b(?:${symbols.join('|')})\\b`, 'u');
-}
-
-function inspectForbiddenSymbolInventory(entries, pattern, allowedOccurrences) {
-  const counts = new Map();
-  const matcherFlags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`;
-  for (const entry of entries) {
-    const count = [...entry.source.matchAll(new RegExp(pattern.source, matcherFlags))].length;
-    if (count > 0) counts.set(entry.file, count);
-  }
-  const files = new Set([...counts.keys(), ...allowedOccurrences.keys()]);
-  return [...files].sort().flatMap(file => {
-    const actual = counts.get(file) ?? 0;
-    const expected = allowedOccurrences.get(file) ?? 0;
-    return actual === expected
-      ? []
-      : [`${file}: expected ${expected} compatibility occurrence, found ${actual}`];
-  });
-}
-
-function findForbiddenSymbolInventoryViolations(pattern, allowedOccurrences) {
-  return inspectForbiddenSymbolInventory(
-    listTypeScriptFiles(sourceRoot).map(file => ({
-      file: normalizeRepositoryPath(path.relative(process.cwd(), file)),
-      source: fs.readFileSync(file, 'utf8'),
-    })),
-    pattern,
-    allowedOccurrences,
-  );
-}
-
-function listSourceImports(file) {
-  const sourceText = fs.readFileSync(file, 'utf8');
+function listSourceImports(file, sourceText = fs.readFileSync(file, 'utf8')) {
+  const cached = sourceImports.get(file);
+  if (cached?.sourceText === sourceText) return cached.imports;
   const sourceFile = ts.createSourceFile(
     file,
     sourceText,
@@ -159,6 +97,7 @@ function listSourceImports(file) {
   }
 
   visit(sourceFile);
+  sourceImports.set(file, { sourceText, imports });
   return imports;
 }
 
@@ -182,14 +121,6 @@ function normalizeModuleTarget(target) {
   return target.replace(/\.(?:[cm]?[jt]sx?)$/, '');
 }
 
-function importsPackage(specifier, packageName) {
-  return specifier === packageName || specifier.startsWith(`${packageName}/`);
-}
-
-function resolvedImportKey(importer, target) {
-  return `${path.normalize(importer)}::${normalizeModuleTarget(path.normalize(target))}`;
-}
-
 function resolveTypeScriptImport(importer, specifier) {
   const target = resolveSourceImport(importer, specifier);
   if (!target) return null;
@@ -204,35 +135,13 @@ function resolveTypeScriptImport(importer, specifier) {
     ?? null;
 }
 
-function listStaticSourceGraph(entry) {
-  const pending = [entry];
-  const visited = new Set();
-  while (pending.length > 0) {
-    const file = pending.pop();
-    if (!file || visited.has(file)) continue;
-    visited.add(file);
-    for (const sourceImport of listSourceImports(file)) {
-      if (sourceImport.dynamic || sourceImport.typeOnly) continue;
-      const target = resolveTypeScriptImport(file, sourceImport.specifier);
-      if (target && isPathWithin(target, sourceRoot)) pending.push(target);
-    }
-  }
-  return [...visited].sort();
-}
-
-function findResolvedImportViolations(roots, isForbidden, allowedImports = new Set()) {
+function findResolvedImportViolations(roots, isForbidden) {
   const violations = [];
   for (const root of roots) {
     for (const file of listTypeScriptFiles(root)) {
       for (const sourceImport of listSourceImports(file)) {
         const target = resolveSourceImport(file, sourceImport.specifier);
-        if (
-          !target
-          || !isForbidden(target)
-          || allowedImports.has(resolvedImportKey(file, target))
-        ) {
-          continue;
-        }
+        if (!target || !isForbidden(target)) continue;
         violations.push(
           `${path.relative(process.cwd(), file)}:${sourceImport.line}`
           + ` imports ${sourceImport.specifier} -> ${path.relative(process.cwd(), target)}`,
@@ -245,6 +154,7 @@ function findResolvedImportViolations(roots, isForbidden, allowedImports = new S
 
 const sourceRoot = path.join(process.cwd(), 'src');
 const appRoot = path.join(sourceRoot, 'app');
+const compositionRoot = path.join(sourceRoot, 'composition');
 const featuresRoot = path.join(sourceRoot, 'features');
 const providersRoot = path.join(sourceRoot, 'providers');
 
@@ -266,26 +176,6 @@ const concreteProviderNames = listConcreteProviderNames();
 const concreteProviderPathPattern = new RegExp(
   `providers/(?:${concreteProviderNames.map(escapeRegExp).join('|')})(?:/|['"])`,
 );
-const allowedAppProviderImports = new Set([
-  resolvedImportKey(
-    path.join(appRoot, 'settings', 'defaultSettings.ts'),
-    path.join(providersRoot, 'defaultProviderConfigs'),
-  ),
-]);
-const allowedProviderAppImports = new Set([
-  resolvedImportKey(
-    path.join(providersRoot, 'claude', 'types', 'settings.ts'),
-    path.join(appRoot, 'settings', 'defaultSettings'),
-  ),
-  resolvedImportKey(
-    path.join(providersRoot, 'claude', 'storage', 'StorageService.ts'),
-    path.join(appRoot, 'settings', 'ClaudianSettingsStorage'),
-  ),
-  resolvedImportKey(
-    path.join(providersRoot, 'claude', 'storage', 'ClaudianSettingsStorage.ts'),
-    path.join(appRoot, 'settings', 'ClaudianSettingsStorage'),
-  ),
-]);
 
 test('repository paths use POSIX separators for stable cross-platform comparison', () => {
   assert.equal(normalizeRepositoryPath('src\\main.ts'), 'src/main.ts');
@@ -330,19 +220,374 @@ test('providers are independent from main and features', () => {
   assert.deepEqual(findMatches([path.join(sourceRoot, 'providers')], pattern), []);
 });
 
-test('providers avoid root app imports outside Claude compatibility seams', () => {
+test('providers avoid root app imports', () => {
   assert.deepEqual(findResolvedImportViolations(
     [providersRoot],
     target => isPathWithin(target, appRoot),
-    allowedProviderAppImports,
   ), []);
 });
 
-test('app avoids features and provider implementations outside default assembly', () => {
+test('Copilot launches agent processes only through the SDK; browser login uses the supervised process owner', () => {
+  const copilotRoot = path.join(providersRoot, 'copilot');
+  assert.deepEqual(findProcessSpawnFiles(
+    listTypeScriptFiles(copilotRoot).map(normalizeRepositoryPath),
+    file => fs.readFileSync(file, 'utf8'),
+  ), []);
+  assert.deepEqual(findMatches([copilotRoot], /from\s+['"][^'"]*ManagedStdioProcess['"]/), [
+    'src/providers/copilot/runtime/CopilotBrowserLogin.ts',
+  ]);
+});
+
+/**
+ * Settings-document wrappers adapt a provider's configuration to the application settings.
+ * Listed explicitly so a new provider module is runtime until it is reviewed into this set.
+ */
+const PROVIDER_DOCUMENT_WRAPPERS = new Set([
+  'src/providers/antigravity/AntigravityModelPolicy.ts',
+  'src/providers/antigravity/app/AntigravityCommandLoader.ts',
+  'src/providers/antigravity/env/AntigravitySettingsReconciler.ts',
+  'src/providers/antigravity/runtime/AntigravityCLIResolver.ts',
+  'src/providers/antigravity/settings.ts',
+  'src/providers/claude/ClaudeModelPolicy.ts',
+  'src/providers/claude/env/ClaudeSettingsReconciler.ts',
+  'src/providers/claude/runtime/ClaudeCLIResolver.ts',
+  'src/providers/claude/settings.ts',
+  'src/providers/codex/CodexModelPolicy.ts',
+  'src/providers/codex/env/CodexSettingsReconciler.ts',
+  'src/providers/codex/runtime/CodexCLIResolver.ts',
+  'src/providers/codex/settings.ts',
+  'src/providers/copilot/CopilotModelPolicy.ts',
+  'src/providers/copilot/app/CopilotCommandLoader.ts',
+  'src/providers/copilot/app/CopilotConnectionCoordinator.ts',
+  'src/providers/copilot/app/CopilotMCPReadinessCoordinator.ts',
+  'src/providers/copilot/app/CopilotMCPSignInCoordinator.ts',
+  'src/providers/copilot/env/CopilotSettingsReconciler.ts',
+  'src/providers/copilot/runtime/CopilotCLIResolver.ts',
+  'src/providers/copilot/settings.ts',
+  'src/providers/deepseek/DeepSeekModelPolicy.ts',
+  'src/providers/deepseek/app/DeepSeekCommandLoader.ts',
+  'src/providers/deepseek/env/DeepSeekSettingsReconciler.ts',
+  'src/providers/deepseek/runtime/DeepSeekCLIResolver.ts',
+  'src/providers/deepseek/settings.ts',
+  'src/providers/grok/GrokModelPolicy.ts',
+  'src/providers/grok/app/GrokCommandLoader.ts',
+  'src/providers/grok/env/GrokSettingsReconciler.ts',
+  'src/providers/grok/runtime/GrokCLIResolver.ts',
+  'src/providers/grok/settings.ts',
+  'src/providers/opencode/OpencodeModelPolicy.ts',
+  'src/providers/opencode/app/OpencodeCommandLoader.ts',
+  'src/providers/opencode/env/OpencodeSettingsReconciler.ts',
+  'src/providers/opencode/runtime/OpencodeCLIResolver.ts',
+  'src/providers/opencode/settings.ts',
+  'src/providers/pi/PiModelPolicy.ts',
+  'src/providers/pi/app/PiCommandLoader.ts',
+  'src/providers/pi/env/PiSettingsReconciler.ts',
+  'src/providers/pi/runtime/PiCLIResolver.ts',
+  'src/providers/pi/settings.ts',
+]);
+
+/**
+ * Integration modules adapt a provider to Obsidian and to the application settings
+ * document; every other provider module is runtime.
+ */
+function isProviderIntegrationModule(file) {
+  const relative = normalizeRepositoryPath(path.relative(providersRoot, normalizeModuleTarget(file)));
+  return relative === 'index'
+    || /^[^/]+\/registration$/.test(relative)
+    || /^[^/]+\/ui(?:\/|$)/.test(relative)
+    || /^[^/]+\/app\/[A-Za-z]+WorkspaceServices$/.test(relative)
+    || PROVIDER_DOCUMENT_WRAPPERS.has(normalizeRepositoryPath(path.relative(process.cwd(), file)));
+}
+
+/** Original names a named import or export clause binds; null for namespace and default bindings. */
+function namedBindingNames(clause) {
+  return clause && (ts.isNamedImports(clause) || ts.isNamedExports(clause))
+    ? clause.elements.map(element => (element.propertyName ?? element.name).text)
+    : null;
+}
+
+/** Core modules and exports that read or write the application settings document. */
+const SETTINGS_DOCUMENT_ACCESS = new Map([
+  ['core/providers/ProviderHost', null],
+  ['core/providers/ProviderSettingsCoordinator', null],
+  ['core/providers/historyPathContext', null],
+  ['core/types/index', new Set(['ClaudianSettings'])],
+  ['core/types/settings', new Set(['ClaudianSettings'])],
+  ['core/providers/providerConfig', new Set([
+    'getProviderConfig', 'setProviderConfig', 'getProviderSavedSelection', 'getProviderSelectionDefaults',
+    'getProviderSelectionInputs',
+  ])],
+  ['core/providers/providerEnvironment', new Set([
+    'getEnvironmentVariablesForScope', 'getProviderEnvironmentVariables', 'getRuntimeEnvironmentText',
+    'getRuntimeEnvironmentVariables', 'getSharedEnvironmentVariables', 'setEnvironmentVariablesForScope',
+    'setProviderEnvironmentVariables', 'setSharedEnvironmentVariables',
+  ])],
+]);
+
+/** Imports through which a provider runtime module would reach the application settings document. */
+function inspectSettingsDocumentAccess(file, sourceText) {
+  const relative = normalizeRepositoryPath(path.relative(process.cwd(), file));
+  const sourceFile = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true);
+  const violations = [];
+  const visit = node => {
+    const specifier = (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+      && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier) ? node.moduleSpecifier.text : null;
+    if (specifier) {
+      const target = resolveTypeScriptImport(file, specifier);
+      const key = target && normalizeRepositoryPath(path.relative(sourceRoot, normalizeModuleTarget(target)));
+      if (key && SETTINGS_DOCUMENT_ACCESS.has(key)) {
+        const names = SETTINGS_DOCUMENT_ACCESS.get(key);
+        const imported = namedBindingNames(ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause);
+        const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+        if (names === null || imported === null) {
+          violations.push(`${relative}:${line} reaches the settings document through ${specifier}`);
+        } else {
+          for (const name of imported.filter(name => names.has(name))) {
+            violations.push(`${relative}:${line} reaches the settings document through ${name}`);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return violations;
+}
+
+/** Why a listed document wrapper is stale: it is missing or no longer reaches the document. */
+function inspectDocumentWrapper(file, sourceText) {
+  const relative = normalizeRepositoryPath(path.relative(process.cwd(), file));
+  if (sourceText === null) return [`${relative} is listed as a document wrapper but does not exist`];
+  const reachesDocument = inspectSettingsDocumentAccess(file, sourceText).length > 0
+    || listSourceImports(file, sourceText).some(sourceImport => {
+      const target = resolveTypeScriptImport(file, sourceImport.specifier);
+      return target !== null && isPathWithin(target, providersRoot) && isProviderIntegrationModule(target);
+    });
+  return reachesDocument ? [] : [`${relative} is listed as a document wrapper but never reaches the settings document`];
+}
+
+function listProviderRuntimeFiles() {
+  return listTypeScriptFiles(providersRoot).filter(file => !isProviderIntegrationModule(file));
+}
+
+const emittedSources = new Map();
+
+function readEmittedSource(file) {
+  const sourceText = fs.readFileSync(file, 'utf8');
+  const cached = emittedSources.get(file);
+  if (cached?.sourceText === sourceText) return cached.emitted;
+  const emitted = ts.transpileModule(sourceText, {
+    compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
+    fileName: file,
+  }).outputText;
+  emittedSources.set(file, { sourceText, emitted });
+  return emitted;
+}
+
+/** Source files whose emitted (non-type) imports reach the Obsidian package. */
+function findObsidianValueReach() {
+  const reaches = new Map();
+  function reachesObsidian(file) {
+    if (reaches.has(file)) return reaches.get(file);
+    reaches.set(file, false);
+    const emitted = readEmittedSource(file);
+    const result = listSourceImports(file, emitted).some(entry => {
+      if (entry.specifier === 'obsidian') return true;
+      const target = resolveTypeScriptImport(file, entry.specifier);
+      return target !== null && /\.tsx?$/.test(target) && isPathWithin(target, sourceRoot) && reachesObsidian(target);
+    });
+    reaches.set(file, result);
+    return result;
+  }
+  return reachesObsidian;
+}
+
+/** Exported functions, classes and values whose declarations use a type imported from Obsidian. */
+function createObsidianBoundExports() {
+  const cache = new Map();
+  return file => {
+    if (cache.has(file)) return cache.get(file);
+    const sourceFile = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    const obsidianNames = new Set();
+    for (const statement of sourceFile.statements) {
+      if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== 'obsidian') continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) bindings.elements.forEach(element => obsidianNames.add(element.name.text));
+    }
+    const bound = new Set();
+    const usesObsidian = node => (ts.isIdentifier(node) && obsidianNames.has(node.text))
+      || (ts.forEachChild(node, usesObsidian) ?? false);
+    for (const statement of sourceFile.statements) {
+      const exported = ts.getModifiers?.(statement)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword);
+      if (!exported || obsidianNames.size === 0 || !usesObsidian(statement)) continue;
+      if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name) {
+        bound.add(statement.name.text);
+      } else if (ts.isVariableStatement(statement)) {
+        statement.declarationList.declarations.forEach(declaration => {
+          if (ts.isIdentifier(declaration.name)) bound.add(declaration.name.text);
+        });
+      }
+    }
+    cache.set(file, bound);
+    return bound;
+  };
+}
+
+function inspectProviderRuntimeSource(file, sourceText, { reachesObsidian, obsidianBoundExports }) {
+  const relative = normalizeRepositoryPath(path.relative(process.cwd(), file));
+  const violations = [];
+  const sourceFile = ts.createSourceFile(file, sourceText, ts.ScriptTarget.Latest, true);
+  const lineOf = node => sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+  for (const sourceImport of listSourceImports(file, sourceText)) {
+    if (sourceImport.specifier === 'obsidian') {
+      violations.push(`${relative}:${sourceImport.line} imports obsidian`);
+      continue;
+    }
+    const target = resolveTypeScriptImport(file, sourceImport.specifier);
+    if (!target || !/\.tsx?$/.test(target) || !isPathWithin(target, sourceRoot)) continue;
+    if (isPathWithin(target, providersRoot) && isProviderIntegrationModule(target)) {
+      violations.push(`${relative}:${sourceImport.line} imports integration module ${sourceImport.specifier}`);
+    } else if (!sourceImport.typeOnly && reachesObsidian(target)) {
+      violations.push(`${relative}:${sourceImport.line} reaches obsidian through ${sourceImport.specifier}`);
+    }
+  }
+  const boundExportsOf = specifier => {
+    const target = resolveTypeScriptImport(file, specifier);
+    return target && /\.tsx?$/.test(target) && isPathWithin(target, sourceRoot) ? obsidianBoundExports(target) : new Set();
+  };
+  // Namespace imports expose every export; record them so member reads can be checked.
+  const namespaces = new Map();
+  for (const statement of sourceFile.statements) {
+    const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
+    if (bindings && ts.isNamespaceImport(bindings)) namespaces.set(bindings.name.text, statement.moduleSpecifier.text);
+  }
+  const namespaceMember = (expression, name, node) => {
+    if (!ts.isIdentifier(expression) || !namespaces.has(expression.text)) return;
+    const specifier = namespaces.get(expression.text);
+    if (boundExportsOf(specifier).has(name)) violations.push(`${relative}:${lineOf(node)} reads Obsidian-bound ${name} from ${specifier}`);
+  };
+  const visit = node => {
+    if (ts.isImportDeclaration(node) && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)) {
+      const bound = boundExportsOf(node.moduleSpecifier.text);
+      for (const element of node.importClause.namedBindings.elements) {
+        const name = (element.propertyName ?? element.name).text;
+        if (bound.has(name)) violations.push(`${relative}:${lineOf(element)} imports Obsidian-bound ${name} from ${node.moduleSpecifier.text}`);
+      }
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+      const bound = boundExportsOf(node.moduleSpecifier.text);
+      const names = namedBindingNames(node.exportClause) ?? [...bound];
+      for (const name of names.filter(name => bound.has(name))) {
+        violations.push(`${relative}:${lineOf(node)} re-exports Obsidian-bound ${name} from ${node.moduleSpecifier.text}`);
+      }
+    } else if (ts.isPropertyAccessExpression(node) && node.name.text !== 'app') {
+      namespaceMember(node.expression, node.name.text, node);
+    } else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+      namespaceMember(node.expression, node.argumentExpression.text, node);
+    } else if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
+      for (const element of node.name.elements) {
+        namespaceMember(node.initializer, (element.propertyName ?? element.name).getText(sourceFile), element);
+      }
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'app') {
+      violations.push(`${relative}:${lineOf(node.name)} reads the Obsidian app`);
+    } else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'app') {
+      violations.push(`${relative}:${lineOf(node)} reads the Obsidian app`);
+    } else if (ts.isBindingElement(node) && ((node.propertyName ?? node.name).getText(sourceFile) === 'app')) {
+      violations.push(`${relative}:${lineOf(node)} reads the Obsidian app`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return violations;
+}
+
+test('provider runtime modules are independent from Obsidian and provider integration', () => {
+  const options = { reachesObsidian: findObsidianValueReach(), obsidianBoundExports: createObsidianBoundExports() };
+  const violations = listProviderRuntimeFiles()
+    .flatMap(file => inspectProviderRuntimeSource(file, fs.readFileSync(file, 'utf8'), options));
+  assert.deepEqual(violations, []);
+});
+
+test('provider runtimes never reach the application settings document', () => {
+  const violations = listProviderRuntimeFiles()
+    .flatMap(file => inspectSettingsDocumentAccess(file, fs.readFileSync(file, 'utf8')));
+  assert.deepEqual(violations, []);
+});
+
+test('the settings document boundary detects direct and type-only access', () => {
+  const file = path.join(providersRoot, 'pi', 'runtime', 'BoundaryFixture.ts');
+  for (const source of [
+    "import type { ProviderHost } from '@/core/providers/ProviderHost';\nexport type Host = ProviderHost;",
+    "import type { ClaudianSettings } from '@/core/types';\nexport type Settings = ClaudianSettings;",
+    "import { getProviderConfig } from '../../../core/providers/providerConfig';\nexport const read = getProviderConfig;",
+    "import { getRuntimeEnvironmentText as env } from '@/core/providers/providerEnvironment';\nexport const read = env;",
+    "import * as environment from '@/core/providers/providerEnvironment';\nexport const read = environment;",
+    "export { getProviderSelectionInputs } from '@/core/providers/providerConfig';",
+    "import { createProviderHistoryPathContext } from '@/core/providers/historyPathContext';\nexport const context = createProviderHistoryPathContext;",
+    "import { setSharedEnvironmentVariables } from '@/core/providers/providerEnvironment';\nexport const write = setSharedEnvironmentVariables;",
+    "import { ProviderSettingsCoordinator } from '@/core/providers/ProviderSettingsCoordinator';\nexport const c = ProviderSettingsCoordinator;",
+  ]) assert.notDeepEqual(inspectSettingsDocumentAccess(file, source), [], source);
+  for (const source of [
+    "import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';\nexport type Host = ProviderRuntimeHost;",
+    "import { replaceProviderConfig } from '@/core/providers/providerConfig';\nexport const write = replaceProviderConfig;",
+    "import { createConfigCatalogStore } from '@/core/providers/models/ProviderModelCatalog';\nexport const store = createConfigCatalogStore;",
+  ]) assert.deepEqual(inspectSettingsDocumentAccess(file, source), [], source);
+  // Document wrappers are integration; the configuration modules they wrap are runtime.
+  assert.equal(isProviderIntegrationModule(path.join(providersRoot, 'pi', 'settings.ts')), true);
+  assert.equal(isProviderIntegrationModule(path.join(providersRoot, 'pi', 'config.ts')), false);
+  // A module named like a wrapper is runtime until it is listed.
+  for (const unlisted of [
+    ['pi', 'runtime', 'FooCLIResolver.ts'],
+    ['pi', 'app', 'FooCommandLoader.ts'],
+    ['pi', 'FooModelPolicy.ts'],
+    ['pi', 'env', 'FooReconciler.ts'],
+  ]) assert.equal(isProviderIntegrationModule(path.join(providersRoot, ...unlisted)), false, unlisted.join('/'));
+});
+
+test('every listed document wrapper exists and reaches the settings document', () => {
+  const problems = [...PROVIDER_DOCUMENT_WRAPPERS].flatMap(relative => {
+    const file = path.join(process.cwd(), relative);
+    return inspectDocumentWrapper(file, fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+  });
+  assert.deepEqual(problems, []);
+  const listed = path.join(providersRoot, 'pi', 'runtime', 'PiCLIResolver.ts');
+  assert.notDeepEqual(inspectDocumentWrapper(listed, null), []);
+  assert.notDeepEqual(inspectDocumentWrapper(listed, "import { decodePiConfig } from '../config';\nexport const read = decodePiConfig;"), []);
+  assert.deepEqual(inspectDocumentWrapper(listed, "import { getPiProviderSettings } from '../settings';\nexport const read = getPiProviderSettings;"), []);
+  assert.deepEqual(inspectDocumentWrapper(listed, "import { getProviderConfig } from '@/core/providers/providerConfig';\nexport const read = getProviderConfig;"), []);
+});
+
+test('the provider runtime boundary detects indirect Obsidian access', () => {
+  const options = { reachesObsidian: findObsidianValueReach(), obsidianBoundExports: createObsidianBoundExports() };
+  const file = path.join(providersRoot, 'claude', 'runtime', 'BoundaryFixture.ts');
+  const inspect = source => inspectProviderRuntimeSource(file, source, options);
+  const forbidden = [
+    "import { getVaultPath } from '@/utils/path';\nexport const cwd = (host: { app: never }) => getVaultPath(host.app);",
+    "import { getVaultPath as vault } from '@/utils/path';\nexport const cwd = vault;",
+    "export function cwd(host: Record<string, unknown>) { const { app } = host; return app; }",
+    "export function cwd({ app: obsidian }: Record<string, unknown>) { return obsidian; }",
+    "export function cwd(host: Record<string, unknown>) { return host['app']; }",
+    "import { Notice } from 'obsidian';\nexport const warn = (message: string) => new Notice(message);",
+    "import { claudeChatUIConfig } from '../ui/ClaudeChatUIConfig';\nexport const config = claudeChatUIConfig;",
+    "import * as paths from '@/utils/path';\nexport const cwd = paths.getVaultPath;",
+    "import * as paths from '@/utils/path';\nexport const { getVaultPath } = paths;",
+    "export { getVaultPath } from '@/utils/path';",
+    "export { getVaultPath as vault } from '@/utils/path';",
+    "export * from '@/utils/path';",
+    "import * as paths from '@/utils/path';\nexport const cwd = paths['getVaultPath'];",
+  ];
+  for (const source of forbidden) assert.notDeepEqual(inspect(source), [], source);
+  for (const source of [
+    "import { normalizePathForComparison } from '@/utils/path';\nexport const cwd = (host: { workingDirectory: string | null }) => host.workingDirectory && normalizePathForComparison(host.workingDirectory);",
+    "import * as paths from '@/utils/path';\nexport const normalize = paths.normalizePathForComparison;",
+    "export { normalizePathForComparison } from '@/utils/path';",
+  ]) assert.deepEqual(inspect(source), [], source);
+});
+
+test('app avoids features and provider implementations', () => {
   assert.deepEqual(findResolvedImportViolations(
     [appRoot],
     target => isPathWithin(target, featuresRoot) || isPathWithin(target, providersRoot),
-    allowedAppProviderImports,
   ), []);
 });
 
@@ -351,112 +596,36 @@ test('features are independent from the composition root and app adapters', () =
   assert.deepEqual(findMatches([path.join(sourceRoot, 'features')], pattern), []);
 });
 
-test('Collab Host installation authority stays outside membership and presentation', () => {
-  const collabAppRoot = path.join(appRoot, 'collab');
-  const repositorySource = fs.readFileSync(
-    path.join(collabAppRoot, 'CollabLocalProjectRepository.ts'),
-    'utf8',
-  );
-  const membershipStart = repositorySource.indexOf('interface CollabLocalMembershipRecordBase');
-  const membershipEnd = repositorySource.indexOf('export interface CollabLocalProjectPaths');
-  assert.notEqual(membershipStart, -1);
-  assert.notEqual(membershipEnd, -1);
-  const membershipSource = repositorySource.slice(membershipStart, membershipEnd);
-
-  assert.doesNotMatch(membershipSource, /ownerInstallationKey|installationKey|deviceId|deviceRole/);
-  assert.equal(
-    fs.existsSync(path.join(collabAppRoot, 'host-installation', 'HostInstallationBindingService.ts')),
-    true,
-  );
-  assert.deepEqual(findMatches(
-    [path.join(featuresRoot, 'collab')],
-    /HostInstallationBindingService|CollabLocalProjectRepository|getInstallationKey/,
-  ), []);
-  assert.deepEqual(findMatches(
-    [collabAppRoot],
-    /isRecoveryOwner\?|bindEligibleLegacyRecovery\?|prepareLegacyRuntime\?|commitHostedRoute\?/,
-  ), []);
-});
-
-test('Collab LAN data lanes retain one adapter and no Host-only authority bypass', () => {
-  const collabAppRoot = path.join(appRoot, 'collab');
-  const dataPlaneRoots = [
-    path.join(collabAppRoot, 'accept'),
-    path.join(collabAppRoot, 'conflicts'),
-    path.join(collabAppRoot, 'membership'),
-    path.join(collabAppRoot, 'publish'),
-    path.join(collabAppRoot, 'reconnect'),
-    path.join(collabAppRoot, 'remote-authority'),
-    path.join(collabAppRoot, 'review'),
-  ];
-
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /new LanAuthorityAdapter\b/,
-    new Map([['src/app/collab/publish/CollabPublicationService.ts', 1]]),
-  ), []);
-  assert.deepEqual(findMatches(
-    dataPlaneRoots,
-    /allowHostRemoteRepair|collabStoppedHostRemoteUrl|\.openAuthority\(|\.createAuthority\(|\.inspectAuthority\(/,
-  ), []);
-  assert.deepEqual(findMatches(
-    [path.join(collabAppRoot, 'publish'), path.join(collabAppRoot, 'remote-authority')],
-    /hostOwnership\.ownsAuthority/,
-  ), []);
-});
-
-test('Collab modal and shared code do not depend on detail or sidebar surfaces', () => {
-  const collabRoot = path.join(featuresRoot, 'collab');
-  const detailRoot = path.join(collabRoot, 'detail');
-  const sidebarRoot = path.join(collabRoot, 'sidebar');
+test('only main and composition modules import composition wiring', () => {
+  const roots = fs.readdirSync(sourceRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name !== 'composition')
+    .map(entry => path.join(sourceRoot, entry.name));
   assert.deepEqual(findResolvedImportViolations(
-    [path.join(collabRoot, 'modals'), path.join(collabRoot, 'shared')],
-    target => isPathWithin(target, detailRoot) || isPathWithin(target, sidebarRoot),
+    roots,
+    target => isPathWithin(target, compositionRoot),
   ), []);
 });
 
-test('active Collab code has no singular Manager or transfer compatibility surface', () => {
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /\bmanager_member_id\b/,
-    new Map([['src/app/collab/authority/AuthoritySchema.ts', 5]]),
+test('no source module imports the composition root', () => {
+  const roots = fs.readdirSync(sourceRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => path.join(sourceRoot, entry.name));
+  assert.deepEqual(findResolvedImportViolations(
+    roots,
+    target => normalizeModuleTarget(target) === path.join(sourceRoot, 'main'),
   ), []);
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /\bmanagerMemberId\b/,
-    new Map(),
-  ), []);
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /\btransferManager\b/,
-    new Map(),
-  ), []);
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /manager-transfer/,
-    new Map([
-      ['src/app/collab/authority/AuthoritySchema.ts', 2],
-      ['src/app/collab/exit/LocalExitStores.ts', 3],
-      ['src/app/collab/exit/ManagerResponsibilityReceiptRecord.ts', 2],
-    ]),
-  ), []);
-  assert.deepEqual(
-    findForbiddenSymbolInventoryViolations(
-      /\bexpectedManagerMemberId\b/,
-      new Map([
-        ['src/app/collab/authority/MembershipAdminService.ts', 1],
-        ['src/app/collab/exit/PendingLeaveRecord.ts', 2],
-        ['src/app/collab/retirement/RetirementIntent.ts', 1],
-      ]),
+});
+
+test('composition modules do not import main or concrete providers', () => {
+  assert.deepEqual(findResolvedImportViolations(
+    [compositionRoot],
+    target => (
+      normalizeModuleTarget(target) === path.join(sourceRoot, 'main')
+      || isPathWithin(target, providersRoot)
     ),
-    [],
-  );
+  ), []);
 });
 
-test('singular Manager compatibility inventory rejects an extra active occurrence', () => {
-  assert.deepEqual(inspectForbiddenSymbolInventory(
-    [{ file: 'compatibility-owner.ts', source: 'manager_member_id manager_member_id' }],
-    /\bmanager_member_id\b/,
-    new Map([['compatibility-owner.ts', 1]]),
-  ), [
-    'compatibility-owner.ts: expected 1 compatibility occurrence, found 2',
-  ]);
-});
 
 test('features and shared UI are independent from concrete providers', () => {
   const pattern = new RegExp(
@@ -468,90 +637,30 @@ test('features and shared UI are independent from concrete providers', () => {
   ], pattern), []);
 });
 
-test('chat consumes Collab only through the FeatureHost surface seam', () => {
-  const chatRoot = path.join(featuresRoot, 'chat');
-  const collabRoot = path.join(featuresRoot, 'collab');
-  const violations = findResolvedImportViolations(
-    [chatRoot],
-    target => isPathWithin(target, collabRoot) || isPathWithin(target, path.join(appRoot, 'collab')),
-  );
-
+test('the shared FeatureHost contract does not depend on chat', () => {
+  const featureHostFile = path.join(featuresRoot, 'FeatureHost.ts');
+  const violations = listSourceImports(featureHostFile)
+    .filter(sourceImport => {
+      const target = resolveSourceImport(featureHostFile, sourceImport.specifier);
+      return target !== null && isPathWithin(target, path.join(featuresRoot, 'chat'));
+    })
+    .map(sourceImport => `${sourceImport.line}: ${sourceImport.specifier}`);
   assert.deepEqual(violations, []);
-  assert.ok(
-    listSourceImports(path.join(chatRoot, 'ClaudianView.ts'))
-      .some(sourceImport => normalizeModuleTarget(resolveSourceImport(
-        path.join(chatRoot, 'ClaudianView.ts'),
-        sourceImport.specifier,
-      ) ?? '') === normalizeModuleTarget(path.join(featuresRoot, 'FeatureHost'))),
-  );
-});
-
-test('the retired Vault file-tree surface stays outside the plugin', () => {
-  const packageJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
-  const viewSource = fs.readFileSync(path.join(featuresRoot, 'chat', 'ClaudianView.ts'), 'utf8');
-  const settingsTypeSource = fs.readFileSync(path.join(sourceRoot, 'core', 'types', 'settings.ts'), 'utf8');
-  const treeRoot = path.join(featuresRoot, 'chat', 'ui', 'vault-file-tree');
-
-  assert.equal(packageJson.dependencies?.['@pierre/trees'], undefined);
-  assert.equal(fs.existsSync(treeRoot) && listTypeScriptFiles(treeRoot).length > 0, false);
-  assert.equal(fs.existsSync(path.join(sourceRoot, 'style', 'components', 'vault-file-tree.css')), false);
-  assert.doesNotMatch(viewSource, /VaultFileTree|filesSurface|showVaultFiles/);
-  assert.doesNotMatch(settingsTypeSource, /enableFilePane/);
-});
-
-test('ordinary main evaluation cannot reach Collab runtime foundations', () => {
-  const mainFile = path.join(sourceRoot, 'main.ts');
-  const eagerGraph = listStaticSourceGraph(mainFile);
-  const collabAppRoot = path.join(appRoot, 'collab');
-  const forbiddenPackages = ['@pierre/diffs', 'node-forge', 'sql.js', 'ws'];
-  const heavyImports = eagerGraph.flatMap(file => (
-    listSourceImports(file)
-      .filter(sourceImport => (
-        !sourceImport.dynamic
-        && !sourceImport.typeOnly
-        && forbiddenPackages.some(packageName => (
-          importsPackage(sourceImport.specifier, packageName)
-        ))
-      ))
-      .map(sourceImport => (
-        `${path.relative(process.cwd(), file)}:${sourceImport.line}`
-        + ` imports ${sourceImport.specifier}`
-      ))
-  ));
-
-  assert.deepEqual(eagerGraph.filter(file => isPathWithin(file, collabAppRoot)), []);
-  assert.deepEqual(heavyImports, []);
-  assert.ok(
-    listSourceImports(mainFile).some(sourceImport => (
-      sourceImport.dynamic && sourceImport.specifier === './app/collab'
-    )),
-  );
-  const collabReviewRoot = path.join(featuresRoot, 'collab', 'detail', 'review');
-  assert.ok(
-    listSourceImports(path.join(collabReviewRoot, 'CollabDiffRenderer.ts'))
-      .some(sourceImport => (
-        sourceImport.dynamic
-        && sourceImport.specifier === './CollabPierreDiffModule'
-      )),
-  );
-  assert.ok(
-    listSourceImports(path.join(collabReviewRoot, 'CollabPierreDiffModule.ts'))
-      .some(sourceImport => (
-        !sourceImport.dynamic
-        && sourceImport.specifier === '@pierre/diffs'
-      )),
+  const contract = fs.readFileSync(featureHostFile, 'utf8');
+  assert.doesNotMatch(
+    contract,
+    /\b(?:getView|getAllViews|chatModelSelection)\b/,
   );
 });
 
 test('persisted settings changes use the coordinator boundary', () => {
   const matches = findMatches([sourceRoot], /\.saveSettings\(\)/).filter(file => ![
     'src/main.ts',
-    'src/app/providers/ClaudianProviderHost.ts',
   ].includes(file));
   assert.deepEqual(matches, []);
 });
 
-test('runtime command discovery cannot import shared skill management', () => {
+test('runtime command discovery cannot import Vault skill management', () => {
   const roots = [
     path.join(sourceRoot, 'features', 'chat'),
     path.join(sourceRoot, 'shared', 'components'),
@@ -560,57 +669,19 @@ test('runtime command discovery cannot import shared skill management', () => {
       path.join(sourceRoot, 'providers', provider, 'commands'),
     ]).filter(fs.existsSync),
   ];
-  const pattern = /from\s+['"][^'"]*(?:core\/skills|AgentSkillSettings)/;
-  assert.deepEqual(findMatches(roots, pattern), []);
+  const skillManagement = [path.join(featuresRoot, 'agent-skills')];
+  assert.deepEqual(findResolvedImportViolations(
+    roots,
+    target => skillManagement.some(root => isPathWithin(normalizeModuleTarget(target), root)),
+  ), []);
 });
 
-test('renderer source does not import AsyncLocalStorage', () => {
-  const pattern = /import\s*\{[^}]*\bAsyncLocalStorage\b[^}]*\}\s*from\s*['"](?:node:)?async_hooks['"]/s;
-  assert.deepEqual(findMatches([sourceRoot], pattern), []);
-});
-
-/**
- * The Copilot SDK owns spawning the CLI, including `windowsHide` and the choice between
- * launching a JavaScript entry through the Node executable and running a binary directly.
- * Browser login is the narrow exception: it uses the shared supervised process owner,
- * because the SDK does not initiate interactive OAuth. It never runs agent turns.
- *
- * Whether a call starts a process is decided on the syntax tree, because the name alone
- * does not say: `pattern.exec(line)` matches a regular expression, and `store.exec(sql)`
- * runs a statement. Only a call that resolves to a process-module binding counts.
- */
-test('Copilot execution uses the SDK and only browser login uses a supervised process', () => {
-  const copilotRoot = path.join(providersRoot, 'copilot');
-  const violations = findProcessSpawnFiles(
-    listTypeScriptFiles(copilotRoot).map(normalizeRepositoryPath),
-    file => fs.readFileSync(file, 'utf8'),
-  );
-
-  assert.deepEqual(violations, []);
-  assert.deepEqual(
-    findMatches([copilotRoot], /from\s+['"][^'"]*ManagedStdioProcess['"]/),
-    ['src/providers/copilot/runtime/CopilotBrowserLogin.ts'],
-  );
-});
-
-/**
- * The gate is only worth having if it reads the code rather than its punctuation. A
- * regular expression match must pass it, and a real spawn must not.
- */
-test('the spawn gate separates a RegExp match from a process spawn', () => {
-  const read = source => () => source;
-
-  assert.deepEqual(
-    findProcessSpawnFiles(['sample.ts'], read('SESSION_PATTERN.exec(line);')),
-    [],
-  );
-  assert.deepEqual(
-    findProcessSpawnFiles(
-      ['sample.ts'],
-      read("import { spawn } from 'node:child_process';\nspawn(cliPath, args);"),
-    ),
-    [{ file: 'sample.ts', reasons: ["imports 'child_process'", 'calls spawn()'] }],
-  );
+test('renderer source does not import Node async hooks', () => {
+  // Generated native-process programs are string literals, not renderer imports.
+  const matches = listTypeScriptFiles(sourceRoot)
+    .filter(file => listSourceImports(file).some(sourceImport => /^(?:node:)?async_hooks$/.test(sourceImport.specifier)))
+    .map(file => normalizeRepositoryPath(path.relative(process.cwd(), file)));
+  assert.deepEqual(matches, []);
 });
 
 test('tab runtime construction stays private to the factory boundary', () => {
@@ -707,379 +778,23 @@ test('only TabRuntimeFactory can register runtime resource ownership', () => {
   ].sort());
 });
 
-test('Claudian consumes the standalone Collab protocol only from the exact registry package', async () => {
-  const root = process.cwd();
-  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  const lockfile = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
-  const protocolPackageName = '@claudian-collab/protocol';
-  const protocolInstallPath = `node_modules/${protocolPackageName}`;
-  const protocolManifest = JSON.parse(fs.readFileSync(
-    path.join(root, protocolInstallPath, 'package.json'),
-    'utf8',
-  ));
 
-  const protocol = await import(protocolPackageName);
 
-  assert.equal(manifest.dependencies?.[protocolPackageName], '3.3.2');
-  assert.equal(manifest.dependencies?.['@lezer/markdown'], '1.7.2');
-  assert.equal(protocolManifest.dependencies?.['@lezer/markdown'], '1.7.2');
-  assert.equal(manifest.dependencies?.['@claudian/collab-protocol'], undefined);
-  assert.equal(manifest.workspaces, undefined);
-  assert.equal(lockfile.packages?.['']?.dependencies?.[protocolPackageName], '3.3.2');
-  assert.equal(lockfile.packages?.[protocolInstallPath]?.version, '3.3.2');
-  assert.equal(
-    lockfile.packages?.[protocolInstallPath]?.integrity,
-    'sha512-oOSfYrCZNSjVbDK9tE2d8wlhvIf9nUi5mCHf/lLQwQ2jeZ4sW7dLgygE+NEhZFqfICXwF3V++UTsAfcle5AAdg==',
-  );
-  assert.equal(lockfile.packages?.['node_modules/@lezer/markdown']?.version, '1.7.2');
-  assert.match(
-    lockfile.packages?.[protocolInstallPath]?.resolved ?? '',
-    /^https:\/\/registry\.npmjs\.org\/@claudian-collab\/protocol\/-\/protocol-3\.3\.2\.tgz$/u,
-  );
-  assert.equal(protocol.COLLAB_PROTOCOL_VERSION, 6);
-  assert.equal(protocol.COLLAB_CLOUD_BINDING_VERSION, 2);
-  assert.equal(protocol.COLLAB_PROJECT_BACKUP_COORDINATION_FORMAT_VERSION, 3);
-  assert.deepEqual(
-    protocol.COLLAB_PROJECT_MEMBERSHIP_OPERATIONS,
-    step12ProjectMembershipOperations,
-  );
-  assert.deepEqual(
-    Object.keys(protocol.COLLAB_PROJECT_MEMBERSHIP_OPERATION_CODECS),
-    protocol.COLLAB_PROJECT_MEMBERSHIP_OPERATIONS,
-  );
 
-  for (const retiredPath of [
-    'packages/collab-protocol',
-    'scripts/check-collab-protocol-compatibility.mjs',
-    'scripts/check-collab-protocol-compatibility.test.mjs',
-    'scripts/sourcePackageAliases.js',
-    'tsconfig.source.json',
-  ]) {
-    assert.equal(fs.existsSync(path.join(root, retiredPath)), false, `${retiredPath} must be absent`);
-  }
 
-  const violations = [];
-  for (const sourceRoot of [path.join(root, 'src'), path.join(root, 'tests')]) {
-    for (const file of listTypeScriptFiles(sourceRoot)) {
-      for (const sourceImport of listSourceImports(file)) {
-        if (
-          sourceImport.specifier === '@claudian/collab-protocol'
-          || sourceImport.specifier.startsWith(`${protocolPackageName}/`)
-          || sourceImport.specifier.includes('packages/collab-protocol')
-        ) {
-          violations.push(
-            `${path.relative(root, file)}:${sourceImport.line} imports ${sourceImport.specifier}`,
-          );
-        }
-      }
-    }
-  }
-  assert.deepEqual(violations, []);
-});
 
-test('standalone Collab protocol registry and contract constants are not redefined', () => {
-  const pattern = /export\s+(?:const|interface|type|class|function)\s+(?:COLLAB_CONTROL_OPERATION_CODECS|CollabControlOperationMap|COLLAB_EVENT_KINDS|COLLAB_ERROR_CODES|COLLAB_LIMITS|COLLAB_PROTOCOL_VERSION|COLLAB_MAIN_REF|COLLAB_MEMBER_REF_PREFIX)\b/;
-  assert.deepEqual(findMatches([sourceRoot], pattern), []);
-});
 
-test('the protocol pin does not expose Step 12 Cloud management behavior', () => {
-  const cloudAuthorityAdapterSource = fs.readFileSync(path.join(
-    appRoot,
-    'collab',
-    'remote-authority',
-    'CloudAuthorityAdapter.ts',
-  ), 'utf8');
-  const packageManagementSurface = [
-    'COLLAB_PROJECT_MEMBERSHIP_LIMITS',
-    'COLLAB_PROJECT_MEMBERSHIP_OPERATIONS',
-    'COLLAB_PROJECT_MEMBERSHIP_OPERATION_CODECS',
-    'decodeCollabProjectMembershipOperationRequest',
-    'decodeCollabProjectMembershipOperationResponse',
-  ];
-  const cloudAdapterSurface = symbolPattern([
-    ...step12CloudCapabilityTokens,
-    ...step12ProjectMembershipOperations,
-    ...packageManagementSurface,
-  ]);
-  const cloudPresentationSurface = symbolPattern([
-    ...step12CloudCapabilityTokens,
-    'createCloudProject',
-    'createProjectInvitation',
-    'joinCloudProject',
-    'listCurrentManagerResponsibilityOffers',
-    'listProjectInvitations',
-    'listProjectMembers',
-    'reissueTransferredMembershipClaim',
-    'revokeProjectInvitation',
-    'revokeTransferredMembershipClaim',
-    ...packageManagementSurface,
-  ]);
 
-  assert.doesNotMatch(cloudAuthorityAdapterSource, cloudAdapterSurface);
-  assert.deepEqual(findMatches([featuresRoot], cloudPresentationSurface), []);
-});
 
-test('active Collab consumers use protocol-owned semantic identity predicates', () => {
-  const entries = [
-    ...listTypeScriptFiles(path.join(appRoot, 'collab')),
-    ...listTypeScriptFiles(path.join(featuresRoot, 'collab')),
-  ].map(file => ({
-    file: normalizeRepositoryPath(path.relative(process.cwd(), file)),
-    source: fs.readFileSync(file, 'utf8'),
-  }));
-
-  // These are application-owned filesystem slugs, directory names, and a Host lock nonce.
-  assert.deepEqual(inspectForbiddenSymbolInventory(
-    entries,
-    /\[A-Za-z0-9\]\[A-Za-z0-9_-\]\{0,63\}/,
-    new Map([
-      ['src/app/collab/CollabLocalProjectRepository.ts', 1],
-      ['src/app/collab/exit/PendingLeaveRecord.ts', 1],
-      ['src/app/collab/join/JoinProjectCoordinator.ts', 1],
-      ['src/app/collab/join/JoinProjectRecord.ts', 1],
-      ['src/app/collab/lan/LanHostCoordinator.ts', 1],
-      ['src/app/collab/project/CollabProjectSetupRecord.ts', 1],
-    ]),
-  ), []);
-
-  // These are application-owned workspace and Host-transfer staging directory names.
-  assert.deepEqual(inspectForbiddenSymbolInventory(
-    entries,
-    /\[A-Za-z0-9\]\[A-Za-z0-9_-\]\{0,127\}/,
-    new Map([
-      ['src/app/collab/exit/LocalCleanupRecord.ts', 1],
-      ['src/app/collab/host-transfer/HostTransferRecoveryRecord.ts', 1],
-    ]),
-  ), []);
-
-  // Native Git machine-output parsers retain their exact subprocess grammar.
-  assert.deepEqual(inspectForbiddenSymbolInventory(
-    entries,
-    /\[0-9a-f\]\{40\}\(\?:\[0-9a-f\]\{24\}\)\?/,
-    new Map([
-      ['src/app/collab/conflicts/ConflictScratchGitRepository.ts', 1],
-      ['src/app/collab/git/GitRepositoryService.ts', 10],
-      ['src/app/collab/join/JoinProjectCoordinator.ts', 1],
-    ]),
-  ), []);
-
-  // Agent Runtime v5 owns a frozen declarative JSON-schema descriptor, not a runtime validator.
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /\(\?:\[0-9a-f\]\{40\}\|\[0-9a-f\]\{64\}\)/,
-    new Map([['src/app/agent-runtime/AgentRuntimeMethodRegistry.ts', 1]]),
-  ), []);
-});
-
-test('Collab application barrel exposes only composition values', () => {
-  const barrelPath = path.join(appRoot, 'collab', 'index.ts');
-  const source = fs.readFileSync(barrelPath, 'utf8');
-  assert.doesNotMatch(source, /export\s+\*/);
-
-  const sourceFile = ts.createSourceFile(
-    barrelPath,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
-  const runtimeExports = [];
-  for (const statement of sourceFile.statements) {
-    if (!ts.isExportDeclaration(statement) || !statement.exportClause) continue;
-    if (!ts.isNamedExports(statement.exportClause)) continue;
-    for (const element of statement.exportClause.elements) {
-      if (!statement.isTypeOnly && !element.isTypeOnly) runtimeExports.push(element.name.text);
-    }
-  }
-  assert.deepEqual(runtimeExports.sort(), [
-    'ClaudianCollabService',
-    'CollabFeatureService',
-    'CollabProjectSetupService',
-    'createCollabFeatureSubcomposition',
-  ].sort());
-});
-
-test('superseded Collab state authorities stay removed', () => {
-  assert.deepEqual(findMatches(
-    [path.join(appRoot, 'collab')],
-    /\bupdateMembershipEventSequence\b/,
-  ), []);
-  assert.deepEqual(findMatches(
-    [path.join(appRoot, 'collab', 'publish')],
-    /\bconfirmed\s*:/,
-  ), []);
-});
-
-test('production consumes protocol-owned canonical Collab Git refs', () => {
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /refs\/heads\/main/,
-    new Map([['src/app/collab/authority/AuthoritySchema.ts', 2]]),
-  ), []);
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /refs\/heads\/members\//,
-    new Map(),
-  ), []);
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /refs\/remotes\/origin\/main/,
-    new Map(),
-  ), []);
-  assert.deepEqual(findForbiddenSymbolInventoryViolations(
-    /refs\/remotes\/origin\/members\//,
-    new Map(),
-  ), []);
-});
-
-test('Collab consumer CI does not retain protocol producer gates', () => {
-  const workflow = fs.readFileSync(
-    path.join(process.cwd(), '.github', 'workflows', 'ci.yml'),
-    'utf8',
-  );
-  const crossPlatformJob = workflow
-    .split(/^  build:/mu)[0]
-    .split(/^  cross-platform-smoke:/mu)[1] ?? '';
-  assert.doesNotMatch(workflow, /protocol-contract:|verify:protocol|check:protocol-compatibility/);
-  assert.doesNotMatch(workflow, /packages\/collab-protocol/);
-  assert.match(crossPlatformJob, /npm run build/);
-  assert.match(
-    crossPlatformJob,
-    /name: Run Windows architecture boundaries\s+if: runner\.os == 'Windows'\s+run: npm run test:architecture/,
-  );
-  assert.match(crossPlatformJob, /npm run test:cross-platform-collab/);
-});
-
-test('Collab Git process owners await Windows process-tree termination', () => {
-  for (const relativePath of [
-    'src/app/collab/git/GitCommandRunner.ts',
-    'src/app/collab/lan/GitHttpBackendProxy.ts',
-  ]) {
-    const source = fs.readFileSync(path.join(process.cwd(), relativePath), 'utf8');
-    assert.match(source, /killProcessTree:\s*true/);
-    assert.match(source, /terminateSpawnedProcessTree\(/);
-    assert.match(source, /await\s+(?:active\.)?terminationTask/);
-  }
-});
-
-test('CI gates releases, cross-platform behavior, and security', () => {
-  const workflowsRoot = path.join(process.cwd(), '.github', 'workflows');
-  const ci = fs.readFileSync(path.join(workflowsRoot, 'ci.yml'), 'utf8');
-  const release = fs.readFileSync(path.join(workflowsRoot, 'release.yml'), 'utf8');
-  const nightly = fs.readFileSync(path.join(workflowsRoot, 'nightly.yml'), 'utf8');
-  const codeql = fs.readFileSync(path.join(workflowsRoot, 'codeql.yml'), 'utf8');
-
-  assert.match(ci, /workflow_call:/);
-  assert.match(ci, /rhysd\/actionlint:1\.7\.12/);
-  assert.match(ci, /diff-hygiene:/);
-  assert.match(ci, /dependency-review-action@v4/);
-  assert.doesNotMatch(ci, /protocol-contract:/);
-  assert.doesNotMatch(ci, /npm run check:protocol-compatibility/);
-  assert.match(ci, /cross-platform-smoke:/);
-  assert.match(ci, /windows-latest/);
-  assert.match(ci, /macos-latest/);
-  assert.match(ci, /cross-platform-collab-scope:/);
-  assert.doesNotMatch(ci, /packages\/collab-protocol/);
-  assert.match(ci, /src\/app\/collab\/\*/);
-  assert.match(ci, /src\/core\/collab\/\*/);
-  assert.match(ci, /src\/features\/collab\/\*/);
-  assert.match(ci, /tests\/\*collab\/\*/);
-  assert.match(ci, /needs:\s*cross-platform-collab-scope/);
-  assert.match(ci, /needs\.cross-platform-collab-scope\.outputs\.run == 'true'/);
-
-  assert.match(release, /uses:\s*\.\/\.github\/workflows\/ci\.yml/);
-  assert.match(release, /needs:\s*verify/);
-
-  assert.match(nightly, /schedule:/);
-  assert.match(nightly, /ubuntu-latest/);
-  assert.match(nightly, /windows-latest/);
-  assert.match(nightly, /macos-latest/);
-  assert.match(nightly, /npm run check:open-handles/);
-  assert.match(nightly, /npm audit --omit=dev --audit-level=high/);
-
-  assert.match(codeql, /schedule:/);
-  assert.match(codeql, /github\/codeql-action\/init@v4/);
-  assert.match(codeql, /github\/codeql-action\/analyze@v4/);
-  assert.match(codeql, /javascript-typescript/);
-});
-
-test('src does not re-export the collab protocol package', () => {
-  const pattern = /export\s+(?:\*|\{[^}]*\})\s*from\s*['"]@claudian-collab\/protocol['"]/;
-  assert.deepEqual(findMatches([sourceRoot], pattern), []);
-});
-
-test('src and tests import the collab protocol package only through its root entry', () => {
-  const violations = [];
-  for (const root of [sourceRoot, path.join(process.cwd(), 'tests')]) {
-    for (const file of listTypeScriptFiles(root)) {
-      for (const sourceImport of listSourceImports(file)) {
-        const { specifier } = sourceImport;
-        if (
-          specifier.startsWith('@claudian-collab/protocol/')
-          || specifier.includes('packages/collab-protocol')
-        ) {
-          violations.push(
-            `${path.relative(process.cwd(), file)}:${sourceImport.line} imports ${specifier}`,
-          );
-        }
-      }
-    }
-  }
-  assert.deepEqual(violations, []);
-});
-
-test('TypeScript resolves the Collab protocol through the installed registry package', () => {
-  const configPath = path.join(process.cwd(), 'tsconfig.json');
-  const config = ts.readConfigFile(configPath, ts.sys.readFile);
-  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd());
-  const resolution = ts.resolveModuleName(
-    '@claudian-collab/protocol',
-    path.join(process.cwd(), 'src', 'main.ts'),
-    parsed.options,
-    ts.sys,
-  ).resolvedModule;
-  const expectedFileName = path.join(
-    process.cwd(),
-    'node_modules',
-    '@claudian-collab',
-    'protocol',
-    'dist',
-    'index.d.ts',
-  );
-
-  assert.equal(
-    resolution?.resolvedFileName
-      ? normalizeRepositoryPath(resolution.resolvedFileName)
-      : undefined,
-    normalizeRepositoryPath(expectedFileName),
-  );
-});
-
-/**
- * The fork budget is the only hard gate; the upstream ceiling it was raised from stays in
- * the policy so every report says how far past it the artifact has drifted, and so raising
- * it again is a visible decision rather than an edit to a single number.
- */
 test('performance policy enforces the main bundle budget and reports health deltas', () => {
   assert.equal(preStep11BundleHealthBaselineBytes, 4_896_000);
-  assert.equal(preCopilotSdkBaselineMainBytes, 4_963_797);
-  assert.equal(upstreamMainBudgetBytes, 5_000_000);
-  assert.equal(mainBudgetBytes, 5_400_000);
-  assert.equal(mainBudgetBytes - upstreamMainBudgetBytes, 400_000);
+  assert.equal(mainBudgetBytes, 5_000_000);
   assert.deepEqual(inspectArtifactSize(mainBudgetBytes), {
     budgetExceeded: false,
-    copilotSdkBaselineDeltaBytes: mainBudgetBytes - preCopilotSdkBaselineMainBytes,
     healthBaselineDeltaBytes: mainBudgetBytes - preStep11BundleHealthBaselineBytes,
-    referenceDeltaBytes: mainBudgetBytes - preCollabReferenceMainBytes,
-    upstreamCeilingExceeded: true,
+    referenceDeltaBytes: mainBudgetBytes - referenceMainBytes,
   });
-  assert.equal(inspectArtifactSize(mainBudgetBytes + 1).budgetExceeded, true);
-  assert.equal(inspectArtifactSize(upstreamMainBudgetBytes).upstreamCeilingExceeded, false);
-  assert.equal(
-    inspectArtifactSize(upstreamMainBudgetBytes + 1).upstreamCeilingExceeded,
-    true,
-  );
-  assert.equal(inspectArtifactSize(upstreamMainBudgetBytes + 1).budgetExceeded, false);
-  assert.equal(
-    inspectArtifactSize(preCopilotSdkBaselineMainBytes).copilotSdkBaselineDeltaBytes,
-    0,
-  );
+  assert.equal(inspectArtifactSize(5_000_001).budgetExceeded, true);
   assert.equal(inspectEvaluationDuration(evaluationIndicatorMs), 'within-indicator');
   assert.equal(inspectEvaluationDuration(evaluationIndicatorMs + 1), 'warning');
   assert.equal(
@@ -1088,51 +803,15 @@ test('performance policy enforces the main bundle budget and reports health delt
   );
 });
 
-test('production bundle policy rejects Copilot SDK code the envelope excludes', () => {
-  assert.deepEqual(
-    inspectCopilotBundleEnvelope('const plugin = {};').forbidden,
-    [],
-  );
-  for (const marker of [
-    'koffi',
-    'ffiRuntimeHost',
-    'getBundledCliPath',
-    '@github/copilot-darwin',
-    '@github/copilot-linux',
-    '@github/copilot-win32',
-    '@microsoft/copilot-sdk-',
-    'Could not resolve a @github/copilot platform package',
-  ]) {
-    const inspected = inspectCopilotBundleEnvelope(`const plugin = {};\n${marker}`);
-    assert.equal(inspected.forbidden.length, 1, `${marker} was not rejected`);
-    assert.ok(inspected.forbidden[0].startsWith(marker));
-  }
-});
-
-test('the Copilot SDK resolves bundled runtimes only through the stubbed boundary', () => {
-  const { unsupportedSdkModules } = copilotSdkBundleEnvelopeHelpers;
-  const clientPath = path.join(
-    process.cwd(),
-    'node_modules/@microsoft/copilot-sdk/dist/client.js',
-  );
-  assert.match(
-    fs.readFileSync(clientPath, 'utf8'),
-    /import \{ ensureRuntimeBundle \} from "\.\/runtimeArtifacts\.js"/,
-  );
-  assert.deepEqual(unsupportedSdkModules.runtimeArtifacts.functionExports, ['ensureRuntimeBundle']);
-});
-
 test('bundle-critical runtime dependencies require exact manifest and lock agreement', () => {
   assert.deepEqual(bundleCriticalRuntimeDependencies, [
     '@anthropic-ai/claude-agent-sdk',
     '@microsoft/copilot-sdk',
-    'smol-toml',
   ]);
   const packageJson = {
     dependencies: {
       '@anthropic-ai/claude-agent-sdk': '0.3.226',
       '@microsoft/copilot-sdk': '2.0.1',
-      'smol-toml': '1.7.1',
     },
   };
   const packageLock = {
@@ -1140,7 +819,6 @@ test('bundle-critical runtime dependencies require exact manifest and lock agree
       '': { dependencies: { ...packageJson.dependencies } },
       'node_modules/@anthropic-ai/claude-agent-sdk': { version: '0.3.226' },
       'node_modules/@microsoft/copilot-sdk': { version: '2.0.1' },
-      'node_modules/smol-toml': { version: '1.7.1' },
     },
   };
   const bunLock = {
@@ -1150,7 +828,6 @@ test('bundle-critical runtime dependencies require exact manifest and lock agree
     packages: {
       '@anthropic-ai/claude-agent-sdk': ['@anthropic-ai/claude-agent-sdk@0.3.226'],
       '@microsoft/copilot-sdk': ['@microsoft/copilot-sdk@2.0.1'],
-      'smol-toml': ['smol-toml@1.7.1'],
     },
   };
 
@@ -1168,30 +845,14 @@ test('bundle-critical runtime dependencies require exact manifest and lock agree
     }],
   );
 
-  const rangedCopilotManifest = structuredClone(packageJson);
-  rangedCopilotManifest.dependencies['@microsoft/copilot-sdk'] = '^2.0.1';
-  assert.deepEqual(
-    inspectRuntimeDependencyParity({
-      bunLock,
-      packageJson: rangedCopilotManifest,
-      packageLock,
-    }),
-    [{
-      actual: '^2.0.1',
-      dependency: '@microsoft/copilot-sdk',
-      expected: 'an exact version',
-      source: 'package.json',
-    }],
-  );
-
   const staleNpmLock = structuredClone(packageLock);
-  staleNpmLock.packages['node_modules/smol-toml'].version = '1.6.1';
+  staleNpmLock.packages['node_modules/@anthropic-ai/claude-agent-sdk'].version = '0.3.220';
   assert.deepEqual(
     inspectRuntimeDependencyParity({ bunLock, packageJson, packageLock: staleNpmLock }),
     [{
-      actual: '1.6.1',
-      dependency: 'smol-toml',
-      expected: '1.7.1',
+      actual: '0.3.220',
+      dependency: '@anthropic-ai/claude-agent-sdk',
+      expected: '0.3.226',
       source: 'package-lock.json resolution',
     }],
   );
@@ -1219,10 +880,15 @@ test('Bun lock parsing accepts the repository JSONC shape without weakening JSON
     workspaces: { '': { dependencies: { 'smol-toml': '1.7.1' } } },
     packages: { 'smol-toml': ['smol-toml@1.7.1'] },
   });
-  assert.throws(
-    () => parseBunLock('{ "packages": /* unsupported */ {} }'),
-    /bun\.lock is not valid JSONC/,
-  );
+  const prototypeKey = '{"__proto__": {"packages": {}}, "constructor": "literal"}';
+  assert.deepEqual(parseBunLock(prototypeKey), JSON.parse(prototypeKey));
+  for (const invalid of [
+    '{ "packages": /* unsupported */ {} }',
+    '{ "packages": {} // unsupported\n}',
+    '', '{', '{"packages":}', '{"packages":{} "other":1}', '{} trailing',
+  ]) {
+    assert.throws(() => parseBunLock(invalid), /bun\.lock is not valid JSONC/);
+  }
 });
 
 test('production artifact entry rejects dependency drift before emitting main.js', () => {
@@ -1231,7 +897,6 @@ test('production artifact entry rejects dependency drift before emitting main.js
     fs.writeFileSync(path.join(fixtureRoot, 'package.json'), JSON.stringify({
       dependencies: {
         '@anthropic-ai/claude-agent-sdk': '0.3.226',
-        'smol-toml': '1.7.1',
       },
     }));
     fs.writeFileSync(path.join(fixtureRoot, 'package-lock.json'), JSON.stringify({
@@ -1239,21 +904,17 @@ test('production artifact entry rejects dependency drift before emitting main.js
         '': {
           dependencies: {
             '@anthropic-ai/claude-agent-sdk': '0.3.226',
-            'smol-toml': '1.7.1',
           },
         },
-        'node_modules/@anthropic-ai/claude-agent-sdk': { version: '0.3.226' },
-        'node_modules/smol-toml': { version: '1.6.1' },
+        'node_modules/@anthropic-ai/claude-agent-sdk': { version: '0.3.220' },
       },
     }));
     fs.writeFileSync(path.join(fixtureRoot, 'bun.lock'), `{
       "workspaces": { "": { "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "0.3.226",
-        "smol-toml": "1.7.1",
       }, }, },
       "packages": {
         "@anthropic-ai/claude-agent-sdk": ["@anthropic-ai/claude-agent-sdk@0.3.226"],
-        "smol-toml": ["smol-toml@1.7.1"],
       },
     }`);
 
@@ -1269,7 +930,7 @@ test('production artifact entry rejects dependency drift before emitting main.js
 
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Bundle-critical runtime dependency parity failed/);
-    assert.match(result.stderr, /package-lock\.json resolution: smol-toml/);
+    assert.match(result.stderr, /package-lock\.json resolution: @anthropic-ai\/claude-agent-sdk/);
     assert.equal(fs.existsSync(path.join(fixtureRoot, 'main.js')), false);
   } finally {
     fs.rmSync(fixtureRoot, { force: true, recursive: true });
@@ -1289,4 +950,82 @@ test('production bundle policy rejects plugin artifact filename references', () 
     inspectPluginArtifactReferences('writeFile("host-transfer-metadata.json")'),
     [],
   );
+});
+
+test('shared modules do not depend on application or feature orchestration', () => {
+  assert.deepEqual(findResolvedImportViolations(
+    [path.join(sourceRoot, 'shared')],
+    target => isPathWithin(target, appRoot) || isPathWithin(target, featuresRoot),
+  ), []);
+});
+
+test('utility modules are leaves that import only other utilities', () => {
+  const utilsRoot = path.join(sourceRoot, 'utils');
+  assert.deepEqual(findResolvedImportViolations(
+    [utilsRoot],
+    target => !isPathWithin(target, utilsRoot),
+  ), []);
+});
+
+test('runtime source imports are acyclic', () => {
+  const files = listTypeScriptFiles(sourceRoot).filter(file => !file.endsWith('.d.ts'));
+  const graph = new Map(files.map(file => {
+    // Check emitted imports: type dependencies do not form runtime cycles.
+    const emitted = readEmittedSource(file);
+    return [file, listSourceImports(file, emitted)
+      .filter(entry => !entry.dynamic)
+      .map(entry => resolveTypeScriptImport(file, entry.specifier))
+      .filter(target => target && isPathWithin(target, sourceRoot))];
+  }));
+  const visited = new Set();
+  const active = new Set();
+  const stack = [];
+  const cycles = [];
+  function visit(file) {
+    if (active.has(file)) {
+      cycles.push([...stack.slice(stack.indexOf(file)), file]
+        .map(entry => normalizeRepositoryPath(path.relative(sourceRoot, entry))).join(' -> '));
+      return;
+    }
+    if (visited.has(file)) return;
+    visited.add(file);
+    active.add(file);
+    stack.push(file);
+    for (const dependency of graph.get(file) ?? []) visit(dependency);
+    stack.pop();
+    active.delete(file);
+  }
+  for (const file of files) visit(file);
+  assert.deepEqual(cycles, []);
+});
+
+test('Claudian is independent from the standalone collaboration plugin', () => {
+  const sources = listTypeScriptFiles(sourceRoot);
+  const dependencies = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).dependencies;
+  assert.equal(dependencies['@claudian-collab/protocol'], undefined);
+  for (const file of sources) {
+    const source = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(source, /(?:from\s*|import\s*\()['"][^'"]*(?:\/collab(?:\/|['"])|\/agent-runtime(?:\/|['"])|@claudian-collab\/protocol)/, file);
+  }
+});
+
+test('documented and scheduled npm commands exist in the package manifest', () => {
+  const { scripts } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+  const files = [
+    'README.md',
+    'CONTRIBUTING.md',
+    ...fs.readdirSync('.github/workflows')
+      .filter(file => /\.ya?ml$/.test(file))
+      .map(file => path.join('.github/workflows', file)),
+  ];
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const [, command] of source.matchAll(/\bnpm run ([\w:-]+)/g)) {
+      assert.ok(Object.hasOwn(scripts, command), `${file} invokes missing npm script: ${command}`);
+    }
+  }
+});
+
+test('application and core selection consume provider policy rather than chat UI', () => {
+  assert.deepEqual(findMatches([appRoot, path.join(sourceRoot, 'core')], /\.getChatUIConfig\s*\(/), []);
 });

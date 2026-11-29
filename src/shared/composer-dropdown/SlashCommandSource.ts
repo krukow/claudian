@@ -1,10 +1,10 @@
 import { getBuiltInCommandsForDropdown } from '@/core/commands/builtInCommands';
+import { normalizeArgumentHint } from '@/core/commands/slashCommand';
 import type { ProviderCommandDropdownConfig } from '@/core/providers/commands/ProviderCommandCatalog';
 import type { ProviderCommandDiscoverySource } from '@/core/providers/commands/ProviderCommandDiscoveryStore';
-import type { ProviderCommandEntry } from '@/core/providers/commands/ProviderCommandEntry';
+import type { ProviderCommandEntry, ProviderCommandKind } from '@/core/providers/commands/ProviderCommandEntry';
 import type { ProviderId } from '@/core/providers/types';
-import type { SlashCommand } from '@/core/types';
-import { normalizeArgumentHint } from '@/utils/slashCommand';
+import { t } from '@/i18n/i18n';
 
 import type {
   ComposerDropdownItem,
@@ -14,31 +14,87 @@ import type {
   ComposerTriggerMatch,
 } from './types';
 
-type SlashValue =
-  | {
-    readonly command: SlashCommand;
-    readonly kind: 'command';
+type SlashValue = { readonly kind: 'command' | 'retry' };
+
+type SlashCommandDropdownItem = ComposerDropdownValueItem & {
+  readonly aliases?: readonly string[];
+  readonly name: string;
+};
+
+interface RankedCommand {
+  readonly item: SlashCommandDropdownItem;
+  /** Lower ranks list first: exact name, name prefix, name substring, then description-only. */
+  readonly rank: number;
+}
+
+function nameRank(name: string, query: string): number {
+  const key = name.toLocaleLowerCase();
+  if (key === query) return 0;
+  if (key.startsWith(query)) return 1;
+  return key.includes(query) ? 2 : Number.POSITIVE_INFINITY;
+}
+
+/** Maps search-key offsets to enclosing boundaries in the unchanged command name. */
+function originalMatchRange(name: string, key: string, start: number, end: number) {
+  if (key.length === name.length) return { start, end };
+  let originalStart = 0;
+  let originalEnd = name.length;
+  let boundary = 0;
+  for (const character of name) {
+    boundary += character.length;
+    const foldedBoundary = name.slice(0, boundary).toLocaleLowerCase().length;
+    if (foldedBoundary <= start) originalStart = boundary;
+    if (foldedBoundary >= end) {
+      originalEnd = boundary;
+      break;
+    }
   }
-  | { readonly kind: 'retry' };
+  return { start: originalStart, end: originalEnd };
+}
+
+/** Ranks by the best-matching name and marks it; an alias is shown only when it beats the primary name. */
+function rankCommand(item: SlashCommandDropdownItem, query: string): RankedCommand | null {
+  const prefix = item.label.slice(0, item.label.length - item.name.length);
+  const primary = nameRank(item.name, query);
+  const alias = (item.aliases ?? [])
+    .map(name => ({ name, rank: nameRank(name, query) }))
+    .reduce<{ name: string; rank: number } | null>((best, next) => (!best || next.rank < best.rank ? next : best), null);
+  const matchIn = (name: string, offset: number) => {
+    if (!query) return undefined;
+    const key = name.toLocaleLowerCase();
+    const start = key.indexOf(query);
+    const range = originalMatchRange(name, key, start, start + query.length);
+    return { start: offset + range.start, end: offset + range.end };
+  };
+  if (alias && alias.rank < primary) {
+    return {
+      item: { ...item, labelNote: { text: alias.name, match: matchIn(alias.name, 0) } },
+      rank: alias.rank,
+    };
+  }
+  if (Number.isFinite(primary)) {
+    return { item: { ...item, labelMatch: matchIn(item.name, prefix.length) }, rank: primary };
+  }
+  return item.detail?.toLocaleLowerCase().includes(query) ? { item, rank: 3 } : null;
+}
 
 export interface SlashCommandSourceOptions {
   readonly hiddenCommands?: ReadonlySet<string>;
   readonly includeBuiltIns?: boolean;
-  readonly onSelect?: (command: SlashCommand) => void;
   readonly providerConfig?: ProviderCommandDropdownConfig;
   readonly providerDiscovery?: ProviderCommandDiscoverySource<ProviderCommandEntry>;
-  readonly providerId?: ProviderId;
+  readonly providerId?: ProviderId | null;
 }
 
 export class SlashCommandSource implements ComposerDropdownSource {
   readonly id = 'slash-commands';
 
   private discovery: ProviderCommandDiscoverySource<ProviderCommandEntry> | null;
+  private watchController: AbortController | null = null;
   private discoveryUnsubscribe: (() => void) | null = null;
   private hiddenCommands: ReadonlySet<string>;
-  private readonly includeBuiltIns: boolean;
+  private includeBuiltIns: boolean;
   private readonly listeners = new Set<() => void>();
-  private readonly onSelect: ((command: SlashCommand) => void) | undefined;
   private providerConfig: ProviderCommandDropdownConfig | null;
   private providerId: ProviderId | null;
 
@@ -46,13 +102,31 @@ export class SlashCommandSource implements ComposerDropdownSource {
     this.discovery = options.providerDiscovery ?? null;
     this.hiddenCommands = options.hiddenCommands ?? new Set();
     this.includeBuiltIns = options.includeBuiltIns ?? true;
-    this.onSelect = options.onSelect;
     this.providerConfig = options.providerConfig ?? null;
     this.providerId = options.providerId ?? options.providerConfig?.providerId ?? null;
-    this.bindDiscovery();
+    this.#bindDiscovery();
+  }
+
+  onOpen(): void {
+    this.#watchDiscovery();
+    if (this.providerConfig?.refreshOnOpen && this.discovery?.getSnapshot().status !== 'idle') {
+      this.#startDiscovery('retry');
+    }
+  }
+
+  onClose(): void {
+    this.watchController?.abort();
+    this.watchController = null;
+  }
+
+  #watchDiscovery(): void {
+    this.watchController?.abort();
+    this.watchController = new AbortController();
+    this.discovery?.watch?.(this.watchController.signal);
   }
 
   clearProviderCatalog(): void {
+    this.watchController?.abort();
     this.discoveryUnsubscribe?.();
     this.discoveryUnsubscribe = null;
     this.discovery = null;
@@ -61,6 +135,7 @@ export class SlashCommandSource implements ComposerDropdownSource {
   }
 
   destroy(): void {
+    this.onClose();
     this.discoveryUnsubscribe?.();
     this.discoveryUnsubscribe = null;
     this.discovery = null;
@@ -74,25 +149,24 @@ export class SlashCommandSource implements ComposerDropdownSource {
     const snapshot = this.discovery?.getSnapshot();
     let result = snapshot;
     if (snapshot?.status === 'idle') {
-      this.startDiscovery('load');
+      this.#startDiscovery('load');
       result = { status: 'loading' };
     }
     const providerEntries = result?.status === 'ready' ? result.items : [];
     const includeBuiltIns = this.includeBuiltIns
       && match.atInputStart
       && match.trigger === '/';
-    const items = this.buildItems(providerEntries, includeBuiltIns)
-      .filter(item => {
-        const query = match.query.toLocaleLowerCase();
-        return item.label.toLocaleLowerCase().includes(query)
-          || item.detail?.toLocaleLowerCase().includes(query);
-      })
-      .sort((left, right) => left.label.localeCompare(right.label));
+    const query = match.query.toLocaleLowerCase();
+    const items = this.#buildItems(providerEntries, includeBuiltIns)
+      .map(item => rankCommand(item, query))
+      .filter((ranked): ranked is RankedCommand => ranked !== null)
+      .sort((left, right) => left.rank - right.rank || left.item.label.localeCompare(right.item.label))
+      .map(ranked => ranked.item);
 
     if (result && result.status !== 'ready' && result.status !== 'empty') {
       const label = result.status === 'requires-session' || result.status === 'error'
         ? result.message
-        : 'Loading provider commands…';
+        : t('chat.suggestions.providerLoading');
       const statusItems: ComposerDropdownItem[] = [
         ...items,
         {
@@ -104,11 +178,11 @@ export class SlashCommandSource implements ComposerDropdownSource {
       ];
       if (result.status === 'error' && result.retryable) {
         statusItems.push({
-          detail: 'Try provider command discovery again',
+          detail: t('chat.suggestions.providerRetry'),
           icon: 'refresh-cw',
           id: 'provider-retry',
           kind: 'value',
-          label: 'Retry',
+          label: t('common.retry'),
           replacement: '',
           value: { kind: 'retry' } satisfies SlashValue,
         });
@@ -148,14 +222,37 @@ export class SlashCommandSource implements ComposerDropdownSource {
     if (value.kind === 'retry') {
       return {
         kind: 'invoke',
-        onApplied: () => this.startDiscovery('retry'),
+        onApplied: () => this.#startDiscovery('retry'),
       };
     }
     return {
       kind: 'replace',
       text: item.replacement,
-      onApplied: () => this.onSelect?.(value.command),
     };
+  }
+
+  /** Resolves an inserted token such as `/review` with the same precedence the dropdown offers it. */
+  resolveCommandKind(token: string, atInputStart: boolean): ProviderCommandKind | null {
+    const key = token.toLocaleLowerCase();
+    if (this.includeBuiltIns && atInputStart && key.startsWith('/')) {
+      const name = key.slice(1);
+      if (getBuiltInCommandsForDropdown(this.providerId ?? undefined).some(command =>
+        [command.name, ...(command.aliases ?? [])].some(alias => alias.toLocaleLowerCase() === name))) {
+        return 'command';
+      }
+    }
+    const snapshot = this.discovery?.getSnapshot();
+    if (snapshot?.status !== 'ready') return null;
+    const entry = snapshot.items.find(item => !this.hiddenCommands.has(item.name.toLocaleLowerCase())
+      && `${item.insertPrefix}${item.name}`.toLocaleLowerCase() === key);
+    return entry?.kind ?? null;
+  }
+
+  /** Destinations without Claudian built-in commands hide them entirely. */
+  setBuiltInsEnabled(enabled: boolean): void {
+    if (this.includeBuiltIns === enabled) return;
+    this.includeBuiltIns = enabled;
+    this.notify();
   }
 
   setHiddenCommands(commands: ReadonlySet<string>): void {
@@ -171,11 +268,11 @@ export class SlashCommandSource implements ComposerDropdownSource {
     this.providerConfig = config;
     this.providerId = config.providerId;
     this.discovery = discovery;
-    this.bindDiscovery();
+    this.#bindDiscovery();
     this.notify();
   }
 
-  setProviderId(providerId: ProviderId): void {
+  setProviderId(providerId: ProviderId | null): void {
     this.providerId = providerId;
     this.notify();
   }
@@ -185,38 +282,41 @@ export class SlashCommandSource implements ComposerDropdownSource {
     return () => this.listeners.delete(listener);
   }
 
-  private bindDiscovery(): void {
+  #bindDiscovery(): void {
+    if (this.watchController) this.#watchDiscovery();
     this.discoveryUnsubscribe = this.discovery?.subscribe(() => this.notify()) ?? null;
   }
 
-  private startDiscovery(action: 'load' | 'retry'): void {
+  #startDiscovery(action: 'load' | 'retry'): void {
     const discovery = this.discovery;
     if (!discovery) return;
     void Promise.resolve().then(() => discovery[action]()).catch(() => undefined);
   }
 
-  private buildItems(
+  #buildItems(
     providerEntries: readonly ProviderCommandEntry[],
     includeBuiltIns: boolean,
-  ): ComposerDropdownValueItem[] {
-    const items: ComposerDropdownValueItem[] = [];
+  ): SlashCommandDropdownItem[] {
+    const items: SlashCommandDropdownItem[] = [];
     const seen = new Set<string>();
 
     if (includeBuiltIns) {
       for (const command of getBuiltInCommandsForDropdown(this.providerId ?? undefined)) {
         const key = command.name.toLocaleLowerCase();
         if (seen.has(key)) continue;
-        seen.add(key);
-        const slashCommand: SlashCommand = command;
+        for (const name of [command.name, ...(command.aliases ?? [])]) seen.add(name.toLocaleLowerCase());
+        const description = t(command.descriptionKey);
         items.push({
+          aliases: command.aliases,
           detail: command.argumentHint
-            ? `${command.description} · ${normalizeArgumentHint(command.argumentHint)}`
-            : command.description,
+            ? `${description} · ${normalizeArgumentHint(command.argumentHint)}`
+            : description,
           id: command.id,
           kind: 'value',
           label: `/${command.name}`,
+          name: command.name,
           replacement: `/${command.name} `,
-          value: { command: slashCommand, kind: 'command' } satisfies SlashValue,
+          value: { kind: 'command' } satisfies SlashValue,
         });
       }
     }
@@ -225,22 +325,6 @@ export class SlashCommandSource implements ComposerDropdownSource {
       const key = entry.name.toLocaleLowerCase();
       if (seen.has(key) || this.hiddenCommands.has(key)) continue;
       seen.add(key);
-      const command: SlashCommand = {
-        agent: entry.agent,
-        allowedTools: entry.allowedTools,
-        argumentHint: entry.argumentHint,
-        content: entry.content,
-        context: entry.context,
-        description: entry.description,
-        disableModelInvocation: entry.disableModelInvocation,
-        hooks: entry.hooks,
-        id: entry.id,
-        kind: entry.kind,
-        model: entry.model,
-        name: entry.name,
-        source: entry.source,
-        userInvocable: entry.userInvocable,
-      };
       items.push({
         detail: entry.argumentHint
           ? `${entry.description ?? ''} · ${normalizeArgumentHint(entry.argumentHint)}`.trim()
@@ -248,8 +332,9 @@ export class SlashCommandSource implements ComposerDropdownSource {
         id: entry.id,
         kind: 'value',
         label: `${entry.displayPrefix}${entry.name}`,
+        name: entry.name,
         replacement: `${entry.insertPrefix}${entry.name} `,
-        value: { command, kind: 'command' } satisfies SlashValue,
+        value: { kind: 'command' } satisfies SlashValue,
       });
     }
     return items;

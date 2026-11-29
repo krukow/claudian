@@ -19,7 +19,8 @@ export class VaultFileCache {
     if (this.isInitialized) return;
 
     window.setTimeout(() => {
-      this.tryRefreshFiles();
+      if (this.isInitialized) return;
+      this.#tryRefreshFiles();
     }, 0);
   }
 
@@ -29,12 +30,12 @@ export class VaultFileCache {
 
   getFiles(): TFile[] {
     if (this.dirty || !this.isInitialized) {
-      this.tryRefreshFiles();
+      this.#tryRefreshFiles();
     }
     return this.cachedFiles;
   }
 
-  private tryRefreshFiles(): void {
+  #tryRefreshFiles(): void {
     try {
       this.cachedFiles = this.app.vault.getFiles();
       this.dirty = false;
@@ -69,6 +70,7 @@ export class VaultFolderCache {
     if (this.isInitialized) return;
 
     window.setTimeout(() => {
+      if (this.isInitialized) return;
       this.tryRefreshFolders();
     }, 0);
   }

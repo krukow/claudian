@@ -4,15 +4,40 @@
  * maintain competing parsers or depend on internal segment state.
  */
 
-interface FenceState {
-  marker: '`' | '~';
-  length: number;
-  containers: ContainerToken[];
+import { parser } from '@lezer/markdown';
+
+interface ProtectedBlock {
+  end: number;
+  infoStart?: number;
 }
 
-interface FenceRun {
-  run: string;
-  containers: ContainerToken[];
+/** The block parser owns code and reference-definition boundaries, including container endings. */
+function getProtectedBlocks(markdown: string, literalLinks: Array<{ from: number; to: number }>, preserveLiterals: boolean): Map<number, ProtectedBlock> {
+  const blocks = new Map<number, ProtectedBlock>();
+  parser.parse(markdown).iterate({
+    enter(node) {
+      if (node.name === 'Link' || node.name === 'Image') {
+        if (preserveLiterals) {
+          literalLinks.push({ from: node.from, to: node.to });
+        } else {
+          for (const name of ['URL', 'LinkTitle']) {
+            const part = node.node.getChild(name);
+            if (part) literalLinks.push({ from: part.from, to: part.to });
+          }
+        }
+        return false;
+      }
+      if (node.name !== 'FencedCode' && node.name !== 'CodeBlock' && node.name !== 'LinkReference') return;
+      const marker = node.name === 'FencedCode' ? node.node.getChild('CodeMark') : null;
+      const lineStart = markdown.lastIndexOf('\n', node.from) + 1;
+      let end = node.to;
+      if (markdown.startsWith('\r\n', end)) end += 2;
+      else if (markdown[end] === '\n') end += 1;
+      blocks.set(lineStart, { end, infoStart: marker ? marker.to - lineStart : undefined });
+      return false;
+    },
+  });
+  return blocks;
 }
 
 type ContainerToken =
@@ -23,6 +48,12 @@ interface ParagraphContext {
   blockquoteDepth: number;
   listIndents: number[];
   containers: ContainerToken[];
+}
+
+interface InlineScan {
+  codeBlocks: ReadonlyMap<number, ProtectedBlock>;
+  dollarClosers?: Map<number, number[]>;
+  paragraphEnds: Map<string, { start: number; end: number }>;
 }
 
 type ActiveListContext = Pick<ParagraphContext, 'blockquoteDepth' | 'listIndents'>;
@@ -122,77 +153,16 @@ function consumeListContinuation(line: string, indents: number[]): string | null
   return content;
 }
 
-function hasSameParagraphContext(
-  current: ParagraphContext | null,
-  candidate: ParagraphContext,
-): boolean {
-  return current?.blockquoteDepth === candidate.blockquoteDepth
-    && current.listIndents.length === candidate.listIndents.length
-    && current.listIndents.every((indent, index) => indent === candidate.listIndents[index]);
-}
-
-function getFenceRun(line: string): FenceRun | null {
-  const { content, containers } = parseContainerPrefix(line);
-  return getFenceRunFromContent(content, containers);
-}
-
-function getFenceRunFromContent(
-  content: string,
-  containers: ContainerToken[],
-): FenceRun | null {
-  const match = content.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-  const run = match?.[1] ?? null;
-  if (!run || (run[0] === '`' && match?.[2].includes('`'))) {
-    return null;
-  }
-  return { run, containers };
-}
-
-function getContextContainers(context: ParagraphContext): ContainerToken[] {
-  return [
-    ...Array.from(
-      { length: context.blockquoteDepth },
-      (): ContainerToken => ({ type: 'blockquote' }),
-    ),
-    ...context.listIndents.map(
-      (indent): ContainerToken => ({ type: 'list', indent }),
-    ),
-  ];
-}
-
 function startsNonParagraphBlock(content: string): boolean {
   return /^ {0,3}#{1,6}(?:[ \t]+|$)/.test(content)
     || /^ {0,3}(?:=+|-+)[ \t]*$/.test(content)
     || /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$/.test(content);
 }
 
-function startsInterruptingHtmlBlock(content: string): boolean {
+function startsInterruptingHTMLBlock(content: string): boolean {
   return RAW_HTML_TAG_PATTERN.test(content)
     || HTML_BLOCK_TAG_PATTERN.test(content)
     || /^ {0,3}(?:<!--|<\?|<![A-Za-z]|<!\[CDATA\[)/.test(content);
-}
-
-function isClosingFence(line: string, fence: FenceState): boolean {
-  let content = line;
-  for (const container of fence.containers) {
-    if (container.type === 'blockquote') {
-      const quoteMatch = content.match(/^ {0,3}>[ \t]?/);
-      if (!quoteMatch) {
-        return false;
-      }
-      content = content.slice(quoteMatch[0].length);
-    } else {
-      const indentation = content.match(/^ */)?.[0].length ?? 0;
-      if (indentation < container.indent) {
-        return false;
-      }
-      content = content.slice(container.indent);
-    }
-  }
-
-  const match = content.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
-  const run = match?.[1];
-  return !!run && run[0] === fence.marker && run.length >= fence.length;
 }
 
 function readBacktickRun(text: string, index: number): number {
@@ -255,10 +225,8 @@ function appendFenceOpeningSegment(
   segments: MarkdownSegment[],
   line: string,
   lineWithoutNewline: string,
-  fenceRun: FenceRun,
+  infoStart: number,
 ): void {
-  const runStart = lineWithoutNewline.indexOf(fenceRun.run);
-  const infoStart = runStart + fenceRun.run.length;
   segments.push({
     text: line,
     transformable: false,
@@ -338,6 +306,34 @@ function findMatchingDollarRun(
   return null;
 }
 
+/** Index closing runs once, so unmatched currency dollars do not rescan the suffix. */
+function findIndexedDollarEnd(markdown: string, start: number, runLength: number, scan: InlineScan): number | null {
+  if (runLength === 1 && !canOpenInlineMath(markdown, start)) return null;
+  if (!scan.dollarClosers) {
+    scan.dollarClosers = new Map([[1, []], [2, []]]);
+    for (let index = markdown.indexOf('$'); index !== -1;) {
+      if (isBackslashEscaped(markdown, index)) {
+        index = markdown.indexOf('$', index + 1);
+        continue;
+      }
+      const length = readDollarRun(markdown, index);
+      if (length === 2 || length === 1 && canCloseInlineMath(markdown, index)) {
+        scan.dollarClosers.get(length)!.push(index);
+      }
+      index = markdown.indexOf('$', index + length);
+    }
+  }
+  const closers = scan.dollarClosers.get(runLength)!;
+  let low = 0;
+  let high = closers.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (closers[middle] < start + runLength) low = middle + 1;
+    else high = middle;
+  }
+  return low < closers.length ? closers[low] + runLength - 1 : null;
+}
+
 function getParagraphContinuationContent(
   line: string,
   context: ParagraphContext,
@@ -367,7 +363,11 @@ function findInlineBlockEnd(
   markdown: string,
   start: number,
   context: ParagraphContext,
+  scan: InlineScan,
 ): number {
+  const key = context.containers.map(container => container.type === 'blockquote' ? '>' : container.indent).join(',');
+  const cached = scan.paragraphEnds.get(key);
+  if (cached && cached.start <= start && start <= cached.end) return cached.end;
   let lineEnd = markdown.indexOf('\n', start);
   while (lineEnd !== -1) {
     const nextLineStart = lineEnd + 1;
@@ -380,14 +380,16 @@ function findInlineBlockEnd(
     if (
       blockContent === null
       || /^[ \t\r]*$/.test(blockContent)
-      || getFenceRun(nextLine) !== null
+      || scan.codeBlocks.has(nextLineStart)
       || startsNonParagraphBlock(blockContent)
-      || startsInterruptingHtmlBlock(blockContent)
+      || startsInterruptingHTMLBlock(blockContent)
     ) {
+      scan.paragraphEnds.set(key, { start, end: lineEnd });
       return lineEnd;
     }
     lineEnd = nextLineEnd;
   }
+  scan.paragraphEnds.set(key, { start, end: markdown.length });
   return markdown.length;
 }
 
@@ -407,15 +409,21 @@ function findLinkDestinationEnd(line: string, start: number): number | null {
 
   let depth = 0;
   let quote: '"' | "'" | null = null;
+  let inAngleDestination = false;
+  const destinationStart = start + 1 + (line.slice(start + 1).match(/^[ \t]*/)?.[0].length ?? 0);
   for (let index = start; index < line.length; index += 1) {
     const char = line[index];
     if (char === '\\' && line[index + 1]) {
       index += 1;
+    } else if (inAngleDestination) {
+      if (char === '>') inAngleDestination = false;
+    } else if (index === destinationStart && char === '<') {
+      inAngleDestination = true;
     } else if (quote) {
       if (char === quote) {
         quote = null;
       }
-    } else if (char === '"' || char === "'") {
+    } else if ((char === '"' || char === "'") && /\s/.test(line[index - 1] ?? '')) {
       quote = char;
     } else if (char === '(') {
       depth += 1;
@@ -438,7 +446,7 @@ function findAutolinkEnd(line: string, start: number): number | null {
   }
 
   const destination = line.slice(start + 1, end);
-  if (!destination || /[\s<>\\()[\]]/.test(destination)) {
+  if (!destination || /[\s<>]/.test(destination)) {
     return null;
   }
 
@@ -447,12 +455,12 @@ function findAutolinkEnd(line: string, start: number): number | null {
   return uri || email ? end : null;
 }
 
-function isAtHtmlBlockStart(markdown: string, start: number): boolean {
+function isAtHTMLBlockStart(markdown: string, start: number): boolean {
   const lineStart = markdown.lastIndexOf('\n', start - 1) + 1;
   return /^[ \t]*$/.test(parseContainerPrefix(markdown.slice(lineStart, start)).content);
 }
 
-function findHtmlEnd(line: string, start: number): number | null {
+function findHTMLEnd(line: string, start: number): number | null {
   const specialTerminators: Array<[string, string]> = [
     ['<!--', '-->'],
     ['<![CDATA[', ']]>'],
@@ -464,7 +472,7 @@ function findHtmlEnd(line: string, start: number): number | null {
       if (end !== -1) {
         return end + closer.length - 1;
       }
-      return isAtHtmlBlockStart(line, start) ? line.length - 1 : null;
+      return isAtHTMLBlockStart(line, start) ? line.length - 1 : null;
     }
   }
 
@@ -473,7 +481,7 @@ function findHtmlEnd(line: string, start: number): number | null {
     if (end !== -1) {
       return end;
     }
-    return isAtHtmlBlockStart(line, start) ? line.length - 1 : null;
+    return isAtHTMLBlockStart(line, start) ? line.length - 1 : null;
   }
 
   let index = start + 1;
@@ -481,6 +489,10 @@ function findHtmlEnd(line: string, start: number): number | null {
     index += 1;
   }
   if (!/[A-Za-z]/.test(line[index] ?? '')) {
+    return null;
+  }
+  while (/[\w-]/.test(line[index] ?? '')) index += 1;
+  if (!/[\s/>]/.test(line[index] ?? '')) {
     return null;
   }
 
@@ -506,6 +518,8 @@ function splitInlineMarkdown(
   lineStart: number,
   context: ParagraphContext,
   segments: MarkdownSegment[],
+  scan: InlineScan,
+  preserveLiterals: boolean,
 ): InlineContinuation {
   let segmentStart = 0;
   let bracketDepth = 0;
@@ -522,7 +536,7 @@ function splitInlineMarkdown(
         segmentStart = end + 1;
         index = end;
       } else {
-        const inlineBlockEnd = findInlineBlockEnd(markdown, lineStart + index, context);
+        const inlineBlockEnd = findInlineBlockEnd(markdown, lineStart + index, context, scan);
         const sourceEnd = findMatchingBacktickRun(
           markdown,
           lineStart + index,
@@ -542,25 +556,20 @@ function splitInlineMarkdown(
     if (char === '$' && !isBackslashEscaped(line, index)) {
       const runLength = readDollarRun(line, index);
       if (runLength <= 2) {
-        const end = findMatchingDollarRun(line, index, runLength);
-        if (end !== null) {
+        const sourceEnd = findIndexedDollarEnd(markdown, lineStart + index, runLength, scan);
+        if (sourceEnd !== null && sourceEnd < lineStart + line.length) {
+          const end = sourceEnd - lineStart;
           appendSegment(segments, line.slice(segmentStart, index), true);
-          appendSegment(segments, line.slice(index, end + 1), true);
+          appendSegment(segments, line.slice(index, end + 1), !preserveLiterals);
           segmentStart = end + 1;
           index = end;
         } else {
           const mathEnd = runLength === 1
-            ? findInlineBlockEnd(markdown, lineStart + index, context)
+            ? findInlineBlockEnd(markdown, lineStart + index, context, scan)
             : markdown.length;
-          const sourceEnd = findMatchingDollarRun(
-            markdown,
-            lineStart + index,
-            runLength,
-            mathEnd,
-          );
-          if (sourceEnd !== null && sourceEnd >= lineStart + line.length) {
+          if (sourceEnd !== null && sourceEnd - runLength + 1 < mathEnd) {
             appendSegment(segments, line.slice(segmentStart, index), true);
-            appendSegment(segments, line.slice(index), true);
+            appendSegment(segments, line.slice(index), !preserveLiterals);
             return { mathRunLength: runLength };
           }
           index += runLength - 1;
@@ -571,7 +580,7 @@ function splitInlineMarkdown(
       continue;
     }
 
-    const embeddedWikilink = char === '!' && line.startsWith('![[', index);
+    const embeddedWikilink = char === '!' && !isBackslashEscaped(line, index) && line.startsWith('![[', index);
     if (embeddedWikilink || char === '[') {
       const wikilinkStart = embeddedWikilink ? index + 1 : index;
       const wikilinkEnd = findWikilinkEnd(line, wikilinkStart);
@@ -614,7 +623,7 @@ function splitInlineMarkdown(
         continue;
       }
 
-      const sourceHtmlEnd = findHtmlEnd(markdown, lineStart + index);
+      const sourceHtmlEnd = findHTMLEnd(markdown, lineStart + index);
       const htmlEnd = sourceHtmlEnd === null ? null : sourceHtmlEnd - lineStart;
       if (htmlEnd !== null) {
         appendSegment(segments, line.slice(segmentStart, index), true);
@@ -633,9 +642,10 @@ function splitInlineMarkdown(
   return {};
 }
 
-function splitMarkdown(markdown: string): MarkdownSegment[] {
+function splitMarkdown(markdown: string, literalLinks: Array<{ from: number; to: number }>, preserveLiterals: boolean): MarkdownSegment[] {
   const segments: MarkdownSegment[] = [];
-  let fence: FenceState | null = null;
+  const codeBlocks = getProtectedBlocks(markdown, literalLinks, preserveLiterals);
+  const scan: InlineScan = { codeBlocks, paragraphEnds: new Map() };
   let rawHtmlTag: string | null = null;
   let inlineCodeRunLength: number | null = null;
   let inlineHtmlEnd: number | null = null;
@@ -649,6 +659,12 @@ function splitMarkdown(markdown: string): MarkdownSegment[] {
     const lineEnd = newlineIndex === -1 ? markdown.length : newlineIndex + 1;
     const line = markdown.slice(lineStart, lineEnd);
     const lineWithoutNewline = line.replace(/\r?\n$/, '');
+    const codeBlock = codeBlocks.get(lineStart);
+    // HTML continuation guesses cannot absorb blocks recognized by the parser.
+    if (codeBlock) {
+      inlineHtmlEnd = null;
+      rawHtmlTag = null;
+    }
 
     if (inlineCodeRunLength !== null) {
       const codeEnd = findMatchingBacktickRun(line, -inlineCodeRunLength, inlineCodeRunLength);
@@ -663,6 +679,8 @@ function splitMarkdown(markdown: string): MarkdownSegment[] {
           lineStart + codeEnd + 1,
           paragraphContext ?? { blockquoteDepth: 0, listIndents: [], containers: [] },
           segments,
+          scan,
+          preserveLiterals,
         );
         inlineCodeRunLength = continuation.codeRunLength ?? null;
         inlineHtmlEnd = continuation.htmlEnd ?? null;
@@ -675,9 +693,9 @@ function splitMarkdown(markdown: string): MarkdownSegment[] {
     if (inlineMathRunLength !== null) {
       const mathEnd = findMatchingDollarRun(line, -inlineMathRunLength, inlineMathRunLength);
       if (mathEnd === null) {
-        appendSegment(segments, line, true);
+        appendSegment(segments, line, !preserveLiterals);
       } else {
-        appendSegment(segments, line.slice(0, mathEnd + 1), true);
+        appendSegment(segments, line.slice(0, mathEnd + 1), !preserveLiterals);
         const remainder = line.slice(mathEnd + 1);
         const continuation = splitInlineMarkdown(
           markdown,
@@ -685,6 +703,8 @@ function splitMarkdown(markdown: string): MarkdownSegment[] {
           lineStart + mathEnd + 1,
           paragraphContext ?? { blockquoteDepth: 0, listIndents: [], containers: [] },
           segments,
+          scan,
+          preserveLiterals,
         );
         inlineCodeRunLength = continuation.codeRunLength ?? null;
         inlineHtmlEnd = continuation.htmlEnd ?? null;
@@ -707,20 +727,12 @@ function splitMarkdown(markdown: string): MarkdownSegment[] {
           lineStart + localEnd + 1,
           paragraphContext ?? { blockquoteDepth: 0, listIndents: [], containers: [] },
           segments,
+          scan,
+          preserveLiterals,
         );
         inlineCodeRunLength = continuation.codeRunLength ?? null;
         inlineHtmlEnd = continuation.htmlEnd ?? null;
         inlineMathRunLength = continuation.mathRunLength ?? null;
-      }
-      lineStart = lineEnd;
-      continue;
-    }
-
-    if (fence) {
-      appendSegment(segments, line, false);
-      if (isClosingFence(lineWithoutNewline, fence)) {
-        fence = null;
-        sealLastSegment(segments);
       }
       lineStart = lineEnd;
       continue;
@@ -785,39 +797,16 @@ function splitMarkdown(markdown: string): MarkdownSegment[] {
       continue;
     }
 
-    const contextualFenceRun = listIndents.length > 0 && listPrefix.indents.length === 0
-      ? getFenceRunFromContent(blockContent, getContextContainers(currentContext))
-      : null;
-    const fenceRun = contextualFenceRun ?? getFenceRun(lineWithoutNewline);
-    if (fenceRun) {
+    if (codeBlock) {
       paragraphContext = null;
-      appendFenceOpeningSegment(segments, line, lineWithoutNewline, fenceRun);
-      fence = {
-        marker: fenceRun.run[0] as '`' | '~',
-        length: fenceRun.run.length,
-        containers: fenceRun.containers,
-      };
-      lineStart = lineEnd;
-      continue;
-    }
-
-    if (/^(?: {4}|\t)/.test(blockContent)) {
-      if (hasSameParagraphContext(paragraphContext, currentContext)) {
-        const continuation = splitInlineMarkdown(
-          markdown,
-          line,
-          lineStart,
-          currentContext,
-          segments,
-        );
-        inlineCodeRunLength = continuation.codeRunLength ?? null;
-        inlineHtmlEnd = continuation.htmlEnd ?? null;
-        inlineMathRunLength = continuation.mathRunLength ?? null;
-      } else {
+      if (codeBlock.infoStart === undefined) {
         appendSegment(segments, line, false);
-        sealLastSegment(segments);
+      } else {
+        appendFenceOpeningSegment(segments, line, lineWithoutNewline, codeBlock.infoStart);
       }
-      lineStart = lineEnd;
+      appendSegment(segments, markdown.slice(lineEnd, codeBlock.end), false);
+      sealLastSegment(segments);
+      lineStart = codeBlock.end;
       continue;
     }
 
@@ -841,12 +830,14 @@ function splitMarkdown(markdown: string): MarkdownSegment[] {
       lineStart,
       currentContext,
       segments,
+      scan,
+      preserveLiterals,
     );
     inlineCodeRunLength = continuation.codeRunLength ?? null;
     inlineHtmlEnd = continuation.htmlEnd ?? null;
     inlineMathRunLength = continuation.mathRunLength ?? null;
     paragraphContext = startsNonParagraphBlock(blockContent)
-      || startsInterruptingHtmlBlock(blockContent)
+      || startsInterruptingHTMLBlock(blockContent)
       ? null
       : currentContext;
     lineStart = lineEnd;
@@ -856,6 +847,8 @@ function splitMarkdown(markdown: string): MarkdownSegment[] {
 }
 
 interface MarkdownTransforms {
+  /** Keep recognized math and complete links literal while transforming surrounding prose. */
+  preserveLiterals?: boolean;
   fence?: (opener: string, fence: MarkdownFenceOpening) => string;
   text?: (text: string) => string;
   rawHtml?: (text: string) => string;
@@ -867,19 +860,37 @@ export function transformMarkdownSegments(
   markdown: string,
   transforms: MarkdownTransforms,
 ): string {
-  return splitMarkdown(markdown)
+  const literalLinks: Array<{ from: number; to: number }> = [];
+  let offset = 0;
+  let nextLink = 0;
+  return splitMarkdown(markdown, literalLinks, transforms.preserveLiterals === true)
     .map(segment => {
-      if (segment.fence) {
-        return transforms.fence?.(segment.text, segment.fence) ?? segment.text;
-      }
-      if (segment.wikilink) {
-        return transforms.wikilink?.(segment.text, segment.wikilink) ?? segment.text;
-      }
-      if (segment.rawHtml) {
-        return transforms.rawHtml?.(segment.text) ?? segment.text;
-      }
-      if (segment.transformable) {
-        return transforms.text?.(segment.text) ?? segment.text;
+      const start = offset;
+      offset += segment.text.length;
+      const { fence, wikilink, rawHtml, transformable } = segment;
+      const transform = fence
+        ? (text: string) => transforms.fence?.(text, fence) ?? text
+        : wikilink
+          ? (text: string) => transforms.wikilink?.(text, wikilink) ?? text
+          : rawHtml ? transforms.rawHtml : transformable ? transforms.text : undefined;
+      if (transform) {
+        if (literalLinks.length === 0) return transform(segment.text);
+        while (nextLink < literalLinks.length && literalLinks[nextLink].to <= start) nextLink++;
+        let cursor = start;
+        const parts: string[] = [];
+        while (nextLink < literalLinks.length && literalLinks[nextLink].from < offset) {
+          const link = literalLinks[nextLink];
+          const before = markdown.slice(cursor, Math.max(cursor, link.from));
+          parts.push(transform(before));
+          const end = Math.min(offset, link.to);
+          parts.push(markdown.slice(Math.max(cursor, link.from), end));
+          cursor = end;
+          if (link.to > offset) break;
+          nextLink++;
+        }
+        const tail = markdown.slice(cursor, offset);
+        parts.push(transform(tail));
+        return parts.join('');
       }
       return segment.text;
     })

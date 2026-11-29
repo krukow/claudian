@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { getEnhancedPath } from '../../../utils/env';
+import { getEnhancedPath } from '@/core/process/env';
+
 import { toAbsoluteCopilotPath } from './CopilotAbsolutePath';
 import {
   canonicalizeCopilotHostPath,
@@ -55,6 +56,9 @@ const FORWARDED_ENVIRONMENT_KEYS: readonly string[] = [
   'USERPROFILE',
   'WINDIR',
 ];
+
+// Secret Service uses the session bus; browser launchers use Wayland or the authenticated X display.
+const LINUX_DESKTOP_SESSION_KEYS = ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'DISPLAY', 'XAUTHORITY'];
 
 /**
  * The forwarded keys under one spelling, so the host base is read without regard to case.
@@ -266,6 +270,12 @@ export function buildCopilotRuntimeEnvironment(
     const value = forwarded.get(key);
     if (value) {
       environment[key] = value;
+    }
+  }
+  if (process.platform === 'linux') {
+    for (const key of LINUX_DESKTOP_SESSION_KEYS) {
+      const value = source[key];
+      if (value) environment[key] = value;
     }
   }
 

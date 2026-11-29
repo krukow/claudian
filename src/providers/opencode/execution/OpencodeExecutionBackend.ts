@@ -3,28 +3,28 @@ import type {
   ProviderExecutionSession,
   ProviderSessionConfig,
 } from '@/core/execution';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 
-import type { OpencodeCommandCatalog } from '../commands/OpencodeCommandCatalog';
+import type { OpencodeServerService } from '../http/OpencodeServerService';
 import {
-  type OpencodeAcpSessionKernelFactory,
   OpencodeExecutionSession,
+  type OpencodeSessionKernelFactory,
 } from './OpencodeExecutionSession';
 
 export interface OpencodeExecutionBackendOptions {
-  readonly commandCatalog?: Pick<OpencodeCommandCatalog, 'setCommandSnapshot'>;
-  readonly createKernel?: OpencodeAcpSessionKernelFactory;
+  readonly serverService: OpencodeServerService;
+  readonly createKernel?: OpencodeSessionKernelFactory;
 }
 
 export class OpencodeExecutionBackend implements ProviderExecutionBackend {
   readonly providerId = 'opencode' as const;
 
   constructor(
-    private readonly plugin: ProviderHost,
-    private readonly options: OpencodeExecutionBackendOptions = {},
+    private readonly host: ProviderRuntimeHost,
+    private readonly options: OpencodeExecutionBackendOptions,
   ) {}
 
   createSession(config: ProviderSessionConfig): ProviderExecutionSession {
-    return new OpencodeExecutionSession(this.plugin, config, this.options);
+    return new OpencodeExecutionSession(this.host, config, this.options);
   }
 }

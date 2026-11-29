@@ -1,20 +1,26 @@
+// @test-ci {"native":true,"inputs":["tests/fixtures/copilot/protocol4-cli.js"]}
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+
+import { createHarness, createSubmission } from '@test/helpers/ChatExecutionHarness';
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
 
 import type {
   ProviderExecutionEvent,
   ProviderInteractionPort,
 } from '@/core/execution';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
 import { CopilotExecutionBackend } from '@/providers/copilot/execution/CopilotExecutionBackend';
-import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
+import { CopilotCLIResolver } from '@/providers/copilot/runtime/CopilotCLIResolver';
 import type {
   CopilotSdkClient,
   CopilotSdkClientOptions,
-  CopilotSdkRuntime,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+  CopilotSDKRuntime,
+} from '@/providers/copilot/sdk/CopilotSDKPort';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
+
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../../../unit/providers/copilot/sdk/FakeCopilotSDKRuntime';
 
 /**
  * A `COPILOT_HOME` the Copilot CLI has already been signed in to, which opts this in.
@@ -44,9 +50,101 @@ const signedInHome = process.env.CLAUDIAN_COPILOT_KEYCHAIN_SMOKE_HOME?.trim();
  */
 const describeWhenSignedIn = signedInHome ? describe : describe.skip;
 
-describeWhenSignedIn('Copilot turn against the installed CLI', () => {
-  jest.setTimeout(300_000);
+it('keeps refused chat input undelivered and prevents a settings transition from passing a failed release', async () => {
+  const { host, settings, vault } = await createProviderHostFixture({
+    overrides: { getResolvedProviderCliPath: async () => '/fixture/copilot' },
+  });
+  updateCopilotProviderSettings(settings, {
+    discoveredModels: [{ displayName: 'Fixture', rawId: 'fixture', reasoningEfforts: [], supportsReasoning: false, supportsVision: false }],
+    enabled: true, visibleModels: ['fixture'],
+  });
+  const stopping = createDeferred();
+  const release = createDeferred();
+  const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
+    onSessionCreated: session => {
+      session.sendBehavior = async () => { throw new Error('read ECONNRESET'); };
+    },
+    stopBehavior: async () => {
+      stopping.resolve();
+      await release.promise;
+      throw new Error('Fixture cleanup failed.');
+    },
+  }));
+  const harness = createHarness({
+    workingDirectory: vault.root, resolveBackend: () => new CopilotExecutionBackend(host.getRuntimeHost('copilot'), { runtime }),
+  });
+  try {
+    await harness.coordinator.bindConversation({ conversationId: 'receiving-chat', providerId: 'copilot' });
+    const result = harness.coordinator.execute(createSubmission({
+      configuration: { model: 'copilot/fixture', systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' } },
+    }));
+    await stopping.promise;
+    harness.coordinator.cancel();
+    const commit = vi.fn(async () => {});
+    const transition = harness.registry.runTransition(['copilot'], commit);
+    await new Promise(resolve => setImmediate(resolve));
+    release.resolve();
+    await expect(transition).rejects.toThrow('Fixture cleanup failed.');
+    expect(commit).not.toHaveBeenCalled();
+    expect((await result).accepted).toBe(false);
+    expect(harness.repository.recordConversationActivity).not.toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await harness.coordinator.dispose();
+    await harness.registry.dispose();
+  }
+});
 
+it.each([
+  ['completion RPC', undefined],
+  ['event fallback', 'fixture-message'],
+] as const)('reports one admission and original input through %s and observes graceful shutdown failure', async (prompt, nativeUserMessageId) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'copilot-turn-fixture-'));
+  try {
+    for (const key of ['HOME', 'LOCALAPPDATA', 'XDG_STATE_HOME']) vi.stubEnv(key, home);
+    const { host, settings, vault } = await createProviderHostFixture({
+      overrides: { getResolvedProviderCliPath: async () => path.resolve(__dirname, '../../../fixtures/copilot/protocol4-cli.js') },
+    });
+    updateCopilotProviderSettings(settings, {
+      discoveredModels: [{ displayName: 'Fixture', rawId: 'fixture', reasoningEfforts: [], supportsReasoning: false, supportsVision: false }],
+      enabled: true, visibleModels: ['fixture'],
+    });
+    const questions: unknown[] = [];
+    const session = new CopilotExecutionBackend(host.getRuntimeHost('copilot')).createSession({
+      lifecycle: 'ephemeral', nativePersistence: 'disabled-if-supported', workingDirectory: vault.root,
+      interactionPort: {
+        ...refusingInteractionPort(),
+        askUserQuestion: async request => {
+          questions.push(request.input);
+          return { interactionId: request.interactionId, answers: { 'Continue the fixture turn?': 'yes' } };
+        },
+      },
+    });
+    try {
+      const events: ProviderExecutionEvent[] = [];
+      const run = session.execute({
+        inputId: 'original',
+        input: [{ type: 'text', text: prompt }],
+        configuration: { model: 'copilot/fixture', systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' } },
+        signal: new AbortController().signal, toolPolicy: { kind: 'passive' },
+      });
+      for await (const event of run.events) events.push(event);
+      expect(questions).toMatchObject([{ questions: [{ question: 'Continue the fixture turn?' }] }]);
+      expect(events.filter(event => event.type === 'turn_started').map(event => [event.accepted, event.nativeUserMessageId]))
+        .toEqual([[true, nativeUserMessageId]]);
+      expect(events.filter(event => event.type === 'user_message_started').map(event => [event.inputId, event.content, event.nativeUserMessageId]))
+        .toEqual([['original', prompt, nativeUserMessageId]]);
+      expect(events.at(-1)).toMatchObject({ type: 'turn_completed', reason: 'completed' });
+    } finally {
+      await expect(session.dispose()).rejects.toThrow('Unhandled method runtime.shutdown');
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(home, { force: true, recursive: true });
+  }
+});
+
+describeWhenSignedIn('Copilot turn against the installed CLI', () => {
   let vaultPath = '';
 
   beforeAll(() => {
@@ -65,7 +163,7 @@ describeWhenSignedIn('Copilot turn against the installed CLI', () => {
   });
 
   it('streams an answer and releases the runtime', async () => {
-    const cliPath = new CopilotCliResolver().resolve(undefined, '', '');
+    const cliPath = new CopilotCLIResolver().resolve(undefined, '', '');
     if (!cliPath) {
       throw new Error(
         'No `copilot` CLI was found on this host, so there is no runtime to send a turn to.',
@@ -73,15 +171,19 @@ describeWhenSignedIn('Copilot turn against the installed CLI', () => {
     }
 
     const model = await discoverSmokeModel(cliPath);
-    const backend = new CopilotExecutionBackend(
-      createHost(vaultPath, model),
-      { runtime: runtimeWithSignedInHome() },
-    );
+    const { host, settings } = await createProviderHostFixture({
+      overrides: { workingDirectory: vaultPath, getResolvedProviderCliPath: async () => cliPath },
+    });
+    updateCopilotProviderSettings(settings, {
+      discoveredModels: [{ displayName: model, rawId: model, reasoningEfforts: [], supportsReasoning: false, supportsVision: false }],
+      enabled: true, visibleModels: [model],
+    });
+    const backend = new CopilotExecutionBackend(host.getRuntimeHost('copilot'), { runtime: runtimeWithSignedInHome() });
     const session = backend.createSession({
       interactionPort: refusingInteractionPort(),
       lifecycle: 'ephemeral',
       nativePersistence: 'disabled-if-supported',
-      vaultWorkingDirectory: vaultPath,
+      workingDirectory: vaultPath,
     });
 
     try {
@@ -92,6 +194,7 @@ describeWhenSignedIn('Copilot turn against the installed CLI', () => {
           systemInstructions: {
             instructions: 'Answer with one word and call no tools.',
             kind: 'explicit',
+            purpose: 'inline-edit',
           },
         },
         input: [{ text: 'Reply with the single word READY.', type: 'text' }],
@@ -114,11 +217,11 @@ describeWhenSignedIn('Copilot turn against the installed CLI', () => {
     } finally {
       await session.dispose();
     }
-  });
+  }, 300_000);
 });
 
 async function discoverSmokeModel(cliPath: string): Promise<string> {
-  const client = await copilotSdkRuntime.createClient({
+  const client = await copilotSDKRuntime.createClient({
     baseDirectory: signedInHome as string,
     cliPath,
     environment: { COPILOT_HOME: signedInHome as string, PATH: process.env.PATH ?? '' },
@@ -143,10 +246,10 @@ async function discoverSmokeModel(cliPath: string): Promise<string> {
 }
 
 /** The shipped runtime, with the CLI pointed at the home the operator signed in to. */
-function runtimeWithSignedInHome(): CopilotSdkRuntime {
+function runtimeWithSignedInHome(): CopilotSDKRuntime {
   return {
     createClient: (options: CopilotSdkClientOptions): Promise<CopilotSdkClient> => (
-      copilotSdkRuntime.createClient({
+      copilotSDKRuntime.createClient({
         ...options,
         baseDirectory: signedInHome as string,
         environment: { ...options.environment, COPILOT_HOME: signedInHome as string },
@@ -155,40 +258,13 @@ function runtimeWithSignedInHome(): CopilotSdkRuntime {
   };
 }
 
-function createHost(vaultWorkingDirectory: string, model: string): ProviderHost {
-  const settings: Record<string, unknown> = {};
-  updateCopilotProviderSettings(settings, {
-    discoveredModels: [{
-      displayName: model,
-      rawId: model,
-      reasoningEfforts: [],
-      supportsReasoning: false,
-      supportsVision: false,
-    }],
-    enabled: true,
-    visibleModels: [model],
-  });
-
-  return {
-    app: { vault: { adapter: { basePath: vaultWorkingDirectory } } },
-    getResolvedProviderCliPath: async () => (
-      new CopilotCliResolver().resolve(undefined, '', '')
-    ),
-    settings,
-  } as unknown as ProviderHost;
-}
-
 /** A passive turn asks for nothing, so every interaction that arrives is refused. */
 function refusingInteractionPort(): ProviderInteractionPort {
   return {
     askUserQuestion: async request => ({ answers: {}, interactionId: request.interactionId }),
     dismissInteraction: () => {},
     requestApproval: async request => ({
-      decision: 'deny',
-      interactionId: request.interactionId,
-    }),
-    requestPlanDecision: async request => ({
-      decision: null,
+      value: 'reject',
       interactionId: request.interactionId,
     }),
   };

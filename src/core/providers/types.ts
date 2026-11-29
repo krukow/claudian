@@ -1,25 +1,23 @@
-import type { CursorContext } from '../../utils/editor';
-import type { SharedAppStorage } from '../bootstrap/storage';
+import type { ExecutionTarget } from '@/core/process/execution-target/types';
+
 import type {
   ProviderExecutionBackend,
   ProviderExecutionTransitionScope,
 } from '../execution';
-import type { VaultFileAdapter } from '../storage/VaultFileAdapter';
 import type {
-  AgentDefinition,
-  AuxiliaryContinuityReset,
+  AskUserAnswers,
   Conversation,
-  InstructionRefineResult,
-  PluginInfo,
   SessionMetadata,
   SlashCommand,
   SubagentInfo,
+  SubagentProgress,
   ToolCallInfo,
+  ToolProviderPayload,
 } from '../types';
 import type { ProviderId } from '../types/provider';
 import type { ProviderCommandCatalog } from './commands/ProviderCommandCatalog';
 import type { ProviderCommandDiscoveryResult } from './commands/ProviderCommandDiscoveryResult';
-import type { ProviderVaultEntryRepository } from './commands/ProviderVaultEntryRepository';
+import type { ProviderModelCatalog } from './models/ProviderModelCatalog';
 import type { ProviderHost } from './ProviderHost';
 
 export type { ProviderId } from '../types/provider';
@@ -27,17 +25,27 @@ export type { ProviderId } from '../types/provider';
 export interface ProviderCapabilities {
   providerId: ProviderId;
   supportsNativeHistory: boolean;
-  supportsPlanMode: boolean;
+  /** Tab presence may start a shared runtime without creating a session, thread, or turn. */
+  startsSharedRuntimeOnTabPresence?: boolean;
+  /** Can execute without saving native conversation history, including clarification turns. */
+  supportsEphemeralSessions: boolean;
   supportsRewind: boolean;
   supportsFork: boolean;
+  supportsConversationBranches?: boolean;
+  /** Whether forked children can be non-persistent; defaults to supportsEphemeralSessions. */
+  supportsEphemeralFork?: boolean;
+  /** Whether a checkpoint fork may start while the source runs a turn; defaults to true. */
+  supportsForkDuringTurn?: boolean;
   supportsProviderCommands: boolean;
-  /** Whether command discovery uses the shared UI deadline or provider-owned bounds. */
-  commandDiscoveryDeadline?: 'shared' | 'provider-owned';
+  /** Exposes Claudian's outbound session tools, including reading a mentioned session. */
+  supportsSessionTools?: boolean;
   supportsImageAttachments: boolean;
-  supportsInstructionMode: boolean;
   supportsTurnSteer?: boolean;
-  reasoningControl: 'effort' | 'token-budget' | 'none';
-  planPathPrefix?: string;
+  supportsFastMode?: boolean;
+  supportsAutoReviewOverride?: boolean;
+  /** Can report authoritative main-agent output tokens and elapsed turn time. */
+  supportsResponseThroughput?: boolean;
+  reasoningControl: 'effort' | 'none';
 }
 
 export const DEFAULT_CHAT_PROVIDER_ID = 'claude' as const satisfies ProviderId;
@@ -50,6 +58,13 @@ export const DEFAULT_CHAT_PROVIDER_ID = 'claude' as const satisfies ProviderId;
  * Provider-owned workspace services (CLI resolution, commands, agents,
  * settings tabs) live behind `src/providers/<id>/app/`.
  */
+/** Native reply content is provider-owned; chat routes it as ordinary user input. */
+export interface ProviderQuestionReply {
+  content: string;
+  /** Empty when the reply is presented only in its question renderer. */
+  displayContent: string;
+}
+
 export interface ProviderRegistration {
   displayName: string;
   blankTabOrder: number;
@@ -57,14 +72,19 @@ export interface ProviderRegistration {
   setEnabled?: (settings: Record<string, unknown>, enabled: boolean) => void;
   capabilities: ProviderCapabilities;
   environmentKeyPatterns?: RegExp[];
+  modelPolicy: ProviderModelPolicy;
   chatUIConfig: ProviderChatUIConfig;
   settingsReconciler: ProviderSettingsReconciler;
+  /** Project the host Vault root for generated runtime context; omitted means identity.
+   * Resolve with the same target/settings as launch. Do not start a session or rewrite prompts.
+   */
+  resolveExecutionWorkingDirectory?: (plugin: ProviderHost, hostWorkingDirectory: string) => string | Promise<string>;
   createExecutionBackend: (plugin: ProviderHost) => ProviderExecutionBackend;
   createSubagentHistoryService?: (plugin: ProviderHost) => ProviderSubagentHistoryService;
-  resolveTitleGenerationModel?: (plugin: ProviderHost) => string | undefined;
   historyService: ProviderConversationHistoryService;
   taskResultInterpreter: ProviderTaskResultInterpreter;
   subagentAdapter?: ProviderSubagentAdapter;
+  formatQuestionReply?: (tool: ToolCallInfo, answers: AskUserAnswers) => ProviderQuestionReply | null;
 }
 
 export interface ProviderModule extends ProviderRegistration {
@@ -74,43 +94,38 @@ export interface ProviderModule extends ProviderRegistration {
 }
 
 export interface ProviderSettingsStorageAdapter {
+  /** Whether selected models need native effort metadata discovery during startup. */
+  needsReasoningMetadata?(settings: Record<string, unknown>): boolean;
   hostScopedFields?: string[];
-  legacyTopLevelFields?: string[];
-  runtimeOnlyFields?: string[];
+  /** Provider-owned durable projection; full discovery catalogs remain runtime-only. */
+  projectPersistedConfig?(settings: Record<string, unknown>): Record<string, unknown>;
   normalizeStored(
     target: Record<string, unknown>,
     stored: Record<string, unknown>,
   ): boolean;
 }
 
-export type ProviderEnvironmentSessionPolicy = 'invalidate' | 'reload';
+/** A changed runtime fingerprint restarts the provider runtime; conversation bindings never change. */
+export interface ProviderEnvironmentReconciliation {
+  changed: boolean;
+}
+
+export interface ProviderSettingsReconciliationContext {
+  /** Host workspace used by the provider's launch and native history. */
+  vaultPath?: string | null;
+}
 
 export interface ProviderSettingsReconciler {
-  /** Defaults to `invalidate` for backward compatibility. */
-  environmentSessionPolicy?: ProviderEnvironmentSessionPolicy;
-
   handleEnvironmentChange?(settings: Record<string, unknown>): boolean;
 
-  invalidateConversationSessions(conversations: Conversation[]): Conversation[];
+  reconcileModelWithEnvironment(settings: Record<string, unknown>, context?: ProviderSettingsReconciliationContext): ProviderEnvironmentReconciliation;
 
-  reconcileModelWithEnvironment(
-    settings: Record<string, unknown>,
-    conversations: Conversation[],
-  ): { changed: boolean; invalidatedConversations: Conversation[] };
-
-  normalizeModelVariantSettings(settings: Record<string, unknown>): boolean;
+  normalizeModelVariantSettings?(settings: Record<string, unknown>, context?: ProviderSettingsReconciliationContext): boolean;
 }
 
 // ---------------------------------------------------------------------------
 // App-level service interfaces
 // ---------------------------------------------------------------------------
-
-/** Tab manager state persisted across restarts. */
-export interface AppTabManagerState {
-  openTabs: Array<{ tabId: string; conversationId: string | null; draftModel?: string }>;
-  activeTabId: string | null;
-  expandedTitleTabIds?: string[];
-}
 
 /** Provider-neutral session metadata storage. */
 export interface SessionMetadataListOptions {
@@ -128,66 +143,6 @@ export interface SessionMetadataScanResult {
 }
 
 // ---------------------------------------------------------------------------
-// Provider-owned workspace sub-interfaces
-//
-// These remain here as standalone types so app-level settings/chat code can
-// depend on stable provider workspace contracts without importing concrete
-// provider implementations. They are NOT part of the shared bootstrap storage
-// contract (`SharedAppStorage`).
-// ---------------------------------------------------------------------------
-
-export interface AppCommandStorage {
-  save(command: SlashCommand): Promise<void>;
-  delete(name: string): Promise<void>;
-}
-
-export interface AppSkillStorage {
-  save(skill: SlashCommand): Promise<void>;
-  delete(name: string): Promise<void>;
-}
-
-export interface AppAgentStorage {
-  load(agent: AgentDefinition): Promise<AgentDefinition | null>;
-  save(agent: AgentDefinition): Promise<void>;
-  delete(agent: AgentDefinition): Promise<void>;
-}
-
-export type AgentMentionSource = AgentDefinition['source'];
-
-export interface AgentMentionProvider {
-  ensureLoaded?(): Promise<void>;
-  isLoaded?(): boolean;
-  searchAgents(query: string): Array<{
-    id: string;
-    name: string;
-    description?: string;
-    source: AgentMentionSource;
-  }>;
-}
-
-/** Provider plugin manager interface consumed by the app layer. */
-export interface AppPluginManager {
-  loadPlugins(): Promise<void>;
-  getPlugins(): PluginInfo[];
-  hasPlugins(): boolean;
-  hasEnabledPlugins(): boolean;
-  getEnabledCount(): number;
-  getPluginsKey(): string;
-  togglePlugin(pluginId: string): Promise<void>;
-  enablePlugin(pluginId: string): Promise<void>;
-  disablePlugin(pluginId: string): Promise<void>;
-}
-
-/** Provider agent manager interface consumed by the app layer. */
-export interface AppAgentManager extends AgentMentionProvider {
-  loadAgents(): Promise<void>;
-  getAvailableAgents(): AgentDefinition[];
-  getAgentById(id: string): AgentDefinition | undefined;
-  searchAgents(query: string): AgentDefinition[];
-  setBuiltinAgentNames(names: string[]): void;
-}
-
-// ---------------------------------------------------------------------------
 // Provider-owned chat UI configuration
 // ---------------------------------------------------------------------------
 
@@ -200,6 +155,10 @@ export interface ProviderUIOption {
   group?: string;
   /** Per-option icon override (e.g. when mixing providers in a single dropdown). */
   providerIcon?: ProviderIconSvg;
+  /** Owning provider when several providers share one dropdown, so the option can carry its brand. */
+  providerId?: ProviderId;
+  /** The owning provider's display name when several providers share one dropdown. */
+  providerLabel?: string;
 }
 
 export interface ProviderPathIconSvg {
@@ -216,10 +175,17 @@ export interface ProviderSvgPathChild {
 export interface ProviderSvgGroupChild {
   tag: 'g';
   attributes: Record<string, string>;
-  children: ProviderSvgPathChild[];
+  children: ProviderSvgChild[];
 }
 
-export type ProviderSvgChild = ProviderSvgGroupChild | ProviderSvgPathChild;
+/** Shapes and paint servers for full-colour marks; renderers scope their ids to each rendered copy. */
+export interface ProviderSvgElementChild {
+  tag: 'defs' | 'ellipse' | 'feGaussianBlur' | 'filter' | 'mask';
+  attributes: Record<string, string>;
+  children?: ProviderSvgChild[];
+}
+
+export type ProviderSvgChild = ProviderSvgElementChild | ProviderSvgGroupChild | ProviderSvgPathChild;
 
 export interface ProviderCompositeIconSvg {
   kind: 'composite';
@@ -230,42 +196,59 @@ export interface ProviderCompositeIconSvg {
 /** SVG icon descriptor for provider branding in selectors and headers. */
 export type ProviderIconSvg = ProviderPathIconSvg | ProviderCompositeIconSvg;
 
-/** Extended option with token count for budget-based reasoning controls. */
-export interface ProviderReasoningOption extends ProviderUIOption {
-  tokens?: number;
+/** Permission-mode values a provider accepts in the shared `permissionMode` setting. */
+export interface ProviderPermissionModePolicy {
+  readonly values: readonly string[];
+  /** Fail-closed value for unknown stored values. */
+  readonly fallbackValue: string;
+  /** Initial choice when no permission has been selected for this provider. */
+  readonly defaultValue: string;
 }
 
-/** Compact permission-mode toggle descriptor for providers that expose the current toolbar control. */
-export interface ProviderPermissionModeToggleConfig {
-  inactiveValue: string;
-  inactiveLabel: string;
-  activeValue: string;
-  activeLabel: string;
-  planValue?: string;
-  planLabel?: string;
+/** One toolbar permission-mode choice, in menu order. */
+export interface ProviderPermissionModeOption extends ProviderUIOption {
+  /** Skips approval prompts; the toolbar marks it as a warning while selected. */
+  bypassesApprovals?: boolean;
 }
 
-/** Compact service-tier toggle descriptor for providers that expose a fast/standard toolbar control. */
-export interface ProviderServiceTierToggleConfig {
-  inactiveValue: string;
-  inactiveLabel: string;
-  activeValue: string;
-  activeLabel: string;
-  /** Whether the provider will use the active tier for the next request. */
-  isActive: boolean;
-  description?: string;
+/** One accelerated service-tier choice offered beyond Standard. */
+export interface ProviderServiceTierOption extends ProviderUIOption {
+  /** 1-based acceleration rank in menu order (1 for Fast / first tier, 2 for the next, etc.). */
+  readonly level: number;
+  /** Whether this tier is the provider's Fast tier (targeted by `/fast` and binary Fast switch). */
+  readonly isFast?: boolean;
 }
 
-export interface ProviderModeSelectorConfig {
-  activeValue?: string;
-  label: string;
-  options: ProviderUIOption[];
-  value: string;
-}
+/** Resolved active service-tier state: either Standard (unaccelerated) or an accelerated tier. */
+export type ProviderServiceTierSelection =
+  | { readonly kind: 'standard'; readonly option: ProviderUIOption }
+  | { readonly kind: 'accelerated'; readonly option: ProviderServiceTierOption };
 
-/** Synchronous UI projection owned by the provider and backed by provider-owned metadata. */
-export interface ProviderChatUIConfig {
-  /** Model options for the selector dropdown. Provider extracts what it needs from the settings bag. */
+/** Provider-reported service-tier choices and the resolved selection. */
+export type ProviderServiceTierPolicy =
+  | {
+    /** Fast is the only accelerated tier: binary Fast switch and bidirectional `/fast` toggle. */
+    readonly kind: 'fast-switch';
+    readonly standard: ProviderUIOption;
+    readonly fast: ProviderServiceTierOption;
+    readonly selection: ProviderServiceTierSelection;
+  }
+  | {
+    /** Multiple accelerated tiers, or a non-Fast tier without `/fast` activation. */
+    readonly kind: 'tiers';
+    readonly standard: ProviderUIOption;
+    readonly accelerated: readonly [ProviderServiceTierOption, ...ProviderServiceTierOption[]];
+    readonly selection: ProviderServiceTierSelection;
+    /** The option `/fast` switches to from Standard; null when the provider has no Fast tier. */
+    readonly fastValue: string | null;
+  };
+
+export type ProviderServiceTierToggleConfig = ProviderServiceTierPolicy;
+
+/** Provider model and execution preferences, independent of chat rendering. */
+export interface ProviderModelPolicy {
+  readonly permissionModes?: ProviderPermissionModePolicy;
+  /** Available models in durable selection order, independent of dropdown layout. */
   getModelOptions(settings: Record<string, unknown>): ProviderUIOption[];
 
   /** Semantic default model, independent from selector display order. */
@@ -274,30 +257,20 @@ export interface ProviderChatUIConfig {
   /** Whether this provider owns the given model id. */
   ownsModel(model: string, settings: Record<string, unknown>): boolean;
 
-  /** Whether the model uses adaptive reasoning (effort levels vs token budgets). */
-  isAdaptiveReasoningModel(model: string, settings: Record<string, unknown>): boolean;
+  /** Whether the model takes an effort level; otherwise the saved effort is kept unvalidated. */
+  supportsReasoningEffort(model: string, settings: Record<string, unknown>): boolean;
 
-  /** Reasoning options for the current model (effort levels if adaptive, budgets otherwise). */
-  getReasoningOptions(model: string, settings: Record<string, unknown>): ProviderReasoningOption[];
+  /** Effort levels for the current model. */
+  getReasoningOptions(model: string, settings: Record<string, unknown>): ProviderUIOption[];
 
   /** Default reasoning value for the model. */
   getDefaultReasoningValue(model: string, settings: Record<string, unknown>): string;
-
-  /** Context window size in tokens. */
-  getContextWindowSize(
-    model: string,
-    customLimits?: Record<string, number>,
-    settings?: Record<string, unknown>,
-  ): number;
 
   /** Whether this is a built-in (default) model vs custom/env model. */
   isDefaultModel(model: string): boolean;
 
   /** Apply model change side effects to settings (defaults, tracking). */
   applyModelDefaults(model: string, settings: unknown): void;
-
-  /** Track provider-owned metadata when the global title-generation model changes. */
-  applyTitleGenerationModelSelection?(model: string, settings: unknown): void;
 
   /** Apply model-scoped defaults to an ephemeral conversation settings projection. */
   applyModelProjectionDefaults?(model: string, settings: unknown): void;
@@ -321,31 +294,17 @@ export interface ProviderChatUIConfig {
     settings: Record<string, unknown>,
   ): string;
 
-  /** Extract custom model IDs from parsed environment variables. Used for per-model context limit UI. */
-  getCustomModelIds(envVars: Record<string, string>): Set<string>;
 
-  /** Optional permission-mode toggle descriptor. Return null when the provider exposes no permission toggle UI. */
-  getPermissionModeToggle?(): ProviderPermissionModeToggleConfig | null;
+  /** Available service-tier choices and the currently resolved tier. */
+  getServiceTierPolicy?(settings: Record<string, unknown>): ProviderServiceTierPolicy | null;
+}
 
-  /** Optional provider-owned mapping back into the shared permission-mode contract. */
-  resolvePermissionMode?(settings: Record<string, unknown>): string | null;
-
-  /** Optional hook when the toolbar changes permission mode. */
-  applyPermissionMode?(value: string, settings: unknown): void;
-
-  /** Optional service-tier toggle descriptor. Return null when the provider exposes no fast/standard UI. */
+/** UI composition may reuse policy, but application code consumes ProviderModelPolicy. */
+export interface ProviderChatUIConfig extends Omit<ProviderModelPolicy, 'permissionModes' | 'getServiceTierPolicy'> {
+  /** Presentation-only formatting of assistant Markdown; native history remains unchanged. */
+  prepareAssistantMarkdown?(markdown: string): string;
+  getPermissionModeOptions?(settings?: Record<string, unknown>): readonly ProviderPermissionModeOption[] | null;
   getServiceTierToggle?(settings: Record<string, unknown>): ProviderServiceTierToggleConfig | null;
-
-  /** Optional provider-owned mode selector descriptor. */
-  getModeSelector?(settings: Record<string, unknown>): ProviderModeSelectorConfig | null;
-
-  /** Optional hook when the toolbar changes a provider-owned mode selection. */
-  applyModeSelection?(value: string, settings: unknown): void;
-
-  /** Whether the provider enables the shared bang-bash input mode. */
-  isBangBashEnabled?(settings: Record<string, unknown>): boolean;
-
-  /** SVG icon for the provider (shown next to model names in selectors). */
   getProviderIcon?(): ProviderIconSvg | null;
 }
 
@@ -357,14 +316,14 @@ export interface ProviderTransitionOwnerContext {
   providerTransitionOwner?: boolean;
 }
 
-export interface ProviderCliResolutionContext extends ProviderTransitionOwnerContext {
-  executionTarget?: unknown;
+export interface ProviderCLIResolutionContext extends ProviderTransitionOwnerContext {
+  executionTarget?: ExecutionTarget;
 }
 
-export interface ProviderCliResolver {
+export interface ProviderCLIResolver {
   resolveFromSettings(
     settings: Record<string, unknown>,
-    context?: ProviderCliResolutionContext,
+    context?: ProviderCLIResolutionContext,
   ): string | null | Promise<string | null>;
   reset(): void;
 }
@@ -372,7 +331,6 @@ export interface ProviderCliResolver {
 export interface ProviderCommandLoaderContext {
   allowIsolatedMetadataCreation: boolean;
   conversation: Conversation | null;
-  externalContextPaths: string[];
   plugin: ProviderHost;
   readyCommandSnapshot?: readonly SlashCommand[];
   /** Cancels provider-owned discovery work when its consumer is invalidated. */
@@ -389,44 +347,34 @@ export interface ProviderCommandLoader {
   loadCommands(
     context: ProviderCommandLoaderContext,
   ): Promise<ProviderCommandDiscoveryResult<SlashCommand>>;
-}
-
-export type ProviderTabWarmupMode = 'none' | 'commands' | 'execution';
-
-export type ProviderTabWarmupLifecycleState = 'provisional' | 'cold' | 'warm' | 'closing';
-
-export interface ProviderTabWarmupContext {
-  coordinatorState: 'absent' | 'idle' | 'active' | 'stale';
-  conversation: Conversation | null;
-  externalContextPaths: string[];
-  hasResumableNativeSeed: boolean;
-  plugin: ProviderHost;
-  tab: {
-    conversationId: string | null;
-    draftModel: string | null;
-    lifecycleState: ProviderTabWarmupLifecycleState;
-    providerId: ProviderId;
-  };
-}
-
-export interface ProviderTabWarmupPolicy {
-  resolveMode(context: ProviderTabWarmupContext): ProviderTabWarmupMode;
+  /** Notify an active picker to reread its existing command owner; the signal owns the subscription. */
+  watchCommands?(context: ProviderCommandLoaderContext, onChange: () => void): Promise<void>;
 }
 
 export interface ProviderWorkspaceServices {
+  startRuntime?(): Promise<void>;
+  onAgentSkillsChanged?(): Promise<void> | void;
   commandCatalog?: ProviderCommandCatalog | null;
-  vaultCommandRepository?: ProviderVaultEntryRepository | null;
-  agentMentionProvider?: AgentMentionProvider | null;
-  cliResolver?: ProviderCliResolver | null;
+  cliResolver?: ProviderCLIResolver | null;
   commandLoader?: ProviderCommandLoader | null;
-  tabWarmupPolicy?: ProviderTabWarmupPolicy | null;
   settingsTabRenderer?: ProviderSettingsTabRenderer | null;
-  refreshAgentMentions?(context?: ProviderTransitionOwnerContext): Promise<void>;
-  refreshModelCatalog?(
-    context?: ProviderTransitionOwnerContext,
-  ): Promise<ProviderModelCatalogRefreshResult>;
-  prepareSettings?(): Promise<void>;
+  modelCatalog?: ProviderModelCatalog;
+  sessionArchive?: ProviderSessionArchive | null;
   dispose?(): Promise<void> | void;
+}
+
+export interface ProviderSessionArchiveChange {
+  conversation: ProviderHistoryInput;
+  isArchived: boolean;
+}
+
+/** Explicit native archive operation; application archive state stays authoritative. */
+export interface ProviderSessionArchive {
+  /**
+   * Applies every change in order. Sessions that are missing or already in the requested
+   * state are unchanged; other failures reject after the remaining changes were attempted.
+   */
+  setSessionsArchived(changes: readonly ProviderSessionArchiveChange[]): Promise<void>;
 }
 
 export interface ProviderModelCatalogRefreshResult {
@@ -439,96 +387,124 @@ export interface ProviderModelCatalogRefreshResult {
 
 export interface ProviderSettingsTabRendererContext {
   plugin: ProviderHost;
-  renderAgentSkillSettings(
-    container: HTMLElement,
-    providerId: ProviderId,
-  ): void;
-  renderHiddenProviderCommandSetting(
-    container: HTMLElement,
-    providerId: ProviderId,
-    copy: { name: string; desc: string; placeholder: string },
-  ): void;
   /** Publish provider model-option changes to every settings and chat consumer. */
   notifyProviderModelOptionsChanged(providerId: ProviderId): void;
-  renderCustomContextLimits(container: HTMLElement, providerId: ProviderId): void;
+}
+
+export interface ProviderSettingsTabRenderHandle {
+  refresh(): void;
+  dispose(): void;
 }
 
 export interface ProviderSettingsTabRenderer {
-  /** Disposable views are released when hidden or closed and rendered afresh on return. */
-  render(container: HTMLElement, context: ProviderSettingsTabRendererContext): void | (() => void);
+  render(container: HTMLElement, context: ProviderSettingsTabRendererContext): ProviderSettingsTabRenderHandle | void;
 }
 
 export interface ProviderWorkspaceInitContext {
   plugin: ProviderHost;
-  storage: SharedAppStorage;
-  vaultAdapter: VaultFileAdapter;
   transitionScope: ProviderExecutionTransitionScope;
 }
 
 export interface ProviderWorkspaceRegistration<
   TServices extends ProviderWorkspaceServices = ProviderWorkspaceServices,
 > {
+  /** Shared skill changes invalidate resources even before lazy initialization. */
+  consumesAgentSkills?: boolean;
+  /** Initialized services provide `sessionArchive`; lets callers skip initializing other providers. */
+  providesSessionArchive?: boolean;
   initialize(context: ProviderWorkspaceInitContext): Promise<TServices>;
 }
 
+/** Only repository-owned history fields may be proposed by native readers. */
+export type ProviderHistoryState = Pick<
+  Conversation, 'sessionId' | 'providerState' | 'resumeAtMessageId' | 'messages'
+>;
+
+/** Native history inspection never receives application identity or mutable repository state. */
+export type ProviderHistoryInput = Readonly<ProviderHistoryState> & {
+  readonly createdAt?: number;
+  readonly lastActivityAt?: number;
+};
+
+export type ProviderHistoryUpdate = Partial<ProviderHistoryState>;
+
+export interface ProviderHistoryResult<T> {
+  readonly outcome: T;
+  readonly changes?: ProviderHistoryUpdate;
+}
+
+/** Readers return explicit proposals; only the repository validates and publishes them. */
 export interface ProviderConversationHistoryService {
   /** Whether this conversation still references native history worth model recovery. */
-  hasConversationModelRecoverySource?(conversation: Conversation): boolean;
+  hasConversationModelRecoverySource?(conversation: ProviderHistoryInput): boolean;
   /**
    * Recovers a stable provider-owned model selection from native history.
    * Implementations must not require the model to remain in the current catalog.
    */
   recoverConversationModelSelection?(
-    conversation: Conversation,
+    conversation: ProviderHistoryInput,
     vaultPath: string | null,
     pathContext?: ProviderHistoryPathContext,
   ): Promise<string | null>;
-  /** Recovers a missing provider-native session reference before history hydration. */
-  recoverConversationSessionReference?(
-    conversation: Conversation,
-    vaultPath: string | null,
-    pathContext?: ProviderHistoryPathContext,
-  ): Promise<boolean>;
   /**
    * Reports whether the provider-native session needed to resume a persisted
    * conversation is still available. Providers that cannot distinguish a
    * missing session from an inaccessible history store should return unknown.
    */
   getConversationSessionAvailability?(
-    conversation: Conversation,
+    conversation: ProviderHistoryInput,
     vaultPath: string | null,
     pathContext?: ProviderHistoryPathContext,
   ): Promise<ProviderConversationSessionAvailability>;
   /** Clears stale resume state so relocated provider history can rebuild natively. */
   prepareRelocatedConversationSession?(
-    conversation: Conversation,
+    conversation: ProviderHistoryInput,
     vaultPath: string | null,
     pathContext?: ProviderHistoryPathContext,
-  ): Promise<boolean>;
-  /** Decides whether a confirmed missing resume session makes the whole record disposable. */
-  resolveMissingConversationSession?(
-    conversation: Conversation,
-    vaultPath: string | null,
-    missingProviderSessionId?: string,
-    pathContext?: ProviderHistoryPathContext,
-  ): Promise<'delete' | 'reset' | 'preserve'>;
+  ): Promise<ProviderHistoryUpdate | null>;
   hydrateConversationHistory(
-    conversation: Conversation,
+    conversation: ProviderHistoryInput,
     vaultPath: string | null,
     pathContext?: ProviderHistoryPathContext,
-  ): Promise<void>;
-  resolveSessionIdForConversation(conversation: Conversation | null): string | null;
-  isPendingForkConversation(conversation: Conversation): boolean;
-  /** Builds opaque provider state for a forked conversation. */
+  ): Promise<ProviderHistoryUpdate>;
+  /**
+   * An opaque token that changes whenever the conversation's live native history changes, including
+   * writes by processes other than Claudian. Callers only compare tokens for equality. Returns null when
+   * the history cannot be observed cheaply (no live native session, unreadable store, or a store that is
+   * not running), and must never start provider processes or create sessions to answer.
+   */
+  readNativeHistoryRevision(
+    conversation: ProviderHistoryInput,
+    vaultPath: string | null,
+    pathContext?: ProviderHistoryPathContext,
+  ): Promise<string | null>;
+  resolveSessionIdForConversation(conversation: ProviderHistoryInput | null): string | null;
+  isPendingForkConversation(conversation: ProviderHistoryInput): boolean;
+  /** Builds opaque fork state; ephemeral creation may be deferred to its execution owner. */
   buildForkProviderState(
     sourceSessionId: string,
     resumeAt: string,
     sourceProviderState?: Record<string, unknown>,
     vaultPath?: string | null,
     pathContext?: ProviderHistoryPathContext,
+    options?: { lifecycle: 'persistent' | 'ephemeral' },
   ): Record<string, unknown> | Promise<Record<string, unknown>>;
-  /** Adds provider-owned persisted metadata to Conversation.providerState before session save. */
-  buildPersistedProviderState?(conversation: Conversation): Record<string, unknown> | undefined;
+  /** Projects provider state for storage without changing live state or native history. */
+  buildPersistedProviderState?(
+    conversation: ProviderHistoryInput,
+    options?: {
+      /** Preserve existing history state instead of rebuilding it from unloaded messages. */
+      preserveProviderState?: boolean;
+      /** Locates native history so the projection can omit what it already holds; resolve only when needed. */
+      getNativeHistory?: () => { vaultPath: string | null; pathContext?: ProviderHistoryPathContext };
+    },
+  ): Record<string, unknown> | undefined;
+  /** Whether stored state duplicates native history, so rewriting its projection would shrink it. */
+  hasRedundantPersistedState?(
+    conversation: ProviderHistoryInput,
+    vaultPath: string | null,
+    pathContext?: ProviderHistoryPathContext,
+  ): boolean;
 }
 
 export interface ProviderSubagentHistoryRequest {
@@ -543,11 +519,20 @@ export interface ProviderSubagentHistoryService {
   loadFinalResult(request: ProviderSubagentHistoryRequest): Promise<string | null>;
 }
 
-export interface ProviderHistoryPathContext {
+/** The process environment a provider resolves native history paths from. */
+export interface ProviderHistoryEnvironment {
   environment: NodeJS.ProcessEnv;
   hostPlatform?: NodeJS.Platform;
-  settings?: Record<string, unknown>;
   vaultPath?: string | null;
+}
+
+export interface ProviderHistoryPathContext extends ProviderHistoryEnvironment {
+  /** Initialize provider-owned resources lazily when native history needs them. */
+  ensureWorkspace?: () => Promise<void>;
+  /** The provider's own stored configuration. */
+  config: Readonly<Record<string, unknown>>;
+  /** Shared plus provider-scoped environment variable text, as `environment` applies it. */
+  environmentText: string;
 }
 
 export type ProviderConversationSessionAvailability =
@@ -558,20 +543,50 @@ export type ProviderConversationSessionAvailability =
 
 export type ProviderTaskTerminalStatus = Extract<ToolCallInfo['status'], 'completed' | 'error'>;
 
+export interface ProviderTaskDescription {
+  mode: 'sync' | 'async' | null;
+  description?: string;
+  prompt?: string;
+}
+
+export interface ProviderTaskLaunch {
+  mode: 'sync' | 'async';
+  agentId: string | null;
+  result: string;
+}
+
+export interface ProviderTaskResult {
+  status: 'running' | ProviderTaskTerminalStatus;
+  result: string;
+}
+
+export interface ProviderTaskResultContext {
+  mode: 'sync' | 'async';
+  agentId?: string;
+}
+
+/**
+ * Native task formats and output recovery stay behind this provider boundary. `providerPayload`
+ * is the payload the same provider attached to the task tool's result; only its owner reads it.
+ */
 export interface ProviderTaskResultInterpreter {
-  hasAsyncLaunchMarker(toolUseResult: unknown): boolean;
-  extractAgentId(toolUseResult: unknown): string | null;
-  extractStructuredResult(toolUseResult: unknown): string | null;
-  resolveTerminalStatus(
-    toolUseResult: unknown,
-    fallbackStatus: ProviderTaskTerminalStatus,
-  ): ProviderTaskTerminalStatus;
-  extractTagValue(payload: string, tagName: string): string | null;
+  describeTask(input: Readonly<Record<string, unknown>>): ProviderTaskDescription;
+  interpretLaunch(result: unknown, isError: boolean, providerPayload?: ToolProviderPayload): ProviderTaskLaunch;
+  /** Correlate native input/output without recovering result files. */
+  getOutputTaskId(input: Readonly<Record<string, unknown>> | undefined, result?: unknown): string | null;
+  interpretResult(
+    result: unknown,
+    isError: boolean,
+    context: ProviderTaskResultContext,
+    providerPayload?: ToolProviderPayload,
+  ): ProviderTaskResult;
 }
 
 export interface ProviderSubagentLaunchResult {
   agentId?: string;
   nickname?: string;
+  /** Other native identifiers that refer to this same agent. */
+  aliases?: string[];
 }
 
 export interface ProviderSubagentWaitStatus {
@@ -609,6 +624,11 @@ export interface ProviderSubagentLifecycleAdapter {
     spawnToolCall: ToolCallInfo,
     siblingToolCalls?: ToolCallInfo[],
   ): SubagentInfo;
+  /** Display-only activity from provider lifecycle snapshots; never stored on the task. */
+  getProgress?(
+    spawnToolCall: ToolCallInfo,
+    siblingToolCalls: ToolCallInfo[],
+  ): SubagentProgress | undefined;
   extractSpawnResult(
     raw: string | undefined,
     toolCall?: ToolCallInfo,
@@ -644,67 +664,5 @@ export interface TitleGenerationService {
     userMessage: string,
     callback: TitleGenerationCallback
   ): Promise<void>;
-  cancel(): void;
-}
-
-// -- Instruction refinement --
-
-export type RefineProgressCallback = (update: InstructionRefineResult) => void;
-
-export interface InstructionRefineService {
-  setModelOverride?(model?: string): void;
-  resetConversation(): void;
-  refineInstruction(
-    rawInstruction: string,
-    existingInstructions: string,
-    onProgress?: RefineProgressCallback
-  ): Promise<InstructionRefineResult>;
-  continueConversation(
-    message: string,
-    onProgress?: RefineProgressCallback
-  ): Promise<InstructionRefineResult>;
-  cancel(): void;
-}
-
-// -- Inline edit --
-
-export type InlineEditMode = 'selection' | 'cursor';
-
-export interface InlineEditSelectionRequest {
-  mode: 'selection';
-  instruction: string;
-  notePath: string;
-  selectedText: string;
-  startLine?: number;
-  lineCount?: number;
-  contextFiles?: string[];
-}
-
-export interface InlineEditCursorRequest {
-  mode: 'cursor';
-  instruction: string;
-  notePath: string;
-  cursorContext: CursorContext;
-  contextFiles?: string[];
-}
-
-export type InlineEditRequest = InlineEditSelectionRequest | InlineEditCursorRequest;
-
-export interface InlineEditOutcome {
-  success: boolean;
-  resetRequired?: false;
-  editedText?: string;
-  insertedText?: string;
-  clarification?: string;
-  error?: string;
-}
-
-export type InlineEditResult = InlineEditOutcome | AuxiliaryContinuityReset;
-
-export interface InlineEditService {
-  setModelOverride?(model?: string): void;
-  resetConversation(): void;
-  editText(request: InlineEditRequest): Promise<InlineEditResult>;
-  continueConversation(message: string, contextFiles?: string[]): Promise<InlineEditResult>;
   cancel(): void;
 }

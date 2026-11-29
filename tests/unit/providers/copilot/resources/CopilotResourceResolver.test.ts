@@ -1,3 +1,4 @@
+// @test-ci {"native":true}
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -10,8 +11,8 @@ import {
 
 let workspace: string;
 
-jest.mock('node:os', () => ({
-  ...jest.requireActual<typeof os>('node:os'),
+vi.mock('node:os', async (importOriginal) => ({
+  ...await importOriginal<typeof os>(),
   homedir: () => path.join(workspace, 'home'),
 }));
 
@@ -408,21 +409,17 @@ describe('resolveCopilotSelectedResources', () => {
   });
 
   it('rejects relative references before resolving them against the process directory', async () => {
-    const configPath = await writeFile('config/relative.json', JSON.stringify({
-      mcpServers: { notes: { command: 'notes-mcp' } },
-    }));
-    const skillPath = await writeFile('skills/relative/SKILL.md', '# skill');
+    const configPath = path.join('config', 'relative.json');
+    const skillPath = path.join('skills', 'relative', 'SKILL.md');
     const resolution = await resolveCopilotSelectedResources(selection({
-      selectedMcpServers: [{
-        configPath: path.relative(process.cwd(), configPath), name: 'notes',
-      }],
-      selectedSkillPaths: [path.relative(process.cwd(), skillPath)],
+      selectedMcpServers: [{ configPath, name: 'notes' }],
+      selectedSkillPaths: [skillPath],
     }));
 
     expect(resolution.resources).toBeNull();
     expect(resolution.problems).toEqual([
-      expect.stringContaining('absolute path'),
-      expect.stringContaining('absolute path'),
+      `The MCP configuration at ${configPath} must use an absolute path.`,
+      `The selected skill at ${skillPath} must use an absolute path.`,
     ]);
   });
 

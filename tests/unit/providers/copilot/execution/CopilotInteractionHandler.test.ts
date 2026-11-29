@@ -4,7 +4,6 @@ import type {
   ProviderQuestionInteractionRequest,
   ProviderToolPolicy,
 } from '@/core/execution';
-import type { ApprovalDecision } from '@/core/types/settings';
 import {
   CopilotInteractionHandler,
   type CopilotSessionInteractionHandlers,
@@ -13,10 +12,10 @@ import type {
   CopilotSdkPermissionPrompt,
   CopilotSdkPermissionRequest,
   CopilotSdkUserInputRequest,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
+} from '@/providers/copilot/sdk/CopilotSDKPort';
 import type { CopilotPermissionMode } from '@/providers/copilot/settings';
 
-import { createDeferred } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred } from '../sdk/FakeCopilotSDKRuntime';
 
 interface HandlerHarness {
   readonly approvalRequests: ProviderApprovalInteractionRequest[];
@@ -35,10 +34,12 @@ const LIVE_SESSION_TOKEN = {};
 
 function createHarness(options: {
   readonly answers?: Record<string, string | string[]> | null;
-  readonly decision?: ApprovalDecision;
+  readonly value?: string | null;
+  readonly staleIdentity?: boolean;
+  readonly fromUserGesture?: true;
   readonly hasActiveTurn?: boolean;
   readonly permissionMode?: CopilotPermissionMode;
-  readonly approvalResponse?: Promise<ApprovalDecision>;
+  readonly approvalResponse?: Promise<string>;
   readonly toolPolicy?: ProviderToolPolicy;
 } = {}): HandlerHarness {
   const approvalRequests: ProviderApprovalInteractionRequest[] = [];
@@ -63,14 +64,12 @@ function createHarness(options: {
       approvalRequests.push(request);
       approvalSignals.push(signal);
       return {
-        decision: await options.approvalResponse ?? options.decision ?? 'allow',
-        interactionId: request.interactionId,
+        value: options.approvalResponse ? await options.approvalResponse
+          : options.value === undefined ? 'approve-once' : options.value,
+        interactionId: options.staleIdentity ? 'another-request' : request.interactionId,
+        fromUserGesture: options.fromUserGesture,
       };
     },
-    requestPlanDecision: async request => ({
-      decision: null,
-      interactionId: request.interactionId,
-    }),
   };
 
   const handler = new CopilotInteractionHandler({
@@ -101,20 +100,30 @@ function createHarness(options: {
 }
 
 function permissionRequest(kind: string): CopilotSdkPermissionRequest {
-  return { command: 'rm -rf /', kind } as unknown as CopilotSdkPermissionRequest;
+  if (kind === 'shell') {
+    return {
+      kind, canOfferSessionApproval: true, commands: [{ identifier: 'ls', readOnly: true }],
+      fullCommandText: 'ls notes', hasWriteFileRedirection: false, intention: 'List notes.', possiblePaths: [], possibleUrls: [],
+    };
+  }
+  if (kind === 'write') {
+    return { kind, canOfferSessionApproval: true, diff: '', fileName: 'note.md', intention: 'Edit note.' };
+  }
+  if (kind === 'read') return { kind, path: 'note.md', intention: 'Read note.' };
+  return { kind } as CopilotSdkPermissionRequest;
 }
 
 describe('CopilotInteractionHandler approvals', () => {
   it('cancels the human prompt when its native permission request is completed elsewhere', async () => {
     const nativeRequest = new AbortController();
-    const decision = createDeferred<ApprovalDecision>();
+    const decision = createDeferred<string>();
     const harness = createHarness({ approvalResponse: decision.promise, permissionMode: 'judge' });
     const response = harness.handler.handlePermissionRequest(permissionRequest('read'), {
       signal: nativeRequest.signal,
     });
 
     nativeRequest.abort();
-    decision.resolve('allow');
+    decision.resolve('approve-once');
 
     expect(await response).toMatchObject({ kind: 'reject' });
     expect(harness.approvalSignals[0].aborted).toBe(true);
@@ -154,7 +163,7 @@ describe('CopilotInteractionHandler approvals', () => {
     [{ autoApproval: { recommendation: 'error', failureReason: 'timeout' } }],
     [{ autoApproval: { recommendation: 'error', failureReason: 'model_error' } }],
   ])('asks the user when the judge has no usable approval (%j)', async (prompt) => {
-    const harness = createHarness({ decision: 'deny', permissionMode: 'judge' });
+    const harness = createHarness({ value: 'reject', permissionMode: 'judge' });
 
     const result = await harness.handler.handlePermissionRequest(permissionRequest('shell'), prompt);
 
@@ -165,7 +174,7 @@ describe('CopilotInteractionHandler approvals', () => {
   it.each(['ask', 'allow-all'] as const)(
     'keeps the native callback human-driven in %s mode',
     async (permissionMode) => {
-      const harness = createHarness({ decision: 'deny', permissionMode });
+      const harness = createHarness({ value: 'reject', permissionMode });
 
       const result = await harness.handler.handlePermissionRequest(
         permissionRequest('shell'),
@@ -180,7 +189,7 @@ describe('CopilotInteractionHandler approvals', () => {
   it.each(['request', 'prompt'] as const)(
     'requires a human when managed approval is flagged on the %s',
     async (source) => {
-      const harness = createHarness({ decision: 'deny', permissionMode: 'judge' });
+      const harness = createHarness({ value: 'reject', permissionMode: 'judge' });
       const request = {
         ...permissionRequest('shell'),
         ...(source === 'request' ? { managedApprovalRequired: true } : {}),
@@ -213,9 +222,8 @@ describe('CopilotInteractionHandler approvals', () => {
 
   it.each<ProviderToolPolicy>([
     { kind: 'read-only' },
-    { kind: 'allow-list', names: ['view'] },
   ])('does not automatically approve an allowed read under %j', async (toolPolicy) => {
-    const harness = createHarness({ decision: 'deny', permissionMode: 'judge', toolPolicy });
+    const harness = createHarness({ value: 'reject', permissionMode: 'judge', toolPolicy });
 
     const result = await harness.handler.handlePermissionRequest(
       permissionRequest('read'),
@@ -242,7 +250,7 @@ describe('CopilotInteractionHandler approvals', () => {
   it.each(['cancel', 'replace'] as const)(
     'does not apply a delayed human approval when its turn is %s',
     async (transition) => {
-      const decision = createDeferred<ApprovalDecision>();
+      const decision = createDeferred<string>();
       const harness = createHarness({
         approvalResponse: decision.promise,
         permissionMode: 'judge',
@@ -250,39 +258,73 @@ describe('CopilotInteractionHandler approvals', () => {
       const response = harness.handler.handlePermissionRequest(permissionRequest('shell'));
       if (transition === 'cancel') harness.cancelTurn();
       else harness.startNextTurn();
-      decision.resolve('allow');
+      decision.resolve('approve-once');
 
       expect(await response).toMatchObject({ kind: 'reject' });
       expect(harness.approvalRequests[0]).toMatchObject({ turnId: 'turn-1' });
     },
   );
 
-  it('routes an approval to the user and maps allow to a single-use approval', async () => {
-    const harness = createHarness({ decision: 'allow' });
+  it('honors one-time managed approval from a user gesture', async () => {
+    const harness = createHarness({ value: 'approve-once', fromUserGesture: true });
 
-    await expect(harness.handler.handlePermissionRequest(permissionRequest('shell')))
+    await expect(harness.handler.handlePermissionRequest(permissionRequest('shell'), { managedApprovalRequired: true }))
       .resolves.toEqual({ approvedInteractively: true, kind: 'approve-once' });
     expect(harness.approvalRequests[0]).toMatchObject({
-      description: 'Copilot wants to run a shell command.',
+      decisionOptions: [
+        { value: 'reject', decision: 'deny' },
+        { value: 'approve-once', decision: 'allow' },
+      ],
       kind: 'approval',
       sessionInstanceId: 'session-instance-1',
       toolName: 'shell',
       turnId: 'turn-1',
     });
+
+  });
+
+  it('refuses an affirmative answer for a different interaction', async () => {
+    const harness = createHarness({ staleIdentity: true });
+    await expect(harness.handler.handlePermissionRequest(permissionRequest('write')))
+      .resolves.toMatchObject({ kind: 'reject' });
   });
 
   it('maps allow-always to a session approval', async () => {
-    const harness = createHarness({ decision: 'allow-always' });
+    const harness = createHarness({ value: 'approve-for-session' });
 
     await expect(harness.handler.handlePermissionRequest(permissionRequest('write')))
-      .resolves.toEqual({ kind: 'approve-for-session' });
+      .resolves.toEqual({ kind: 'approve-for-session', approval: { kind: 'write' } });
   });
 
-  it.each<[ApprovalDecision, string]>([
-    ['deny', 'Denied by the user.'],
-    ['cancel', 'Cancelled by the user.'],
-  ])('rejects when the user answers %s', async (decision, feedback) => {
-    const harness = createHarness({ decision });
+  it.each([
+    { canOfferSessionApproval: false }, { managedApprovalRequired: true }, { requestSandboxBypass: true },
+  ])('does not offer or accept standing consent for a one-shot command: %j', async restriction => {
+    const request = { ...permissionRequest('shell'), ...restriction };
+    const harness = createHarness({ value: 'approve-for-session' });
+    await expect(harness.handler.handlePermissionRequest(request)).resolves.toMatchObject({ kind: 'reject' });
+    expect(harness.approvalRequests[0].decisionOptions.map(option => option.value)).toEqual(['reject', 'approve-once']);
+  });
+
+  it('scopes a standing MCP approval to the named server and tool', async () => {
+    const harness = createHarness({ value: 'approve-for-session' });
+    await expect(harness.handler.handlePermissionRequest({
+      kind: 'mcp', readOnly: true, serverName: 'notes', toolName: 'getNote', toolTitle: 'Get note',
+    })).resolves.toEqual({ kind: 'approve-for-session', approval: { kind: 'mcp', serverName: 'notes', toolName: 'getNote' } });
+  });
+
+  it('respects a native prompt that narrows the raw command request to one shot', async () => {
+    const harness = createHarness({ value: 'approve-for-session' });
+    await expect(harness.handler.handlePermissionRequest(permissionRequest('shell'), { canOfferSessionApproval: false }))
+      .resolves.toMatchObject({ kind: 'reject' });
+    expect(harness.approvalRequests[0].decisionOptions.map(option => option.value)).toEqual(['reject', 'approve-once']);
+  });
+
+  it.each<[string | null, string]>([
+    ['reject', 'Denied by the user.'],
+    ['unknown', 'Denied by the user.'],
+    [null, 'Cancelled by the user.'],
+  ])('rejects when the user answers %s', async (value, feedback) => {
+    const harness = createHarness({ value });
 
     await expect(harness.handler.handlePermissionRequest(permissionRequest('shell')))
       .resolves.toEqual({ feedback, kind: 'reject' });
@@ -341,26 +383,22 @@ describe('CopilotInteractionHandler approvals', () => {
     expect(harness.approvalRequests).toHaveLength(2);
   });
 
-  it('still asks the user under an unrestricted policy', async () => {
-    const harness = createHarness({ toolPolicy: { kind: 'unrestricted' } });
+  it('still asks the user under the provider-default policy', async () => {
+    const harness = createHarness({ toolPolicy: { kind: 'provider-default' } });
 
     await harness.handler.handlePermissionRequest(permissionRequest('shell'));
 
     expect(harness.approvalRequests).toHaveLength(1);
   });
 
-  it('describes every permission kind it forwards', async () => {
+  it('describes URL and other permission requests without dumping the native payload', async () => {
     const harness = createHarness();
 
-    for (const kind of ['shell', 'write', 'read', 'mcp', 'url', 'memory']) {
+    for (const kind of ['url', 'memory']) {
       await harness.handler.handlePermissionRequest(permissionRequest(kind));
     }
 
-    expect(harness.approvalRequests.map(request => request.description)).toEqual([
-      'Copilot wants to run a shell command.',
-      'Copilot wants to write files.',
-      'Copilot wants to read files outside its current permission scope.',
-      'Copilot wants to invoke an MCP tool.',
+    expect(harness.approvalRequests.map(request => request.localDetails?.description)).toEqual([
       'Copilot wants to access a URL.',
       'Copilot requests permission for memory.',
     ]);
@@ -451,7 +489,7 @@ describe('CopilotInteractionHandler session scoping', () => {
   });
 
   it('rejects an approval from a session it no longer recognizes', async () => {
-    const harness = createHarness({ decision: 'allow' });
+    const harness = createHarness({ value: 'approve-once' });
 
     await expect(harness.staleHandler.handlePermissionRequest(permissionRequest('shell')))
       .resolves.toMatchObject({ kind: 'reject' });

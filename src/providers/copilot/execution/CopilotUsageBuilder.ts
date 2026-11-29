@@ -1,16 +1,5 @@
 import type { UsageInfo } from '../../../core/types';
-import {
-  type CopilotDiscoveredModel,
-  resolveCopilotContextWindow,
-} from '../models';
 import type { CopilotUsageEventData } from './CopilotEventNormalizer';
-
-export interface CopilotUsageBuilderOptions {
-  readonly customContextLimits?: Record<string, number>;
-  readonly discoveredModels: readonly CopilotDiscoveredModel[];
-  /** Claudian's model selection id for the turn, used to resolve the context window. */
-  readonly selectedModelId: string;
-}
 
 /**
  * Projects a Copilot usage report onto Claudian's usage contract.
@@ -21,7 +10,7 @@ export interface CopilotUsageBuilderOptions {
  */
 export function buildCopilotUsageInfo(
   data: CopilotUsageEventData,
-  options: CopilotUsageBuilderOptions,
+  contextWindow = 0,
 ): UsageInfo | null {
   const inputTokens = readTokenCount(data.inputTokens);
   const cacheReadInputTokens = readTokenCount(data.cacheReadTokens);
@@ -34,11 +23,6 @@ export function buildCopilotUsageInfo(
     return null;
   }
 
-  const contextWindow = resolveCopilotContextWindow(
-    options.selectedModelId,
-    options.discoveredModels,
-    options.customContextLimits ?? {},
-  );
   const contextTokens = inputTokens + cacheReadInputTokens;
 
   return {

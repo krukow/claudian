@@ -1,9 +1,11 @@
+import type { SlashCommand } from '../types';
 import type { ProviderId } from '../types/provider';
 import type {
   ProviderExecutionEvent,
   ProviderSessionEvent,
 } from './ProviderExecutionEvent';
 import type { ProviderExecutionRequest } from './ProviderExecutionRequest';
+import type { ProviderActionSummary, ProviderApprovalDecisionOption } from './ProviderInteractionPort';
 import type {
   ProviderSessionSnapshot,
   ProviderSessionStatus,
@@ -23,7 +25,8 @@ export interface ProviderExecutionRun {
 }
 
 /**
- * One independent provider-native session/process lifecycle.
+ * One independent provider-native session lifecycle. A provider may share its
+ * runtime process across sessions while isolating native work and cancellation.
  *
  * Implementations accept at most one requested execution at a time. Expected
  * provider, transport, cancellation, and missing-session failures terminate
@@ -39,6 +42,17 @@ export interface ProviderExecutionSession {
   cancel(): void;
   getSnapshot(): ProviderSessionSnapshot;
   getStatus(): ProviderSessionStatus;
+  /** Native work that outlives a requested turn prevents idle session release. */
+  hasBackgroundWork?(): boolean;
+  /** Native work that dies with the session, such as a background shell, prevents idle release without making the conversation busy. */
+  blocksIdleRelease?(): boolean;
+  /** Recent denied actions eligible for an explicit user-approved retry in this session. */
+  getReviewDenials?(): readonly (ProviderApprovalDecisionOption & { readonly action: ProviderActionSummary; approve(): Promise<boolean> })[];
+  /**
+   * Current native query commands; undefined means no authoritative snapshot is available.
+   * Reading never starts provider work. Implementations emit commands_changed when it changes or clears.
+   */
+  getCommandSnapshot?(): readonly SlashCommand[] | undefined;
   onEvent(listener: (event: ProviderSessionEvent) => void): () => void;
   dispose(): Promise<void>;
 }

@@ -5,7 +5,8 @@
  * them clickable to open the file in Obsidian.
  */
 
-import type { App } from 'obsidian';
+import type { App, PaneType, WorkspaceLeaf } from 'obsidian';
+import { Keymap, Notice } from 'obsidian';
 
 import { getVaultFileByPath } from './obsidianCompat';
 
@@ -20,7 +21,7 @@ import { getVaultFileByPath } from './obsidianCompat';
  *
  * Does NOT match image embeds ![[image.png]] (those are handled separately).
  */
-const WIKILINK_PATTERN_SOURCE = '(?<!!)\\[\\[([^\\]|#^]+)(?:#[^\\]|]+)?(?:\\^[^\\]|]+)?(?:\\|[^\\]]+)?\\]\\]';
+const WIKILINK_PATTERN_SOURCE = '(?<!!)\\[\\[([^\\]|#^]*)(?:#[^\\]|]+)?(?:\\^[^\\]|]+)?(?:\\|[^\\]]+)?\\]\\]';
 
 /** Creates a fresh regex instance to avoid global state issues */
 function createWikilinkPattern(): RegExp {
@@ -40,8 +41,8 @@ function buildWikilinkMatch(
   linkPath: string,
   index: number
 ): WikilinkMatch {
-  const pipeIndex = fullMatch.lastIndexOf('|');
-  const displayText = pipeIndex > 0 ? fullMatch.slice(pipeIndex + 1, -2) : linkPath;
+  const pipeIndex = fullMatch.indexOf('|');
+  const displayText = pipeIndex > 0 ? fullMatch.slice(pipeIndex + 1, -2) : linkPath || extractLinkTarget(fullMatch);
 
   return {
     index,
@@ -52,7 +53,7 @@ function buildWikilinkMatch(
   };
 }
 
-export function extractLinkTarget(fullMatch: string): string {
+function extractLinkTarget(fullMatch: string): string {
   const inner = fullMatch.slice(2, -2);
   const pipeIndex = inner.indexOf('|');
   return pipeIndex >= 0 ? inner.slice(0, pipeIndex) : inner;
@@ -62,7 +63,12 @@ export function extractLinkTarget(fullMatch: string): string {
  * Finds all wikilinks in text that exist in the vault.
  * Sorted by index descending for end-to-start processing.
  */
-function findWikilinks(app: App, text: string): WikilinkMatch[] {
+function findWikilinks(app: App, text: string, sourcePath: string): WikilinkMatch[] {
+  return parseWikilinks(text, sourcePath).filter(match => fileExistsInVault(app, match.linkPath, sourcePath));
+}
+
+/** Parses source for text replacement; same-note targets need an explicit note context. */
+export function parseWikilinks(text: string, sourcePath = ''): WikilinkMatch[] {
   const pattern = createWikilinkPattern();
   const matches: WikilinkMatch[] = [];
 
@@ -70,8 +76,8 @@ function findWikilinks(app: App, text: string): WikilinkMatch[] {
   while ((match = pattern.exec(text)) !== null) {
     const fullMatch = match[0];
     const linkPath = match[1];
-
-    if (!fileExistsInVault(app, linkPath)) continue;
+    // A same-note target is meaningful only for a consumer with an explicit source.
+    if (!linkPath && (!sourcePath || !extractLinkTarget(fullMatch).startsWith('#'))) continue;
 
     matches.push(buildWikilinkMatch(fullMatch, linkPath, match.index));
   }
@@ -79,8 +85,9 @@ function findWikilinks(app: App, text: string): WikilinkMatch[] {
   return matches.sort((a, b) => b.index - a.index);
 }
 
-function fileExistsInVault(app: App, linkPath: string): boolean {
-  const file = app.metadataCache.getFirstLinkpathDest(linkPath, '');
+function fileExistsInVault(app: App, linkPath: string, sourcePath: string): boolean {
+  if (!linkPath) return !!sourcePath && !!getVaultFileByPath(app, sourcePath);
+  const file = app.metadataCache.getFirstLinkpathDest(linkPath, sourcePath);
   if (file) {
     return true;
   }
@@ -124,20 +131,51 @@ function createWikilink(
   });
 }
 
-function repairEmptyInternalLink(app: App, link: HTMLAnchorElement): void {
+function repairEmptyInternalLink(app: App, link: HTMLAnchorElement, sourcePath: string): void {
   if ((link.textContent || '').trim()) return;
 
   const linkTarget = link.dataset.href || link.getAttribute('data-href') || link.getAttribute('href');
   if (!linkTarget) return;
 
   const linkPath = extractLinkPathFromTarget(linkTarget);
-  if (!linkPath || !fileExistsInVault(app, linkPath)) return;
+  if (!linkPath || !fileExistsInVault(app, linkPath, sourcePath)) return;
 
   link.classList.add('claudian-file-link');
   if (!link.dataset.href) {
     link.setAttribute('data-href', linkTarget);
   }
   link.textContent = linkTarget;
+}
+
+async function openFileLink(app: App, linkTarget: string, sourcePath: string, newPane: PaneType | boolean): Promise<void> {
+  if (newPane) {
+    await app.workspace.openLinkText(linkTarget, sourcePath, newPane);
+    return;
+  }
+  const linkPath = extractLinkPathFromTarget(linkTarget);
+  const file = linkPath
+    ? app.metadataCache.getFirstLinkpathDest(linkPath, sourcePath)
+    : sourcePath ? getVaultFileByPath(app, sourcePath) : null;
+  let existingLeaf: WorkspaceLeaf | undefined;
+  if (file) {
+    const { leftSplit, rightSplit } = app.workspace;
+    app.workspace.iterateAllLeaves(leaf => {
+      if (existingLeaf) return;
+      // Sidebar views such as Outline and Backlinks also keep the path of the note they track.
+      const root = leaf.getRoot();
+      if (root === leftSplit || root === rightSplit) return;
+      if (leaf.getViewState().state?.file === file.path) {
+        existingLeaf = leaf;
+      }
+    });
+  }
+  if (existingLeaf) {
+    await app.workspace.revealLeaf(existingLeaf);
+    const subpath = linkTarget.slice(linkPath.length);
+    existingLeaf.setEphemeralState({ focus: true, ...(subpath ? { subpath } : {}) });
+    return;
+  }
+  await app.workspace.openLinkText(linkTarget, sourcePath, 'tab');
 }
 
 /**
@@ -148,8 +186,10 @@ function repairEmptyInternalLink(app: App, link: HTMLAnchorElement): void {
 export function registerFileLinkHandler(
   app: App,
   container: HTMLElement,
+  sourcePath = '',
 ): () => void {
   const handler = (event: MouseEvent) => {
+    if (event.type === 'auxclick' && event.button !== 1) return;
     const target = event.target as HTMLElement;
     // Handle both our links and Obsidian's internal links
     const link = target.closest('.claudian-file-link, .internal-link') as HTMLAnchorElement;
@@ -158,12 +198,18 @@ export function registerFileLinkHandler(
       event.preventDefault();
       const linkTarget = link.dataset.href || link.getAttribute('href');
       if (linkTarget) {
-        void app.workspace.openLinkText(linkTarget, '', 'tab');
+        void openFileLink(app, linkTarget, sourcePath, Keymap.isModEvent(event)).catch(() => {
+          new Notice('Failed to open file.');
+        });
       }
     }
   };
   container.addEventListener('click', handler);
-  return () => container.removeEventListener('click', handler);
+  container.addEventListener('auxclick', handler);
+  return () => {
+    container.removeEventListener('click', handler);
+    container.removeEventListener('auxclick', handler);
+  };
 }
 
 function buildFragmentWithLinks(parent: HTMLElement, text: string, matches: WikilinkMatch[]): DocumentFragment {
@@ -195,11 +241,11 @@ function buildFragmentWithLinks(parent: HTMLElement, text: string, matches: Wiki
   return fragment;
 }
 
-function processTextNode(app: App, node: Text): boolean {
+function processTextNode(app: App, node: Text, sourcePath: string): boolean {
   const text = node.textContent;
   if (!text || !text.includes('[[')) return false;
 
-  const matches = findWikilinks(app, text);
+  const matches = findWikilinks(app, text, sourcePath);
   if (matches.length === 0) return false;
 
   const parent = node.parentElement;
@@ -213,22 +259,22 @@ function processTextNode(app: App, node: Text): boolean {
  * Call after MarkdownRenderer.renderMarkdown().
  * Catches wikilinks that remain as raw text after rendering, especially inline code spans.
  */
-export function processFileLinks(app: App, container: HTMLElement): void {
+export function processFileLinks(app: App, container: HTMLElement, sourcePath = ''): void {
   if (!app || !container) return;
 
   // Repair resolved internal links that rendered as empty anchors.
   container.querySelectorAll('a.internal-link').forEach((linkEl) => {
-    repairEmptyInternalLink(app, linkEl as HTMLAnchorElement);
+    repairEmptyInternalLink(app, linkEl as HTMLAnchorElement, sourcePath);
   });
 
   // Wikilinks in inline code aren't rendered by Obsidian's MarkdownRenderer
   container.querySelectorAll('code').forEach((codeEl) => {
-    if (codeEl.parentElement?.tagName === 'PRE') return;
+    if (codeEl.closest('pre, a, .claudian-file-link, .internal-link')) return;
 
     const text = codeEl.textContent;
     if (!text || !text.includes('[[')) return;
 
-    const matches = findWikilinks(app, text);
+    const matches = findWikilinks(app, text, sourcePath);
     if (matches.length === 0) return;
 
     codeEl.textContent = '';
@@ -265,6 +311,6 @@ export function processFileLinks(app: App, container: HTMLElement): void {
   }
 
   for (const textNode of textNodes) {
-    processTextNode(app, textNode);
+    processTextNode(app, textNode, sourcePath);
   }
 }

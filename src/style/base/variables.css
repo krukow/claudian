@@ -1,55 +1,128 @@
+/* Type scale: one design pixel at Obsidian's default 16px note text, so chat sizes follow the note font size.
+   Defined beside Obsidian's own body token so surfaces mounted on document.body resolve it too.
+   --claudian-font-scale is the user's chat font size setting, set on each window's body by ChatFontScale. */
+body {
+  --claudian-font-px: calc(var(--font-text-size) / 16 * var(--claudian-font-scale, 1));
+}
+
 /* Brand & semantic color tokens */
-.claudian-container {
+.claudian-container,
+.claudian-settings,
+.claudian-inline-input-container,
+.claudian-inline-menu-layer {
   --claudian-brand: #D97757;
   --claudian-brand-rgb: 217, 119, 87;
+  --claudian-provider-logo: var(--claudian-brand-claude);
+  --claudian-brand-neutral: #fff;
+  --claudian-brand-neutral-rgb: 255, 255, 255;
   --claudian-brand-claude: #D97757;
   --claudian-brand-claude-rgb: 217, 119, 87;
   --claudian-brand-codex: #d0d0d0;
   --claudian-brand-codex-rgb: 208, 208, 208;
   --claudian-brand-opencode: #B8B8B8;
   --claudian-brand-opencode-rgb: 184, 184, 184;
-  --claudian-brand-pi: #ffffff;
+  --claudian-brand-pi: #fff;
   --claudian-brand-pi-rgb: 255, 255, 255;
-  --claudian-brand-grok: #ffffff;
+  --claudian-brand-grok: #fff;
   --claudian-brand-grok-rgb: 255, 255, 255;
+  --claudian-brand-deepseek: #4D6BFE;
+  --claudian-brand-antigravity: #3186FF;
   --claudian-error: #dc3545;
-  --claudian-error-rgb: 220, 53, 69;
-  --claudian-compact: #5bc0de;
+
+  /* Shared side-chat accent. */
+  --claudian-side-chat: #60a5fa;
+
+  /* Tick on the current choice in toolbar menus. */
+  --claudian-selection-check: #86efac;
 }
 
-body.theme-light .claudian-container {
-  --claudian-brand-codex: #000000;
+body.theme-light .claudian-container,
+body.theme-light .claudian-settings,
+body.theme-light .claudian-inline-input-container,
+body.theme-light .claudian-inline-menu-layer {
+  --claudian-brand-neutral: #000;
+  --claudian-brand-neutral-rgb: 0, 0, 0;
+  --claudian-brand-codex: #000;
   --claudian-brand-codex-rgb: 0, 0, 0;
-  --claudian-brand-opencode: #707070;
-  --claudian-brand-opencode-rgb: 112, 112, 112;
-  --claudian-brand-pi: #000000;
-  --claudian-brand-pi-rgb: 0, 0, 0;
-  --claudian-brand-grok: #000000;
+  --claudian-brand-opencode: #4B4646;
+  --claudian-brand-opencode-rgb: 75, 70, 70;
+  --claudian-brand-pi: #1F1F1F;
+  --claudian-brand-pi-rgb: 31, 31, 31;
+  --claudian-brand-grok: #000;
   --claudian-brand-grok-rgb: 0, 0, 0;
+  --claudian-selection-check: #16a34a;
 }
 
-/* Active-provider alias for single-provider surfaces. */
-.claudian-container[data-provider="claude"] {
+/* Active-provider aliases (chat, zen, and the inline edit composer and its menu layer): `--claudian-provider-logo` colours provider icons, `--claudian-brand` the other accents.
+   A provider tab in the model menu or settings takes its own provider's. */
+.claudian-container[data-provider="claude"],
+.claudian-inline-input-container[data-provider="claude"],
+.claudian-inline-menu-layer[data-provider="claude"],
+.claudian-model-provider-tab[data-provider="claude"],
+.claudian-settings-provider-tab[data-provider="claude"] {
   --claudian-brand: var(--claudian-brand-claude);
   --claudian-brand-rgb: var(--claudian-brand-claude-rgb);
+  --claudian-provider-logo: var(--claudian-brand-claude);
 }
 
-.claudian-container[data-provider="codex"] {
+.claudian-container[data-provider="codex"],
+.claudian-inline-input-container[data-provider="codex"],
+.claudian-inline-menu-layer[data-provider="codex"],
+.claudian-model-provider-tab[data-provider="codex"],
+.claudian-settings-provider-tab[data-provider="codex"] {
   --claudian-brand: var(--claudian-brand-codex);
   --claudian-brand-rgb: var(--claudian-brand-codex-rgb);
+  --claudian-provider-logo: var(--claudian-brand-codex);
 }
 
-.claudian-container[data-provider="opencode"] {
+.claudian-container[data-provider="opencode"],
+.claudian-inline-input-container[data-provider="opencode"],
+.claudian-inline-menu-layer[data-provider="opencode"],
+.claudian-model-provider-tab[data-provider="opencode"],
+.claudian-settings-provider-tab[data-provider="opencode"] {
   --claudian-brand: var(--claudian-brand-opencode);
   --claudian-brand-rgb: var(--claudian-brand-opencode-rgb);
+  --claudian-provider-logo: var(--claudian-brand-opencode);
 }
 
-.claudian-container[data-provider="pi"] {
+.claudian-container[data-provider="pi"],
+.claudian-inline-input-container[data-provider="pi"],
+.claudian-inline-menu-layer[data-provider="pi"],
+.claudian-model-provider-tab[data-provider="pi"],
+.claudian-settings-provider-tab[data-provider="pi"] {
   --claudian-brand: var(--claudian-brand-pi);
   --claudian-brand-rgb: var(--claudian-brand-pi-rgb);
+  --claudian-provider-logo: var(--claudian-brand-pi);
 }
 
-.claudian-container[data-provider="grok"] {
+.claudian-container[data-provider="grok"],
+.claudian-inline-input-container[data-provider="grok"],
+.claudian-inline-menu-layer[data-provider="grok"],
+.claudian-model-provider-tab[data-provider="grok"],
+.claudian-settings-provider-tab[data-provider="grok"] {
   --claudian-brand: var(--claudian-brand-grok);
   --claudian-brand-rgb: var(--claudian-brand-grok-rgb);
+  --claudian-provider-logo: var(--claudian-brand-grok);
+}
+
+.claudian-container[data-provider="antigravity"],
+.claudian-inline-input-container[data-provider="antigravity"],
+.claudian-inline-menu-layer[data-provider="antigravity"],
+.claudian-model-provider-tab[data-provider="antigravity"],
+.claudian-settings-provider-tab[data-provider="antigravity"] {
+  /* Antigravity blue marks only its logo; its other accents read as normal text. */
+  --claudian-brand: var(--claudian-brand-neutral);
+  --claudian-brand-rgb: var(--claudian-brand-neutral-rgb);
+  --claudian-provider-logo: var(--claudian-brand-antigravity);
+}
+
+.claudian-container[data-provider="deepseek"],
+.claudian-inline-input-container[data-provider="deepseek"],
+.claudian-inline-menu-layer[data-provider="deepseek"],
+.claudian-model-provider-tab[data-provider="deepseek"],
+.claudian-settings-provider-tab[data-provider="deepseek"] {
+  /* DeepSeek blue marks only its logo; its other accents read as normal text. */
+  --claudian-brand: var(--claudian-brand-neutral);
+  --claudian-brand-rgb: var(--claudian-brand-neutral-rgb);
+  --claudian-provider-logo: var(--claudian-brand-deepseek);
 }

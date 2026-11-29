@@ -1,19 +1,16 @@
 /**
- * @jest-environment jsdom
+ * @vitest-environment jsdom
  */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import * as os from 'node:os';
-import * as path from 'node:path';
-import { deserialize, serialize } from 'node:v8';
+import { chmod } from 'node:fs/promises';
 
-import type { App, PluginManifest } from 'obsidian';
+import { DesktopVault } from '@test/helpers/core/DesktopVault';
+import type { PluginManifest } from 'obsidian';
 
 import { CLAUDIAN_SETTINGS_PATH } from '@/app/settings/ClaudianSettingsStorage';
 import type { ProviderExecutionEvent, ProviderInteractionPort } from '@/core/execution';
 import { ProviderWorkspaceRegistry } from '@/core/providers/ProviderWorkspaceRegistry';
 import ClaudianPlugin from '@/main';
-import { registerBuiltInProviders } from '@/providers';
 import { CopilotConnectionCoordinator } from '@/providers/copilot/app/CopilotConnectionCoordinator';
 import { computeCopilotEnvironmentHash } from '@/providers/copilot/env/CopilotSettingsReconciler';
 import { CopilotExecutionBackend } from '@/providers/copilot/execution/CopilotExecutionBackend';
@@ -22,8 +19,8 @@ import { updateCopilotProviderSettings } from '@/providers/copilot/settings';
 import {
   createDeferred,
   FakeCopilotSdkClient,
-  FakeCopilotSdkRuntime,
-} from '../../../unit/providers/copilot/sdk/FakeCopilotSdkRuntime';
+  FakeCopilotSDKRuntime,
+} from '../../../unit/providers/copilot/sdk/FakeCopilotSDKRuntime';
 
 const manifest: PluginManifest = {
   author: 'Claudian',
@@ -38,44 +35,7 @@ const interactionPort: ProviderInteractionPort = {
   askUserQuestion: async () => { throw new Error('Unexpected question.'); },
   dismissInteraction: () => {},
   requestApproval: async () => { throw new Error('Unexpected approval.'); },
-  requestPlanDecision: async () => { throw new Error('Unexpected plan decision.'); },
 };
-
-beforeAll(() => {
-  global.structuredClone = <T>(value: T): T => deserialize(serialize(value)) as T;
-});
-
-function createApp(basePath: string, settings: Record<string, unknown>): App {
-  const files = new Map([[CLAUDIAN_SETTINGS_PATH, JSON.stringify(settings)]]);
-  const folders = new Set(['.claudian']);
-  return {
-    vault: {
-      adapter: {
-        basePath,
-        exists: async (file: string) => files.has(file) || folders.has(file),
-        list: async (folder: string) => ({
-          files: [...files.keys()].filter(file => path.posix.dirname(file) === folder),
-          folders: [...folders].filter(file => path.posix.dirname(file) === folder),
-        }),
-        mkdir: async (folder: string) => { folders.add(folder); },
-        read: async (file: string) => {
-          const content = files.get(file);
-          if (content === undefined) throw new Error(`Missing test file: ${file}`);
-          return content;
-        },
-        remove: async (file: string) => { files.delete(file); },
-        write: async (file: string, content: string) => { files.set(file, content); },
-      },
-    },
-    workspace: {
-      getLeavesOfType: () => [],
-      iterateAllLeaves: () => {},
-      layoutReady: true,
-      on: () => ({}),
-      offref: () => {},
-    },
-  } as unknown as App;
-}
 
 async function collect(events: AsyncIterable<ProviderExecutionEvent>): Promise<ProviderExecutionEvent[]> {
   const result: ProviderExecutionEvent[] = [];
@@ -88,10 +48,10 @@ describe('Copilot connection through the application lifecycle boundary', () => 
     ['same', 'gpt-5-mini', 'copilot/gpt-5-mini'],
     ['different', 'gpt-5', 'copilot/gpt-5'],
   ])('keeps an active chat running when confirming a %s model', async (_label, model, selection) => {
-    registerBuiltInProviders();
-    const directory = await mkdtemp(path.join(os.tmpdir(), 'claudian-connect-lifecycle-'));
-    const cliPath = path.join(directory, 'copilot.js');
-    await writeFile(cliPath, 'throw new Error("The fake SDK must not launch a CLI.");\n', { mode: 0o700 });
+    const vault = await DesktopVault.create();
+    const cliPath = vault.resolve('copilot.js');
+    await vault.write('copilot.js', 'throw new Error("This test uses the fake SDK.");\n');
+    await chmod(cliPath, 0o700);
     const settings: Record<string, unknown> = {
       model: 'copilot/gpt-5-mini',
       settingsProvider: 'copilot',
@@ -112,11 +72,12 @@ describe('Copilot connection through the application lifecycle boundary', () => 
     updateCopilotProviderSettings(settings, {
       environmentHash: computeCopilotEnvironmentHash(settings),
     });
-    const app = createApp(path.join(directory, 'vault'), settings);
-    const plugin = new ClaudianPlugin(app, manifest);
+    await vault.write(CLAUDIAN_SETTINGS_PATH, JSON.stringify(settings));
+    const plugin = new ClaudianPlugin(vault.app, manifest);
+    await plugin.onload();
     const started = createDeferred();
     const finish = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       models: [
         {
           capabilities: {
@@ -148,23 +109,22 @@ describe('Copilot connection through the application lifecycle boundary', () => 
       runtime,
     });
     try {
-      await plugin.loadSettings();
       await ProviderWorkspaceRegistry.ensureInitialized(plugin.providerHost, 'copilot', 'connection-test');
       const registry = plugin.executionLifecycleRegistry;
       const lease = registry.acquire(
-        new CopilotExecutionBackend(plugin.providerHost, { runtime }),
+        new CopilotExecutionBackend(plugin.providerHost.getRuntimeHost('copilot'), { runtime }),
         {
           interactionPort,
           lifecycle: 'persistent',
           nativePersistence: 'provider-default',
-          vaultWorkingDirectory: path.join(directory, 'vault'),
+          workingDirectory: vault.root,
         },
         'chat',
       );
       const turn = collect(lease.session.execute({
         configuration: {
           model: 'copilot/gpt-5-mini',
-          systemInstructions: { instructions: 'Reply concisely.', kind: 'explicit' },
+          systemInstructions: { instructions: 'Reply concisely.', kind: 'main-agent' },
         },
         input: [{ text: 'Keep working.', type: 'text' }],
         signal: new AbortController().signal,
@@ -193,9 +153,9 @@ describe('Copilot connection through the application lifecycle boundary', () => 
     } finally {
       finish.resolve();
       await connection.dispose();
-      await plugin.executionLifecycleRegistry.dispose();
-      await ProviderWorkspaceRegistry.disposeInitialized();
-      await rm(directory, { force: true, recursive: true });
+      plugin.onunload();
+      await plugin['applicationShutdownPromise'];
+      await vault.dispose();
     }
   });
 });

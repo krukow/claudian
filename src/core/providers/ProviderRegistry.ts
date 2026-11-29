@@ -1,23 +1,25 @@
-import { getVaultPath } from '../../utils/path';
-import { InlineEditService as SharedInlineEditService } from '../auxiliary/InlineEditService';
-import { InstructionRefineService as SharedInstructionRefineService } from '../auxiliary/InstructionRefineService';
+import type { AuxiliaryExecutionContext } from '../auxiliary/AuxiliaryExecutionContext';
+import { InlineEditService } from '../auxiliary/InlineEditService';
+import { RoutedTitleGenerationService } from '../auxiliary/RoutedTitleGenerationService';
 import { TitleGenerationService as SharedTitleGenerationService } from '../auxiliary/TitleGenerationService';
 import type {
   ProviderExecutionBackend,
   ProviderInteractionPort,
 } from '../execution';
 import { resolveTitleGenerationLocale } from '../prompt/titleGeneration';
+import type { AskUserAnswers, ToolCallInfo } from '../types';
+import { findAvailableModelOption } from './models/modelOptions';
+import { ProviderModelUnavailableError } from './models/ProviderModelUnavailableError';
 import { decodeProviderModelSelectionId } from './modelSelection';
 import type { ProviderHost } from './ProviderHost';
 import { ProviderWorkspaceRegistry } from './ProviderWorkspaceRegistry';
 import {
   DEFAULT_CHAT_PROVIDER_ID,
-  type InlineEditService,
-  type InstructionRefineService,
   type ProviderCapabilities,
   type ProviderChatUIConfig,
   type ProviderConversationHistoryService,
   type ProviderId,
+  type ProviderModelPolicy,
   type ProviderRegistration,
   type ProviderSettingsReconciler,
   type ProviderSettingsStorageAdapter,
@@ -25,7 +27,6 @@ import {
   type ProviderSubagentHistoryService,
   type ProviderTaskResultInterpreter,
   type ProviderUIOption,
-  type TitleGenerationCallback,
   type TitleGenerationService,
 } from './types';
 
@@ -54,6 +55,15 @@ export class ProviderRegistry {
     return registration;
   }
 
+  static async resolveExecutionWorkingDirectory(
+    plugin: ProviderHost,
+    providerId: ProviderId,
+    hostWorkingDirectory: string,
+  ): Promise<string> {
+    const resolve = this.getProviderRegistration(providerId).resolveExecutionWorkingDirectory;
+    return resolve ? resolve(plugin, hostWorkingDirectory) : hostWorkingDirectory;
+  }
+
   static createExecutionBackend(
     plugin: ProviderHost,
     providerId: ProviderId = DEFAULT_CHAT_PROVIDER_ID,
@@ -69,58 +79,60 @@ export class ProviderRegistry {
     return factory?.(plugin) ?? null;
   }
 
-  static createTitleGenerationService(plugin: ProviderHost, providerId?: ProviderId): TitleGenerationService {
-    if (!providerId) {
-      return new RoutedTitleGenerationService(plugin);
-    }
-    const registration = this.getProviderRegistration(providerId);
-    return new SharedTitleGenerationService({
-      ...this.createAuxiliaryExecutionContext(plugin, providerId),
-      resolveLocale: () => resolveTitleGenerationLocale(plugin.settings),
-      resolveModel: registration.resolveTitleGenerationModel
-        ? () => registration.resolveTitleGenerationModel?.(plugin)
-        : undefined,
+  static createTitleGenerationService(plugin: ProviderHost): TitleGenerationService {
+    return new RoutedTitleGenerationService({
+      resolveProviderId: () => this.resolveTitleGenerationSelection(plugin.settings)?.providerId ?? null,
+      initializeProvider: provider => ProviderWorkspaceRegistry.ensureInitialized(
+        plugin, provider, 'title-generation',
+      ),
+      createService: providerId => {
+        const registration = this.getProviderRegistration(providerId);
+        return new SharedTitleGenerationService({
+          ...this.createAuxiliaryExecutionContext(plugin, providerId),
+          resolveLocale: () => resolveTitleGenerationLocale(plugin.settings),
+          resolveModel: () => {
+            const selection = this.resolveTitleGenerationSelection(plugin.settings);
+            if (!selection || selection.providerId !== providerId) {
+              throw new ProviderModelUnavailableError(registration.displayName);
+            }
+            return selection.model;
+          },
+        });
+      },
     });
   }
 
-  static resolveTitleGenerationProviderId(settings: Record<string, unknown>): ProviderId {
+  static resolveTitleGenerationSelection(settings: Record<string, unknown>): { providerId: ProviderId; model: string } | null {
     const titleModel = typeof settings.titleGenerationModel === 'string'
       ? settings.titleGenerationModel.trim()
       : '';
+    if (!titleModel) return null;
 
-    if (!titleModel) {
-      return this.isEnabled(DEFAULT_CHAT_PROVIDER_ID, settings)
-        ? DEFAULT_CHAT_PROVIDER_ID
-        : this.resolveSettingsProviderId(settings);
-    }
-
-    return this.resolveProviderForModel(titleModel, settings, {
-      fallbackProviderId: DEFAULT_CHAT_PROVIDER_ID,
-      onlyEnabledProviders: true,
+    const candidates = this.getRegisteredProviderIds().flatMap(providerId => {
+      if (!this.isEnabled(providerId, settings)) return [];
+      const model = findAvailableModelOption(providerId, this.getModelPolicy(providerId), titleModel, settings);
+      return model ? [{ providerId, model }] : [];
     });
+    return candidates.length === 1 ? candidates[0] : null;
   }
 
-  static createInstructionRefineService(plugin: ProviderHost, providerId: ProviderId = DEFAULT_CHAT_PROVIDER_ID): InstructionRefineService {
-    return new SharedInstructionRefineService(
-      this.createAuxiliaryExecutionContext(plugin, providerId),
-    );
-  }
-
-  static createInlineEditService(plugin: ProviderHost, providerId: ProviderId = DEFAULT_CHAT_PROVIDER_ID): InlineEditService {
-    return new SharedInlineEditService(
-      this.createAuxiliaryExecutionContext(plugin, providerId),
-    );
+  static createInlineEditService(plugin: ProviderHost, providerId: ProviderId): InlineEditService {
+    return new InlineEditService(this.createAuxiliaryExecutionContext(plugin, providerId));
   }
 
   private static createAuxiliaryExecutionContext(
     plugin: ProviderHost,
     providerId: ProviderId,
-  ) {
+  ): AuxiliaryExecutionContext {
     return {
+      nativePersistence: this.getCapabilities(providerId).supportsEphemeralSessions
+        ? 'disabled-if-supported'
+        : 'provider-default',
       backend: this.createExecutionBackend(plugin, providerId),
       interactionPort: PASSIVE_AUXILIARY_INTERACTION_PORT,
       lifecycleRegistry: plugin.executionLifecycleRegistry,
-      vaultWorkingDirectory: getVaultPath(plugin.app) ?? '.',
+      workingDirectory: plugin.workingDirectory ?? '.',
+      resolveExecutionWorkingDirectory: workingDirectory => this.resolveExecutionWorkingDirectory(plugin, providerId, workingDirectory),
     };
   }
 
@@ -142,16 +154,33 @@ export class ProviderRegistry {
     return this.getProviderRegistration(providerId).subagentAdapter ?? null;
   }
 
+  static formatQuestionReply(providerId: ProviderId, tool: ToolCallInfo, answers: AskUserAnswers) {
+    return this.getProviderRegistration(providerId).formatQuestionReply?.(tool, answers) ?? null;
+  }
+
   static getCapabilities(providerId: ProviderId = DEFAULT_CHAT_PROVIDER_ID): ProviderCapabilities {
     return this.getProviderRegistration(providerId).capabilities;
+  }
+
+  static supportsSessionTools(providerId: ProviderId | null): boolean {
+    return providerId !== null && this.registrations[providerId]?.capabilities?.supportsSessionTools === true;
   }
 
   static getEnvironmentKeyPatterns(providerId: ProviderId): RegExp[] {
     return this.getProviderRegistration(providerId).environmentKeyPatterns ?? [];
   }
 
+  static getModelPolicy(providerId: ProviderId = DEFAULT_CHAT_PROVIDER_ID): ProviderModelPolicy {
+    return this.getProviderRegistration(providerId).modelPolicy;
+  }
+
   static getChatUIConfig(providerId: ProviderId = DEFAULT_CHAT_PROVIDER_ID): ProviderChatUIConfig {
     return this.getProviderRegistration(providerId).chatUIConfig;
+  }
+
+  static prepareAssistantMarkdown(providerId: ProviderId, markdown: string): string {
+    const ui = Object.hasOwn(this.registrations, providerId) ? this.registrations[providerId]?.chatUIConfig : undefined;
+    return ui?.prepareAssistantMarkdown?.(markdown) ?? markdown;
   }
 
   static getTitleGenerationModelOptions(
@@ -165,14 +194,15 @@ export class ProviderRegistry {
         continue;
       }
 
-      for (const option of this.getChatUIConfig(providerId).getModelOptions(settings)) {
+      for (const option of this.getModelPolicy(providerId).getModelOptions(settings)) {
         if (seenValues.has(option.value)) {
           continue;
         }
         seenValues.add(option.value);
         options.push({
           ...option,
-          label: `${this.getProviderDisplayName(providerId)}: ${option.label}`,
+          // The flat list has no group headings, so an upstream group stays in the label.
+          label: `${this.getProviderDisplayName(providerId)}: ${option.group ? `${option.group}/` : ''}${option.label}`,
         });
       }
     }
@@ -204,7 +234,7 @@ export class ProviderRegistry {
       ));
   }
 
-  /** Provider order as presented from top to bottom in the blank-tab model selector. */
+  /** Priority for choosing a blank tab's default provider when no model was selected before. */
   static getBlankTabProviderIds(settings: Record<string, unknown>): ProviderId[] {
     return this.getEnabledProviderIds(settings).reverse();
   }
@@ -257,120 +287,32 @@ export class ProviderRegistry {
     settings: Record<string, unknown> = {},
     options: {
       onlyEnabledProviders?: boolean;
-      fallbackProviderId?: ProviderId;
     } = {},
-  ): ProviderId {
+  ): ProviderId | null {
     const providerIds = options.onlyEnabledProviders
       ? this.getEnabledProviderIds(settings)
       : this.getRegisteredProviderIds();
-    const fallbackProviderId = (
-      options.fallbackProviderId
-      && (!options.onlyEnabledProviders || this.isEnabled(options.fallbackProviderId, settings))
-    )
-      ? options.fallbackProviderId
-      : (options.onlyEnabledProviders
-        ? this.resolveSettingsProviderId(settings)
-        : DEFAULT_CHAT_PROVIDER_ID);
     const decodedSelection = decodeProviderModelSelectionId(model);
 
-    if (
-      decodedSelection
-      && providerIds.includes(decodedSelection.providerId)
-      && (!options.onlyEnabledProviders || this.isEnabled(decodedSelection.providerId, settings))
-    ) {
+    if (decodedSelection && providerIds.includes(decodedSelection.providerId)) {
       return decodedSelection.providerId;
     }
 
-    for (const providerId of providerIds) {
-      if (providerId === fallbackProviderId) {
-        continue;
-      }
-
-      if (this.getChatUIConfig(providerId).ownsModel(model, settings)) {
-        return providerId;
-      }
-    }
-
-    return fallbackProviderId;
+    if (decodedSelection) return null;
+    const owners = providerIds.filter(providerId => this.getModelPolicy(providerId).ownsModel(model, settings));
+    return owners.length === 1 ? owners[0] : null;
   }
 
-  static getCustomModelIds(envVars: Record<string, string>): Set<string> {
-    const ids = new Set<string>();
-    for (const providerId of this.getRegisteredProviderIds()) {
-      for (const modelId of this.getChatUIConfig(providerId).getCustomModelIds(envVars)) {
-        ids.add(modelId);
-      }
-    }
-    return ids;
-  }
 }
 
 const PASSIVE_AUXILIARY_INTERACTION_PORT: ProviderInteractionPort = {
   requestApproval: async request => ({
-    decision: 'cancel',
     interactionId: request.interactionId,
+    value: null,
   }),
   askUserQuestion: async request => ({
     answers: null,
     interactionId: request.interactionId,
   }),
-  requestPlanDecision: async request => ({
-    decision: null,
-    interactionId: request.interactionId,
-  }),
   dismissInteraction: () => undefined,
 };
-
-interface ActiveTitleGeneration {
-  service: TitleGenerationService;
-}
-
-class RoutedTitleGenerationService implements TitleGenerationService {
-  private readonly activeGenerations = new Map<string, ActiveTitleGeneration>();
-
-  constructor(private readonly plugin: ProviderHost) {}
-
-  async generateTitle(
-    conversationId: string,
-    userMessage: string,
-    callback: TitleGenerationCallback,
-  ): Promise<void> {
-    const providerId = ProviderRegistry.resolveTitleGenerationProviderId(
-      this.plugin.settings,
-    );
-    await ProviderWorkspaceRegistry.ensureInitialized(
-      this.plugin,
-      providerId,
-      'title-generation',
-    );
-    const service = ProviderRegistry.createTitleGenerationService(this.plugin, providerId);
-    const generation = { service };
-    const previous = this.activeGenerations.get(conversationId);
-
-    this.activeGenerations.set(conversationId, generation);
-    previous?.service.cancel();
-
-    try {
-      await service.generateTitle(conversationId, userMessage, async (convId, result) => {
-        if (this.activeGenerations.get(conversationId) !== generation) {
-          return;
-        }
-        await callback(convId, result);
-      });
-    } finally {
-      if (this.activeGenerations.get(conversationId) === generation) {
-        this.activeGenerations.delete(conversationId);
-      }
-    }
-  }
-
-  cancel(): void {
-    const services = new Set<TitleGenerationService>(
-      [...this.activeGenerations.values()].map(generation => generation.service),
-    );
-    this.activeGenerations.clear();
-    for (const service of services) {
-      service.cancel();
-    }
-  }
-}

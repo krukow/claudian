@@ -1,40 +1,61 @@
 import { CODEX_SPARK_MODEL, TEST_CODEX_CATALOG } from '@test/helpers/codexModels';
 
+import { getInstallationKey } from '@/core/device/InstallationKey';
+import { resolveCodexReasoningSummary } from '@/providers/codex/config';
 import {
-  applyCodexModelDefaults,
-  createCodexVisibleModelFilter,
   DEFAULT_CODEX_PROVIDER_SETTINGS,
-  getCodexProviderSettings,
-  getEffectiveCodexReasoningSummary,
   getVisibleCodexModelIds,
   normalizeCodexModelAliases,
-  normalizeCodexStoredConfig,
   normalizeCodexVisibleModels,
+} from '@/providers/codex/config';
+import {
+  applyCodexModelDefaults,
+  getCodexProviderSettings,
+  normalizeCodexStoredConfig,
+  projectCodexModelSettings,
   updateCodexProviderSettings,
 } from '@/providers/codex/settings';
-
-const mockGetHostnameKey = jest.fn(() => 'host-a');
 const originalPlatform = process.platform;
-
-jest.mock('@/utils/env', () => ({
-  ...jest.requireActual('@/utils/env'),
-  getHostnameKey: () => mockGetHostnameKey(),
-}));
 
 describe('codex settings', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetHostnameKey.mockReturnValue('host-a');
+    vi.clearAllMocks();
   });
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: originalPlatform });
   });
 
+  it.each(['pragmatic', 'friendly', 'none'] as const)('persists the %s response style while stripping retired manual model settings', (responseStyle) => {
+    const settings = { providerConfigs: { codex: { customModels: 'custom' } } };
+    updateCodexProviderSettings(settings, { responseStyle });
+    expect(getCodexProviderSettings(settings)).toMatchObject({ responseStyle });
+    expect(settings.providerConfigs.codex).not.toHaveProperty('customModels');
+  });
+
+  it.each([undefined, null, '', 'invalid', 42, {}, []])('normalizes invalid response style %o to pragmatic', (responseStyle) => {
+    const settings = { providerConfigs: { codex: { responseStyle } } };
+    expect(getCodexProviderSettings(settings)).toMatchObject({ responseStyle: 'pragmatic' });
+    expect(normalizeCodexStoredConfig(settings).config).toMatchObject({ responseStyle: 'pragmatic' });
+  });
+
+  it.each(['default', 'low', 'medium', 'high'] as const)('persists %s response verbosity', (responseVerbosity) => {
+    const settings = {};
+    updateCodexProviderSettings(settings, { responseVerbosity });
+    expect(getCodexProviderSettings(settings).responseVerbosity).toBe(responseVerbosity);
+    expect(normalizeCodexStoredConfig(settings).config.responseVerbosity).toBe(responseVerbosity);
+  });
+
+  it.each([undefined, null, '', 'invalid', 42, {}, []])('inherits Codex verbosity for invalid saved value %o', (responseVerbosity) => {
+    const settings = { providerConfigs: { codex: { responseVerbosity } } };
+    expect(getCodexProviderSettings(settings).responseVerbosity).toBe('default');
+    expect(normalizeCodexStoredConfig(settings).config.responseVerbosity).toBe('default');
+  });
+
   it('defaults installationMethod to native-windows, ultra effort off, and leaves wslDistroOverride empty', () => {
     const settings = getCodexProviderSettings({});
 
-    expect(settings.customModels).toBe('');
+    expect(settings).not.toHaveProperty('customModels');
     expect(settings.modelAliases).toEqual({});
     expect(settings.visibleModels).toBeNull();
     expect(settings.enableUltraEffort).toBe(false);
@@ -50,14 +71,14 @@ describe('codex settings', () => {
         codex: {
           cliPathsByHost: ['/array/codex'],
           wslDistroOverridesByHost: {
-            ' host-a ': ' Ubuntu ',
+            [` ${getInstallationKey()} `]: ' Ubuntu ',
             invalid: 42,
           },
         },
       },
     })).toMatchObject({
       cliPathsByHost: {},
-      wslDistroOverridesByHost: { 'host-a': 'Ubuntu' },
+      wslDistroOverridesByHost: { [getInstallationKey()]: 'Ubuntu' },
     });
   });
 
@@ -93,9 +114,9 @@ describe('codex settings', () => {
 
   it('treats a null visibility filter as all discovered models', () => {
     const discoveredModels = [
-      { model: 'gpt-5.5' },
-      { model: 'gpt-5.4-mini' },
-    ] as any;
+      { ...TEST_CODEX_CATALOG[0], model: 'gpt-5.5' },
+      { ...TEST_CODEX_CATALOG[1], model: 'gpt-5.4-mini' },
+    ];
 
     expect(getVisibleCodexModelIds(null, discoveredModels)).toEqual([
       'gpt-5.5',
@@ -103,32 +124,32 @@ describe('codex settings', () => {
     ]);
   });
 
-  it('normalizes an explicit visibility filter against the discovered catalog', () => {
-    const discoveredModels = [
-      { model: 'gpt-5.5' },
-      { model: 'gpt-5.4-mini' },
-    ] as any;
-
+  it('normalizes explicit visible models while retaining unavailable selections', () => {
     expect(normalizeCodexVisibleModels(
-      [' gpt-5.4-mini ', 'missing-model', 'gpt-5.4-mini', 42],
-      discoveredModels,
-    )).toEqual(['gpt-5.4-mini']);
-    expect(normalizeCodexVisibleModels(undefined, discoveredModels)).toBeNull();
-    expect(createCodexVisibleModelFilter(
-      ['gpt-5.5', 'gpt-5.4-mini'],
-      discoveredModels,
-    )).toEqual(['gpt-5.5', 'gpt-5.4-mini']);
+      [' gpt-5.4-mini ', 'missing-model', 'gpt-5.4-mini', 42]
+    )).toEqual(['gpt-5.4-mini', 'missing-model']);
+    expect(normalizeCodexVisibleModels(undefined)).toBeNull();
   });
 
-  it('normalizes model aliases against the discovered catalog', () => {
-    expect(normalizeCodexModelAliases({
-      ' gpt-5.5 ': '  Primary  ',
-      'gpt-5.4-mini': ' ',
-      missing: 'Missing',
-      invalid: 42,
-    }, TEST_CODEX_CATALOG as any)).toEqual({
-      'gpt-5.5': 'Primary',
+  it('normalizes model aliases while retaining unknown model ids', () => {
+    const input = Object.setPrototypeOf(JSON.parse(
+      '{" gpt-5.5 ":"  Primary  ","gpt-5.4-mini":" ","missing":"Missing","invalid":42," ":"Blank key","__proto__":" Custom Proto ","constructor":"Custom Constructor"}',
+    ), { inherited: 'Ignore' });
+    const aliases = normalizeCodexModelAliases(input);
+
+    expect(aliases).toEqual(JSON.parse(
+      '{"gpt-5.5":"Primary","missing":"Missing","__proto__":"Custom Proto","constructor":"Custom Constructor"}',
+    ));
+    expect(Object.keys(aliases)).toEqual(['gpt-5.5', 'missing', '__proto__', 'constructor']);
+    expect(Object.getPrototypeOf(aliases)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(aliases, '__proto__')).toEqual({
+      value: 'Custom Proto', enumerable: true, writable: true, configurable: true,
     });
+    expect(JSON.parse(JSON.stringify(aliases))).toEqual(aliases);
+  });
+
+  it.each([null, undefined, 'alias', 42, []])('ignores non-record aliases: %o', value => {
+    expect(normalizeCodexModelAliases(value)).toEqual({});
   });
 
   it('persists aliases only for visible models', () => {
@@ -213,7 +234,7 @@ describe('codex settings', () => {
     });
   });
 
-  it('retargets global Codex projections when their discovered model is hidden', () => {
+  it('preserves global Codex projections when their model is hidden', () => {
     const settingsBag: Record<string, unknown> = {
       settingsProvider: 'codex',
       model: 'gpt-5.5',
@@ -234,17 +255,17 @@ describe('codex settings', () => {
     updateCodexProviderSettings(settingsBag, { visibleModels: ['gpt-5.4-mini'] });
 
     expect(settingsBag).toMatchObject({
-      model: 'gpt-5.4-mini',
-      effortLevel: 'medium',
-      serviceTier: 'default',
-      titleGenerationModel: 'gpt-5.4-mini',
-      savedProviderModel: { codex: 'gpt-5.4-mini' },
-      savedProviderEffort: { codex: 'medium' },
-      savedProviderServiceTier: { codex: 'default' },
+      model: 'gpt-5.5',
+      effortLevel: 'high',
+      serviceTier: 'priority',
+      titleGenerationModel: 'gpt-5.5',
+      savedProviderModel: { codex: 'gpt-5.5' },
+      savedProviderEffort: { codex: 'high' },
+      savedProviderServiceTier: { codex: 'priority' },
     });
   });
 
-  it('retargets projections to the first ordered model that is currently available', () => {
+  it('preserves projections when only another ordered model is available', () => {
     const ultraOnlyModel = {
       ...TEST_CODEX_CATALOG[1],
       model: 'gpt-ultra-only',
@@ -269,8 +290,8 @@ describe('codex settings', () => {
     });
 
     expect(settingsBag).toMatchObject({
-      model: 'gpt-5.4-mini',
-      savedProviderModel: { codex: 'gpt-5.4-mini' },
+      model: 'gpt-5.5',
+      savedProviderModel: { codex: 'gpt-5.5' },
     });
   });
 
@@ -309,7 +330,6 @@ describe('codex settings', () => {
   });
 
   it('preserves hostname-scoped settings without assigning them to the current device', () => {
-    mockGetHostnameKey.mockReturnValue('device:current');
 
     const settings = getCodexProviderSettings({
       providerConfigs: {
@@ -365,10 +385,10 @@ describe('codex settings', () => {
       installationMethod: 'wsl',
       wslDistroOverride: 'Ubuntu-24.04',
       installationMethodsByHost: {
-        'host-a': 'wsl',
+        [getInstallationKey()]: 'wsl',
       },
       wslDistroOverridesByHost: {
-        'host-a': 'Ubuntu-24.04',
+        [getInstallationKey()]: 'Ubuntu-24.04',
       },
     });
   });
@@ -393,9 +413,9 @@ describe('codex settings', () => {
       wslDistroOverride: '  ',
     });
 
+    // The default method is stored as the absence of the current host's entry.
     expect(next.installationMethodsByHost).toEqual({
       'host-b': 'wsl',
-      'host-a': 'native-windows',
     });
     expect(next.wslDistroOverridesByHost).toEqual({
       'host-b': 'Debian',
@@ -408,11 +428,11 @@ describe('codex settings', () => {
       providerConfigs: {
         codex: {
           installationMethodsByHost: {
-            'host-a': 'wsl',
+            [getInstallationKey()]: 'wsl',
             'host-b': 'wsl',
           },
           wslDistroOverridesByHost: {
-            'host-a': 'Ubuntu-24.04',
+            [getInstallationKey()]: 'Ubuntu-24.04',
             'host-b': 'Debian',
           },
         },
@@ -449,11 +469,11 @@ describe('codex settings', () => {
             installationMethod: 'native-windows',
             wslDistroOverride: '',
             installationMethodsByHost: {
-              'host-a': 'wsl',
+              [getInstallationKey()]: 'wsl',
               'host-b': 'wsl',
             },
             wslDistroOverridesByHost: {
-              'host-a': 'Ubuntu-24.04',
+              [getInstallationKey()]: 'Ubuntu-24.04',
               'host-b': 'Debian',
             },
           },
@@ -461,7 +481,7 @@ describe('codex settings', () => {
       },
       {
         platform: 'darwin',
-        hostnameKey: 'host-a',
+        hostnameKey: getInstallationKey(),
       },
     );
 
@@ -475,11 +495,11 @@ describe('codex settings', () => {
         'host-b': 'Debian',
       },
     });
-    expect(result.config).not.toHaveProperty('installationMethod');
-    expect(result.config).not.toHaveProperty('wslDistroOverride');
+    expect(result.config).toHaveProperty('installationMethod');
+    expect(result.config).toHaveProperty('wslDistroOverride');
   });
 
-  it('migrates legacy Windows Codex installation scalars into current host maps', () => {
+  it('does not import retired Windows installation scalars', () => {
     const result = normalizeCodexStoredConfig(
       {
         providerConfigs: {
@@ -491,19 +511,15 @@ describe('codex settings', () => {
       },
       {
         platform: 'win32',
-        hostnameKey: 'host-a',
+        hostnameKey: getInstallationKey(),
       },
     );
 
-    expect(result.changed).toBe(true);
-    expect(result.config.installationMethodsByHost).toEqual({
-      'host-a': 'wsl',
-    });
-    expect(result.config.wslDistroOverridesByHost).toEqual({
-      'host-a': 'Ubuntu',
-    });
-    expect(result.config).not.toHaveProperty('installationMethod');
-    expect(result.config).not.toHaveProperty('wslDistroOverride');
+    expect(result.changed).toBe(false);
+    expect(result.config.installationMethodsByHost).toEqual({});
+    expect(result.config.wslDistroOverridesByHost).toEqual({});
+    expect(result.config).toHaveProperty('installationMethod');
+    expect(result.config).toHaveProperty('wslDistroOverride');
   });
 
   it('forces reasoning summary off for GPT-5.3 Codex Spark', () => {
@@ -515,8 +531,9 @@ describe('codex settings', () => {
       },
     };
 
-    expect(getEffectiveCodexReasoningSummary(settingsBag, CODEX_SPARK_MODEL)).toBe('none');
-    expect(getEffectiveCodexReasoningSummary(settingsBag, 'gpt-5.5')).toBe('detailed');
+    const codexSettings = getCodexProviderSettings(settingsBag);
+    expect(resolveCodexReasoningSummary(codexSettings, CODEX_SPARK_MODEL)).toBe('none');
+    expect(resolveCodexReasoningSummary(codexSettings, 'gpt-5.5')).toBe('detailed');
   });
 
   it('sets reasoning summary off when applying GPT-5.3 Codex Spark model defaults', () => {
@@ -532,4 +549,12 @@ describe('codex settings', () => {
 
     expect(getCodexProviderSettings(settingsBag).reasoningSummary).toBe('none');
   });
+});
+
+it('strips legacy manual models when decoding, writing, and projecting settings', () => {
+  const settings = { providerConfigs: { codex: { customModels: 'legacy-endpoint-model' } } };
+  expect(normalizeCodexStoredConfig(settings).config).not.toHaveProperty('customModels');
+  expect(projectCodexModelSettings(settings)).not.toHaveProperty('customModels');
+  updateCodexProviderSettings(settings, { responseStyle: 'friendly' });
+  expect(settings.providerConfigs.codex).not.toHaveProperty('customModels');
 });

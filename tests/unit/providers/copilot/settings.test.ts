@@ -134,15 +134,15 @@ describe('getCopilotProviderSettings', () => {
     });
   });
 
-  it('drops enabled models and aliases that no longer exist in the catalog', () => {
+  it('keeps explicit selections and aliases while unavailable', () => {
     const providerSettings = getCopilotProviderSettings(settingsWithConfig({
       discoveredModels: [discoveredModel],
       modelAliases: { 'claude-sonnet-4.5': 'Sonnet', 'retired-model': 'Ghost' },
       visibleModels: ['claude-sonnet-4.5', 'retired-model'],
     }));
 
-    expect(providerSettings.visibleModels).toEqual(['claude-sonnet-4.5']);
-    expect(providerSettings.modelAliases).toEqual({ 'claude-sonnet-4.5': 'Sonnet' });
+    expect(providerSettings.visibleModels).toEqual(['claude-sonnet-4.5', 'retired-model']);
+    expect(providerSettings.modelAliases).toEqual({ 'claude-sonnet-4.5': 'Sonnet', 'retired-model': 'Ghost' });
   });
 
   it('keeps a model an existing selection still points at', () => {
@@ -281,7 +281,13 @@ describe('updateCopilotProviderSettings', () => {
     expect(updated.cliPathsByHost).toEqual({});
   });
 
-  it('drops enabled models that a replacement catalog no longer contains', () => {
+  it('does not re-enable a legacy CLI path when replacing the host-specific map', () => {
+    const settings = settingsWithConfig({ cliPath: '/obsolete/copilot' });
+    const updated = updateCopilotProviderSettings(settings, { cliPathsByHost: {} });
+    expect(updated.cliPath).toBe('');
+  });
+
+  it('does not offer an unavailable model or forget its preferences', () => {
     const settings: Record<string, unknown> = {};
     updateCopilotProviderSettings(settings, {
       discoveredModels: [discoveredModel],
@@ -294,9 +300,10 @@ describe('updateCopilotProviderSettings', () => {
       discoveredModels: [{ ...discoveredModel, rawId: 'gpt-5' }],
     });
 
-    expect(updated.visibleModels).toEqual([]);
-    expect(updated.modelAliases).toEqual({});
-    expect(updated.preferredReasoningByModel).toEqual({});
+    expect(getEnabledCopilotModels(updated)).toEqual([]);
+    expect(updated.visibleModels).toEqual(['claude-sonnet-4.5']);
+    expect(updated.modelAliases).toEqual({ 'claude-sonnet-4.5': 'sonnet' });
+    expect(updated.preferredReasoningByModel).toEqual({ 'claude-sonnet-4.5': 'high' });
   });
 
   /**

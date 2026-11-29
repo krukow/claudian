@@ -1,6 +1,6 @@
 import {
+  DEFAULT_REASONING_VALUE,
   formatReasoningValueLabel,
-  resolvePreferredReasoningDefault,
 } from '../../core/providers/reasoning';
 
 /** Reasoning efforts Claudian recognizes in the CLI catalog and persisted settings. */
@@ -22,12 +22,12 @@ export interface CopilotDiscoveredModel {
   displayName: string;
   rawId: string;
   reasoningEfforts: CopilotReasoningEffort[];
+  reasoningMetadataResolved?: false;
   supportsReasoning: boolean;
   supportsVision: boolean;
 }
 
 export const COPILOT_MODEL_PREFIX = 'copilot/';
-export const COPILOT_CONTEXT_WINDOW_FALLBACK = 128_000;
 
 const REASONING_EFFORT_VALUES: ReadonlySet<string> = new Set(COPILOT_REASONING_EFFORTS);
 const REASONING_EFFORT_ORDER = new Map(
@@ -103,19 +103,9 @@ function sameCopilotDiscoveredModel(
     && left.supportsReasoning === right.supportsReasoning
     && left.supportsVision === right.supportsVision
     && left.defaultReasoningEffort === right.defaultReasoningEffort
+    && left.reasoningMetadataResolved === right.reasoningMetadataResolved
     && left.reasoningEfforts.length === right.reasoningEfforts.length
     && left.reasoningEfforts.every((effort, index) => effort === right.reasoningEfforts[index]);
-}
-
-export function findCopilotModel(
-  models: readonly CopilotDiscoveredModel[],
-  modelId: string,
-): CopilotDiscoveredModel | null {
-  const rawModelId = decodeCopilotModelId(modelId) ?? modelId.trim();
-  if (!rawModelId) {
-    return null;
-  }
-  return models.find(model => model.rawId === rawModelId) ?? null;
 }
 
 export function getCopilotReasoningOptions(
@@ -129,7 +119,7 @@ export function getCopilotReasoningOptions(
 
 /**
  * Resolves the effort a turn runs with. A stored preference wins when the model still
- * advertises it, then the model's own default, then the shared ordered fallback.
+ * advertises it. Do not turn on reasoning when the CLI explicitly defaults it off.
  */
 export function resolveCopilotDefaultReasoningEffort(
   model: CopilotDiscoveredModel | null | undefined,
@@ -145,29 +135,10 @@ export function resolveCopilotDefaultReasoningEffort(
     return preferred;
   }
 
-  const declaredDefault = model?.defaultReasoningEffort;
-  if (declaredDefault && available.includes(declaredDefault)) {
-    return declaredDefault;
+  if (model?.defaultReasoningEffort === 'none' && available.includes('none')) {
+    return 'none';
   }
-
-  const resolved = resolvePreferredReasoningDefault(available, available[0]);
-  return isCopilotReasoningEffort(resolved) ? resolved : available[0];
-}
-
-export function resolveCopilotContextWindow(
-  modelId: string,
-  models: readonly CopilotDiscoveredModel[],
-  customContextLimits: Record<string, number> = {},
-): number {
-  const model = findCopilotModel(models, modelId);
-  if (model?.contextWindow !== undefined) {
-    return model.contextWindow;
-  }
-
-  const rawModelId = decodeCopilotModelId(modelId);
-  const customLimit = customContextLimits[modelId]
-    ?? (rawModelId ? customContextLimits[rawModelId] : undefined);
-  return readWholeTokenCount(customLimit) ?? COPILOT_CONTEXT_WINDOW_FALLBACK;
+  return available.includes(DEFAULT_REASONING_VALUE) ? DEFAULT_REASONING_VALUE : null;
 }
 
 export function formatCopilotReasoningLabel(effort: CopilotReasoningEffort): string {
@@ -184,9 +155,8 @@ function normalizeCopilotDiscoveredModel(value: unknown): CopilotDiscoveredModel
     return null;
   }
 
-  const reasoningEfforts = normalizeReasoningEfforts(
-    value.reasoningEfforts ?? value.supportedReasoningEfforts,
-  );
+  const rawEfforts = value.reasoningEfforts ?? value.supportedReasoningEfforts;
+  const reasoningEfforts = normalizeReasoningEfforts(rawEfforts);
   const declaredDefault = readTrimmedString(
     value.defaultReasoningEffort ?? value.reasoningEffort,
   );
@@ -208,6 +178,8 @@ function normalizeCopilotDiscoveredModel(value: unknown): CopilotDiscoveredModel
     displayName,
     rawId,
     reasoningEfforts,
+    ...(value.reasoningMetadataResolved === false || (!Array.isArray(rawEfforts) && value.supportsReasoning !== false)
+      ? { reasoningMetadataResolved: false as const } : {}),
     supportsReasoning: reasoningEfforts.length > 0,
     supportsVision: value.supportsVision === true,
   };

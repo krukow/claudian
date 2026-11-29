@@ -1,41 +1,51 @@
 {
   "common": {
+    "inputSuggestions": "Подсказки ввода",
     "save": "Сохранить",
     "cancel": "Отмена",
     "delete": "Удалить",
     "edit": "Редактировать",
-    "preview": "Предпросмотр",
     "add": "Добавить",
-    "remove": "Удалить",
-    "clear": "Очистить",
     "clearAll": "Очистить всё",
-    "loading": "Загрузка",
     "error": "Ошибка",
-    "success": "Успех",
-    "warning": "Предупреждение",
     "confirm": "Подтвердить",
-    "settings": "Настройки",
-    "advanced": "Дополнительно",
-    "enabled": "Включено",
-    "disabled": "Отключено",
-    "platform": "Платформа",
     "refresh": "Обновить",
-    "rewind": "Откатить"
+    "retry": "Повторить",
+    "none": "Нет"
   },
   "chat": {
+    "responseControl": {
+      "label": "Остановить ответ",
+      "stop": "Остановить",
+      "stopping": "Остановка…"
+    },
+    "queue": {
+      "queued": "В очереди",
+      "steering": "Корректировка хода",
+      "steerNow": "Скорректировать сейчас",
+      "steerShortcut": "Сочетание клавиш: {shortcut}",
+      "edit": "Изменить сообщение в очереди",
+      "discard": "Удалить сообщение из очереди",
+      "images": "[изображения]"
+    },
+    "promptSuggestionHint": "Tab — принять",
+    "selectAvailableModel": "Перед отправкой выберите доступную модель.",
+    "reloadingHistory": "Этот чат был изменён вне Claudian и сейчас перезагружается. Отправьте сообщение снова после завершения загрузки.",
+    "changedOutsideWithBackgroundTask": "Этот чат был продолжен вне Claudian, пока фоновая задача из прежней сессии ещё выполняется. Остановите задачу или дождитесь её завершения, а затем повторите отправку.",
+    "selectAvailableTitleModel": "Выберите доступную модель для заголовков в настройках Claudian.",
     "rewind": {
       "confirmMessage": "Откатить до этой точки? Изменения файлов после этого сообщения могут быть перезаписаны или удалены. Это действие нельзя отменить.",
-      "confirmMessageConflicts": "Откатить до этой точки? Будут перезаписаны файлы, изменённые вне агента ({count}):\n{files}",
+      "confirmMessageConflicts": "Откатить до этой точки? Будут перезаписаны файлы, изменённые вне Agent ({count}):\n{files}",
       "confirmMessageConversationOnly": "Откатить разговор до этой точки? Изменения файлов будут сохранены.",
       "confirmButton": "Откатить",
       "inProgress": "Дождитесь завершения текущего отката.",
       "ariaLabel": "Откатить сюда",
       "menuConversationOnly": "Откатить только разговор",
       "menuCodeAndConversation": "Откатить код + разговор",
-      "notice": "Откачено: восстановлено файлов — {count}",
-      "noticeConversationOnly": "Разговор откачен; изменения файлов сохранены",
+      "notice": "Откат выполнен: восстановлено файлов — {count}",
+      "noticeConversationOnly": "Откат разговора выполнен; изменения файлов сохранены",
       "noticeSaveFailed": "Откат выполнен: восстановлено файлов — {count}, но не удалось сохранить состояние: {error}",
-      "noticeConversationOnlySaveFailed": "Разговор откачен, но не удалось сохранить состояние: {error}",
+      "noticeConversationOnlySaveFailed": "Откат разговора выполнен, но не удалось сохранить состояние: {error}",
       "failed": "Ошибка отката: {error}",
       "cannot": "Невозможно откатить: {error}",
       "unavailableStreaming": "Невозможно откатить во время потоковой передачи",
@@ -46,401 +56,753 @@
       "chooseTarget": "Ответвить разговор",
       "targetNewTab": "Новая вкладка",
       "targetCurrentTab": "Текущая вкладка",
-      "notice": "Ответвлено в новую вкладку",
-      "noticeCurrentTab": "Ответвлено в текущей вкладке",
+      "notice": "Разговор ответвлён в новую вкладку",
+      "noticeCurrentTab": "Разговор ответвлён в текущей вкладке",
       "failed": "Ошибка ответвления: {error}",
       "unavailableStreaming": "Невозможно ответвить во время потоковой передачи",
       "unavailableNoUuid": "Невозможно ответвить: отсутствуют идентификаторы сообщений",
-      "unavailableNoResponse": "Невозможно ответвить: нет ответа для ответвления",
       "errorMessageNotFound": "Сообщение не найдено",
       "errorNoSession": "Идентификатор сессии недоступен",
-      "errorNoActiveTab": "Нет активной вкладки",
-      "commandNoMessages": "Нельзя форкнуть: в диалоге нет сообщений",
-      "commandNoAssistantUuid": "Нельзя форкнуть: нет ответа ассистента с идентификаторами"
+      "errorNoActiveTab": "Нет активной вкладки"
     },
-    "bangBash": {
-      "placeholder": "> Выполнить команду bash...",
-      "commandPanel": "Панель команд",
-      "copyAriaLabel": "Скопировать вывод последней команды",
-      "clearAriaLabel": "Очистить вывод bash",
-      "commandLabel": "{command}",
+    "quote": {
+      "buttonLabel": "Цитировать"
+    },
+    "codeBlock": {
+      "copyAriaLabel": "Копировать код {language}",
+      "copied": "Скопировано!"
+    },
+    "mermaid": {
+      "diagramAlt": "Диаграмма Mermaid",
+      "showSource": "Показать исходный код диаграммы"
+    },
+    "sideChat": {
+      "title": "Дополнительный чат",
+      "collapse": "Свернуть",
+      "fullHeight": "Во всю высоту",
+      "discard": "Сбросить",
+      "statusPreparing": "Подготовка",
+      "statusQueued": "В очереди: {count}",
+      "statusWorking": "Работает",
+      "statusError": "Требует внимания",
+      "statusActionRequired": "Требуется ввод",
+      "placeholder": "Задайте уточняющий вопрос в дополнительном чате",
+      "composerLabel": "Сообщение дополнительного чата",
+      "needsPrompt": "Добавьте запрос после /side, чтобы начать дополнительный чат.",
+      "unsupportedProvider": "Этот провайдер не поддерживает дополнительный чат.",
+      "unavailableBusy": "Для дополнительного чата нужен завершённый ответ. Дождитесь окончания текущего хода.",
+      "unavailableNoCheckpoint": "Для дополнительного чата сначала нужен завершённый ответ в этом разговоре.",
+      "unavailableNoSession": "Не удалось определить сессию провайдера для этого разговора.",
+      "alreadyExists": "Для этого разговора уже есть дополнительный чат. Сбросьте его, чтобы начать новый.",
+      "nestedUnavailable": "Из дополнительного чата нельзя открыть ещё один. Сначала вернитесь к основному чату.",
+      "mainOnlyCommand": "Команда /{command} доступна только в основном чате.",
+      "startFailed": "Не удалось запустить дополнительный чат: {error}",
+      "queued": "Добавлено в очередь дополнительного чата.",
+      "busySide": "Дополнительный чат ещё отвечает. Дождитесь завершения."
+    },
+    "zen": {
+      "regionLabel": "Чат Claudian",
+      "showHistory": "Показать разговор",
+      "move": "Переместить панель чата",
+      "working": "Работает…",
+      "thinking": "Размышляет…",
+      "interrupted": "Прервано",
+      "workedFor": "Работал {duration}",
+      "workedForResult": "Работал {duration} · {result}",
+      "actionRequired": "Требуется ваш ответ",
+      "error": "Ошибка: {message}",
+      "toolRunning": "{tool} · выполняется",
+      "toolCompleted": "{tool} · готово",
+      "toolFailed": "{tool} · ошибка",
+      "toolBlocked": "{tool} · заблокировано"
+    },
+    "composer": {
+      "placeholder": "Попросите внести изменения, упомяните файлы через @, запустите /команды",
+      "message": "Сообщение",
+      "dropImage": "Перетащите изображение сюда",
+      "moreContext": "Показать ещё элементов контекста: {count}",
+      "showLess": "Показать меньше",
+      "moreItems": "Ещё {count}"
+    },
+    "welcome": {
+      "sunday": "Хорошего воскресенья",
+      "sundayNamed": "Хорошего воскресенья, {name}",
+      "monday": "Хорошего понедельника",
+      "mondayNamed": "Хорошего понедельника, {name}",
+      "tuesday": "Хорошего вторника",
+      "tuesdayNamed": "Хорошего вторника, {name}",
+      "wednesday": "Хорошей среды",
+      "wednesdayNamed": "Хорошей среды, {name}",
+      "thursday": "Хорошего четверга",
+      "thursdayNamed": "Хорошего четверга, {name}",
+      "friday": "Хорошей пятницы",
+      "fridayNamed": "Хорошей пятницы, {name}",
+      "saturday": "Хорошей субботы!",
+      "saturdayNamed": "Хорошей субботы, {name}",
+      "backAtIt": "Снова за дело!",
+      "backAtItNamed": "Снова за дело, {name}",
+      "fridayFeeling": "То самое пятничное настроение",
+      "fridayFeelingNamed": "То самое пятничное настроение, {name}",
+      "weekend": "Ура, выходные!",
+      "weekendNamed": "Ура, выходные, {name}!",
+      "sundaySession": "Воскресная сессия?",
+      "morning": "Доброе утро",
+      "morningNamed": "Доброе утро, {name}",
+      "coffee": "Кофе и {brand}?",
+      "afternoon": "Добрый день",
+      "afternoonNamed": "Добрый день, {name}",
+      "hey": "Привет",
+      "heyNamed": "Привет, {name}",
+      "howGoing": "Как дела?",
+      "howGoingNamed": "Как дела, {name}?",
+      "evening": "Добрый вечер",
+      "eveningNamed": "Добрый вечер, {name}",
+      "eveningShort": "Вечер добрый",
+      "eveningShortNamed": "Вечер добрый, {name}",
+      "howDay": "Как прошёл день?",
+      "howDayNamed": "Как прошёл день, {name}?",
+      "nightOwl": "Привет, полуночник",
+      "hiHow": "Привет, как дела?",
+      "hiHowNamed": "Привет, {name}, как дела?",
+      "welcomeBack": "С возвращением!",
+      "welcomeBackNamed": "С возвращением, {name}!",
+      "whatsNew": "Что нового?",
+      "whatsNewNamed": "Что нового, {name}?",
+      "returnsNamed": "{name} снова здесь!",
+      "right": "Вы абсолютно правы!"
+    },
+    "worked": "Работа выполнена",
+    "taskNotification": "Уведомление о задаче",
+    "stopHook": "Stop-хук",
+    "copyMessage": "Копировать сообщение",
+    "showEarlierMessages": "Показать предыдущие сообщения",
+    "renderFailed": "Не удалось отобразить содержимое сообщения.",
+    "interruptedHint": "· Что Claudian должен сделать вместо этого?",
+    "sessions": {
+      "deleteOneConfirm": "Удалить «{title}» из Claudian? Это действие нельзя отменить. Ваши заметки и история у провайдера сохранятся.",
+      "deleteManyConfirm": "Безвозвратно удалить выбранные сеансы ({count})?",
+      "empty": "Нет разговоров",
+      "noMatch": "Нет подходящих сессий",
+      "resume": "Продолжить разговор",
+      "loading": "Загрузка разговора…",
+      "current": "Текущая сессия",
+      "loadFailed": "Не удалось загрузить разговор",
+      "search": "Поиск сессий",
+      "searchArchived": "Поиск в архивных сессиях",
+      "clearSearch": "Очистить поиск",
+      "showArchive": "Показать архивные сессии",
+      "showSessions": "Показать активные сессии"
+    },
+    "linkedContent": {
+      "label": "Связанное содержимое:",
+      "choices": "Варианты связанного содержимого",
+      "noMatch": "Нет подходящих файлов или папок",
+      "missing": "Содержимое отсутствует",
+      "path": "Связанное содержимое: {path}",
+      "missingPath": "Связанное содержимое: {path}. Содержимое отсутствует",
+      "noContent": "Нет связанного содержимого",
+      "missingNotice": "Связанное содержимое отсутствует: {path}",
+      "openFailed": "Не удалось открыть связанное содержимое: {error}"
+    },
+    "selectedContext": {
+      "line": "Выбрана {count} строка",
+      "lines": "Выбрано строк: {count}",
+      "node": "Выбран {count} узел",
+      "nodes": "Выбрано узлов: {count}"
+    },
+    "questions": {
+      "title": "Вопрос",
+      "submit": "Отправить",
+      "review": "Проверьте ответы",
+      "ready": "Готовы отправить ответы?",
+      "sending": "Отправка…",
+      "submitAnswers": "Отправить ответы",
+      "notAnswered": "Нет ответа",
+      "customAnswer": "Введите свой ответ…",
+      "secret": "Введите секретное значение…",
+      "editAnswer": "Изменить ответ на {question}",
+      "waiting": "Ожидание ответа…",
+      "noOptions": "Варианты не указаны",
+      "sendFailed": "Не удалось отправить ответ. Повторите попытку.",
+      "answerBelow": "Ответьте в панели вопросов ниже.",
+      "expired": "Вопрос устарел.",
+      "notSent": "Ответ не отправлен. Повторите попытку.",
+      "unsupportedReply": "Для этого вопроса такой ответ не поддерживается.",
+      "uncertainDelivery": "Доставку ответа не удалось подтвердить. Он не поставлен в очередь повторно, чтобы избежать двойной отправки.",
+      "differentConversation": "Этот вопрос относится к другому разговору.",
+      "sideUnavailable": "Этот дополнительный чат больше недоступен."
+    },
+    "tools": {
+      "calls": "Вызовы инструментов",
+      "output": "Вывод",
+      "noResult": "Нет результата",
+      "noMatches": "Совпадений не найдено",
+      "tasksUpdated": "Задачи обновлены",
+      "noChanges": "Нет изменений",
+      "moreLines": "…ещё строк: {count}",
+      "moreCharacters": "…ещё символов: {count}",
+      "running": "Выполняется…",
+      "noOutput": "Нет вывода",
+      "status": {
+        "running": "Статус: выполняется",
+        "completed": "Статус: завершено",
+        "error": "Статус: ошибка",
+        "cancelled": "Статус: отменено",
+        "blocked": "Статус: заблокировано"
+      },
+      "inProgress": "Статус: в процессе",
+      "writing": "Запись…",
+      "done": "ГОТОВО",
+      "errorResult": "ОШИБКА",
+      "tasks": "Задачи",
+      "taskProgress": "Задачи {completed}/{total}",
+      "taskProgressLabel": "Задачи ({completed}/{total})",
+      "changes": "Изменения: +{added} -{removed}",
+      "fileDeleted": "Файл удалён",
+      "noTextDiff": "Текстовые изменения недоступны",
+      "patch": "патч",
+      "files": "Файлов: {count}",
+      "file": "файл",
+      "enteringPlan": "Переход в режим планирования",
+      "planComplete": "План готов",
+      "messageAgent": "Отправить сообщение Agent",
+      "listDestinations": "Список адресатов",
+      "messageSession": "Отправить сообщение сессии",
+      "stopSession": "Остановить сессию",
+      "readSession": "Прочитать сессию",
+      "continueAgent": "Продолжить работу Agent",
+      "listAgents": "Список Agents",
+      "interruptAgent": "Прервать работу Agent",
+      "startAgent": "Запустить Agent",
+      "closeAgent": "Завершить работу Agent",
+      "allAgents": "Все Agents",
+      "commandPlaceholder": "команда",
+      "filesPlaceholder": "файлы",
+      "patternPlaceholder": "шаблон",
+      "toolsPlaceholder": "инструменты",
+      "agentCount": "{count} Agent",
+      "agentCountPlural": "Agents: {count}"
+    },
+    "subagentUI": {
+      "prompt": "Промпт",
+      "result": "Результат",
+      "taskLabel": "Задача Subagent: {description} - {status}",
+      "backgroundTaskLabel": "Фоновая задача: {description} - {status}",
       "statusLabel": "Статус: {status}",
-      "collapseOutput": "Свернуть вывод команды",
-      "expandOutput": "Развернуть вывод команды",
-      "running": "Выполняется...",
-      "copyFailed": "Не удалось скопировать в буфер обмена"
-    }
-  },
-  "collab": {
-    "surfaceGroupLabel": "Вид боковой панели",
-    "sessionsSurfaceLabel": "Сеансы",
-    "commands": {
-      "open": "Открыть Collab",
-      "createProject": "Создать проект Collab",
-      "joinProject": "Присоединиться к проекту Collab",
-      "resumeSetup": "Продолжить настройку проекта Collab"
+      "initializing": "Инициализация",
+      "error": "Ошибка",
+      "orphaned": "Не завершено",
+      "completed": "Завершено",
+      "runningInBackground": "Выполняется в фоне",
+      "running": "Выполняется",
+      "orphanedResult": "Разговор завершился до окончания задачи",
+      "lastTool": "Последний инструмент: {name}",
+      "toolUse": "{count} вызов инструмента",
+      "toolUses": "Вызовов инструментов: {count}",
+      "tokens": "{value} токенов",
+      "compactTokens": "{value}k токенов",
+      "previousRuns": "Предыдущие запуски ({count})",
+      "runLabel": "Запуск {number} · {status}"
     },
-    "notices": {
-      "desktopRequired": "Для Collab требуется локальный vault на компьютере.",
-      "createRequiresGit": "Перед созданием проекта Collab необходимо настроить Native Git.",
-      "joinRequiresGit": "Перед присоединением к проекту Collab необходимо настроить Native Git.",
-      "initializationFailed": "Не удалось запустить Collab. Откройте Collab, чтобы увидеть варианты восстановления.",
-      "setupReady": "Проект Collab «{name}» готов.",
-      "setupNeedsAttention": "Настройка проекта Collab всё ещё требует внимания.",
-      "noInterruptedSetup": "Прерванная настройка проекта Collab не найдена.",
-      "projectFilesAvailable": "Файлы проекта доступны в {path}.",
-      "conflictUnavailable": "Разрешение конфликтов Collab недоступно.",
-      "reviewUnavailable": "Проверка запроса Collab недоступна."
+    "citations": {
+      "memoryUsed": "Использована память",
+      "source": "{count} источник",
+      "sources": "Источников: {count}"
     },
-    "surfaceLabel": "Совместная работа",
-    "gitSetup": {
-      "title": "Требуется Native Git",
-      "ready": "Native Git {version} готов к работе.",
-      "missing": "Установите Native Git 2.38 или новее для использования Collab.",
-      "incompatible": "Эта установка Git не соответствует требованиям Collab.",
-      "officialGuide": "Открыть официальное руководство по установке Git",
-      "agentPrompt": "Запрос агенту на установку",
-      "copyPrompt": "Копировать запрос",
-      "rescan": "Проверить снова",
-      "manualPath": "Расширенный путь к Git",
-      "savePath": "Сохранить путь"
+    "web": {
+      "findInPage": "Найти на странице",
+      "openPage": "Открыть страницу",
+      "urlUnavailable": "URL недоступен",
+      "clickLink": "Перейти по ссылке {id}",
+      "pattern": "Шаблон: {pattern}",
+      "query": "Запрос: {query}",
+      "altQuery": "Другой запрос: {query}",
+      "search": "Поиск в интернете",
+      "moreQueries": "…ещё запросов: {count}",
+      "clickInPage": "Перейти по ссылке {id} на {url}",
+      "open": "Открыть {url}",
+      "find": "Найти «{pattern}»",
+      "inPage": "{action} на {url}",
+      "operations": "Веб-операций: {count}",
+      "searchTerm": "поиск"
     },
-    "createProject": {
-      "title": "Создать проект Collab",
-      "projectName": "Название проекта",
-      "projectNamePlaceholder": "Research notes",
-      "memberName": "Ваше отображаемое имя",
-      "memberNamePlaceholder": "Alice",
-      "create": "Создать проект",
-      "creating": "Создание проекта...",
-      "createFailed": "Не удалось создать проект.",
-      "resumeRequired": "Проект сохранён, но настройка не завершена.",
-      "resume": "Продолжить настройку",
-      "resumeFailed": "Настройка всё ещё требует внимания. Попробуйте снова."
-    },
-    "joinProject": {
-      "title": "Присоединиться к проекту Collab",
-      "invitation": "Приглашение",
-      "invitationPlaceholder": "Вставьте строку приглашения",
-      "memberName": "Ваше отображаемое имя",
-      "memberNamePlaceholder": "Alice",
-      "join": "Присоединиться",
-      "joining": "Подключение к проекту...",
-      "joinFailed": "Не удалось присоединиться к проекту.",
-      "resumeRequired": "Участие сохранено, но настройка не завершена.",
-      "resume": "Продолжить подключение",
-      "resumeFailed": "Подключение всё ещё требует внимания. Повторите попытку."
-    },
-    "reconnectProject": {
-      "title": "Переподключить проект",
-      "description": "Вставьте новое приглашение от Host, чтобы переподключить {name}.",
-      "invitation": "Приглашение",
-      "invitationPlaceholder": "Вставьте новую строку приглашения",
-      "reconnect": "Переподключить",
-      "reconnecting": "Переподключение проекта...",
-      "failed": "Не удалось переподключить проект. Проверьте приглашение и повторите попытку."
-    },
-    "panel": {
-      "title": "Collab",
-      "addProject": "Добавить проект",
-      "createProject": "Создать",
-      "projectPicker": "Выбрать проект",
-      "emptyDescription": "Создайте локальный проект или присоединитесь к проекту другого пользователя Claudian.",
-      "joinProject": "Присоединиться",
-      "reconnectProject": "Переподключить проект...",
-      "joinUnavailable": "Присоединение станет доступно с LAN-совместной работой.",
-      "openProject": "Открыть проект",
-      "setupIncomplete": "Настройка не завершена, но сохранённая authority в безопасности.",
-      "workingCopyMissing": "Рабочая копия отсутствует. Сохранённый проект не удалён.",
-      "myChanges": "Мои изменения",
-      "myChangesReady": "Проект готов. Публикация появится на следующем этапе.",
-      "membersAccess": "Участники и доступ",
-      "lanHost": "LAN Host",
-      "startHost": "Запустить LAN-хост",
-      "stopHost": "Остановить хост",
-      "createInvitation": "Создать приглашение",
-      "invitation": "Строка приглашения",
-      "hostUnavailable": "Только хост проекта может запустить общий доступ по LAN.",
-      "hostRunning": "Хост запущен",
-      "hostStopped": "Host остановлен",
-      "offline": "Офлайн",
-      "manager": "Manager",
-      "member": "Участник",
-      "loading": "Загрузка Collab...",
-      "loadFailed": "Collab требует внимания перед продолжением.",
-      "retry": "Повторить"
-    },
-    "projectManagement": {
-      "title": "Управление проектом"
-    },
-    "access": {
-      "memberCount": "Участников: {count}",
-      "noMembers": "Нет доступных участников.",
-      "loading": "Загрузка участников…",
-      "loadFailed": "Не удалось загрузить участников.",
-      "retry": "Повторить",
-      "invitations": "Приглашения",
-      "createInvitation": "Создать приглашение",
-      "creatingInvitation": "Создание приглашения…",
-      "invitation": "Строка приглашения",
-      "copyInvitation": "Копировать приглашение",
-      "revokeInvitation": "Отозвать приглашение",
-      "invitationCopied": "Приглашение скопировано.",
-      "invitationRevoked": "Приглашение отозвано.",
-      "invitationFailed": "Не удалось выполнить действие с приглашением.",
-      "copyFailed": "Не удалось скопировать приглашение.",
-      "manager": "Manager",
-      "managerCount": "Менеджеров: {count}",
-      "host": "Host",
-      "you": "Вы",
-      "status": {
-        "active": "Активен",
-        "pending": "Ожидает",
-        "revoked": "Удалён",
-        "left": "Вышел"
+    "permissionMode": {
+      "label": "Режим разрешений",
+      "current": "Режим разрешений: {mode}",
+      "changeFailed": "Не удалось изменить режим разрешений",
+      "antigravity": {
+        "autoDesc": "Разрешать команды в песочнице и изменения, в том числе некоторые вне хранилища; проверять более рискованный доступ"
       },
-      "makeManager": "Назначить Manager",
-      "makeMember": "Сделать участником",
-      "completePromotion": "Завершить повышение",
-      "promotionPending": "Ожидание подтверждения",
-      "cancelPromotion": "Отменить повышение",
-      "cancelManagerSuccession": "Отменить выбор преемника",
-      "removeMember": "Удалить",
-      "leaveProject": "Покинуть проект",
-      "hostRemovalBlocked": "Участника, являющегося LAN Host, нельзя удалить.",
-      "confirmPromote": "Назначить {name} Manager? Вы оба останетесь Managers.",
-      "confirmDemote": "Сделать {name} участником?",
-      "demoteHostUnchanged": "Изменится только роль. Если это LAN Host, ответственность Host останется у этого участника.",
-      "confirmRemove": "Удалить {name} из совместной работы?",
-      "confirmLeave": "Покинуть эту совместную работу?",
-      "removedFilesRetained": "Локальные файлы проекта и история останутся на устройстве этого участника.",
-      "confirm": "Подтвердить",
-      "actionFailed": "Не удалось изменить доступ. Операцию можно безопасно повторить.",
-      "transferHost": "Transfer Host",
-      "acceptHost": "Accept Host",
-      "decline": "Decline",
-      "cancelTransfer": "Cancel transfer",
-      "managerSuccessorRequired": "Choose a successor before leaving.",
-      "lastManagerRequired": "Должен остаться хотя бы один Manager.",
-      "chooseManagerSuccessor": "Choose a successor to receive Manager responsibility.",
-      "waitingForManagerAcknowledgement": "Ожидание подтверждения ответственности Manager пользователем {name}.",
-      "managerSuccessorAcknowledged": "Преемник подтвердил ответственность. Теперь можно выйти.",
-      "hostTransferRequired": "Transfer Host before leaving.",
-      "retireProject": "Retire project",
-      "confirmRetire": "Retire this project for everyone?",
-      "leaveCleanupWarning": "Choose what happens to this local copy. Git history and unpublished Git-only work cannot be recovered after cleanup.",
-      "retireWarning": "This ends collaboration for every Member. Visible files remain on each device, but collaboration history and Git-only work are not recoverable.",
-      "actionComplete": "Доступ обновлён."
-    },
-    "host": {
-      "summary": "LAN Host",
-      "hostedHere": "Размещён на этом устройстве",
-      "hostedElsewhere": "Размещён на другом устройстве",
-      "legacyClaimConfirmation": "Использовать это устройство как владельца Host?",
-      "legacyClaimAction": "Использовать это устройство",
-      "status": {
-        "stopped": "Остановлен",
-        "starting": "Запускается",
-        "running": "Работает",
-        "stopping": "Останавливается",
-        "needsAttention": "Требует внимания"
+      "claude": {
+        "autoDesc": "Claude принимает решения о разрешениях",
+        "manualDesc": "Всегда спрашивать перед изменениями",
+        "acceptEditsDesc": "Автоматически разрешать все изменения файлов",
+        "yoloDesc": "Разрешать всё без запроса"
       },
-      "start": "Запустить Host",
-      "starting": "Запуск Host…",
-      "stop": "Остановить Host",
-      "stopping": "Остановка Host…",
-      "diagnostics": "Диагностика",
-      "copyDiagnostics": "Copy diagnostics",
-      "diagnosticsCopied": "Diagnostics copied.",
-      "diagnosticsCopyFailed": "Diagnostics could not be copied.",
-      "retry": "Повторить",
-      "startFailed": "Не удалось запустить Host. Проверьте диагностику и повторите попытку.",
-      "stopFailed": "Не удалось корректно остановить Host. Проверьте диагностику и повторите попытку."
-    },
-    "publish": {
-      "title": "Мои изменения",
-      "loading": "Проверка изменений…",
-      "updateAvailable": "Доступно обновление",
-      "clean": "Всё актуально",
-      "changedFiles": "Изменено файлов: {count}",
-      "action": "Опубликовать",
-      "publishing": "Публикация…",
-      "offline": "Нет сети · изменения сохранены локально",
-      "pushed": "Изменения отправлены на Host",
-      "awaitingRequest": "Ожидание синхронизации запроса",
-      "conflict": "Конфликт требует проверки",
-      "cancelled": "Публикация отменена",
-      "error": "Публикация требует внимания",
-      "description": "Description",
-      "descriptionRequired": "Add a description before publishing.",
-      "descriptionPlaceholder": "Describe this review point. Use #171 to reference a Ticket or Fixes #171 to resolve it.",
-      "saveDescription": "Save description",
-      "savingDescription": "Saving description…",
-      "descriptionSaved": "Description saved.",
-      "descriptionNotSynced": "Local draft — not synced.",
-      "descriptionSaveFailed": "Could not save the description.",
-      "references": "References",
-      "resolves": "Resolves",
-      "fileKind": {
-        "added": "Добавлено",
-        "modified": "Изменено",
-        "deleted": "Удалено",
-        "renamed": "Переименовано",
-        "copied": "Скопировано",
-        "typeChanged": "Изменено"
+      "codex": {
+        "autoReviewDesc": "Автоматическая проверка дополнительного доступа.",
+        "readOnlyDesc": "Спрашивать перед изменениями или выходом в интернет.",
+        "normalDesc": "Спрашивать перед дополнительным доступом.",
+        "yoloDesc": "Неограниченный доступ к файлам и интернету."
       }
     },
-    "review": {
-      "title": "Проверка изменений",
-      "publicationTitle": "Проверка перед публикацией",
-      "reviewAndPublish": "Проверить и опубликовать",
-      "confirmPublish": "Подтвердить и опубликовать",
-      "confirmingPublish": "Публикация…",
-      "confirmPublishFailed": "Не удалось опубликовать изменения",
-      "readyToPublish": "Готово к публикации",
-      "openRequest": "Откройте изменение команды, чтобы проверить его.",
-      "loading": "Загрузка проверки…",
-      "loadFailed": "Изменение обновилось или не загрузилось. Откройте его снова.",
-      "fileCount": "Изменено файлов: {count}",
-      "sections": "Разделы проверки",
-      "overview": "Обзор",
-      "changes": "Изменения ({count})",
-      "scope": "Область файлов",
-      "currentFile": "Текущий файл",
-      "allFiles": "Все файлы",
-      "openFile": "Открыть этот файл",
-      "layout": "Вид различий",
-      "unified": "Единый",
-      "split": "Рядом",
-      "clean": "Готово к принятию",
-      "conflicting": "Нужно разрешить конфликты",
-      "stale": "Опубликованы более новые изменения",
-      "noFiles": "Нет изменённых файлов",
-      "loadingFile": "Загрузка файла…",
-      "accept": "Принять изменения",
-      "acceptRequiresSync": "Reconnect and synchronize with the Host before accepting.",
-      "largeText": "Этот текстовый файл слишком велик для построчной проверки.",
-      "binary": "Двоичный файл",
-      "fileSize": "До: {oldSize} · После: {newSize}",
-      "fileLoadFailed": "Не удалось загрузить этот файл для проверки.",
-      "accepting": "Принятие…",
-      "accepted": "Изменения приняты",
-      "acceptFailed": "Не удалось принять изменения"
+    "thinking": {
+      "active": "Размышление: {seconds}с…",
+      "completed": "Размышлял {seconds}с",
+      "label": "Размышления"
     },
-    "tickets": {
-      "editorTitle": "Ticket",
-      "sectionTitle": "Tickets",
-      "open": "Open",
-      "closed": "Closed",
-      "add": "Add Ticket",
-      "loading": "Loading Tickets…",
-      "loadMore": "Load more",
-      "offlineReadOnly": "Offline · showing saved Tickets read-only",
-      "offlineCreateUnavailable": "Reconnect to create a Ticket.",
-      "offlineCacheUnavailable": "No saved Tickets are available offline.",
-      "loadFailed": "Tickets could not be loaded.",
-      "empty": "No Tickets",
-      "createTitle": "Create Ticket",
-      "create": "Create Ticket",
-      "title": "Title",
-      "body": "Description",
-      "save": "Save",
-      "saving": "Saving…",
-      "saveFailed": "The Ticket could not be saved.",
-      "close": "Close",
-      "reopen": "Reopen",
-      "acceptedChanges": "Accepted changes",
-      "noAcceptedChanges": "No accepted changes reference this Ticket.",
-      "resolvedBy": "Resolved by",
-      "referencedBy": "Referenced by",
-      "activity": "Активность ({count})",
-      "comments": "Comments ({count})",
-      "addComment": "Add a comment",
-      "comment": "Comment"
-    },
-    "conflict": {
-      "title": "Просмотр конфликтов",
-      "requestTitle": "Конфликт запроса",
-      "myChangesTitle": "Конфликт моих изменений",
-      "fileCount": "Файлов с конфликтами: {count}",
-      "editAndPublish": "Измените файлы проекта и опубликуйте снова.",
-      "loading": "Загрузка конфликтов…",
-      "loadFailed": "Не удалось загрузить конфликты. Повторите попытку.",
-      "loadingFile": "Загрузка версий файла…",
-      "fileLoadFailed": "Не удалось загрузить этот файл.",
-      "kind": {
-        "text": "Конфликт текста",
-        "binary": "Двоичный файл",
-        "deleteModify": "Удалено с одной стороны",
-        "renameDelete": "Переименовано с одной стороны",
-        "directoryFile": "Конфликт файла и папки",
-        "portability": "Конфликт имён файлов"
+    "busyIndicator": {
+      "flavors": {
+        "thinking": "Думаю…",
+        "pondering": "Размышляю…",
+        "processing": "Обрабатываю…",
+        "analyzing": "Анализирую…",
+        "considering": "Обдумываю…",
+        "workingOnIt": "Занимаюсь этим…",
+        "vibing": "Вхожу в ритм…",
+        "oneMoment": "Одну минуту…",
+        "onIt": "Уже занимаюсь…",
+        "ruminating": "Прокручиваю в голове…",
+        "contemplating": "Созерцаю…",
+        "reflecting": "Осмысливаю…",
+        "mullingItOver": "Хорошенько обдумываю…",
+        "letMeThink": "Дайте подумать…",
+        "hmm": "Хм…",
+        "cogitating": "Шевелю извилинами…",
+        "deliberating": "Рассуждаю…",
+        "weighingOptions": "Взвешиваю варианты…",
+        "gatheringThoughts": "Собираюсь с мыслями…",
+        "brewingIdeas": "Вынашиваю идеи…",
+        "connectingDots": "Соединяю точки…",
+        "assemblingThoughts": "Собираю мысли воедино…",
+        "spinningUpNeurons": "Запускаю нейроны…",
+        "loadingBrilliance": "Загружаю озарение…",
+        "consultingTheOracle": "Советуюсь с оракулом…",
+        "summoningKnowledge": "Призываю знания…",
+        "crunchingThoughts": "Перемалываю мысли…",
+        "dustingOffNeurons": "Стряхиваю пыль с нейронов…",
+        "wranglingIdeas": "Укрощаю идеи…",
+        "herdingThoughts": "Собираю мысли в кучу…",
+        "jugglingConcepts": "Жонглирую понятиями…",
+        "untanglingThis": "Распутываю клубок…",
+        "piecingItTogether": "Складываю пазл…",
+        "sippingCoffee": "Потягиваю кофе…",
+        "warmingUp": "Разогреваюсь…",
+        "gettingCozyWithThis": "Осваиваюсь с задачей…",
+        "settlingIn": "Устраиваюсь поудобнее…",
+        "makingTea": "Завариваю чай…",
+        "grabbingASnack": "Перекусываю на ходу…",
+        "parsing": "Разбираю синтаксис…",
+        "compilingThoughts": "Компилирую мысли…",
+        "runningInference": "Выполняю инференс…",
+        "queryingTheVoid": "Посылаю запрос в пустоту…",
+        "defragmentingBrain": "Дефрагментирую мозг…",
+        "allocatingMemory": "Выделяю память…",
+        "optimizing": "Оптимизирую…",
+        "indexing": "Индексирую…",
+        "syncingNeurons": "Синхронизирую нейроны…",
+        "breathing": "Дышу…",
+        "findingClarity": "Ищу ясность…",
+        "channelingFocus": "Направляю внимание…",
+        "centering": "Настраиваюсь…",
+        "aligningChakras": "Выравниваю чакры…",
+        "meditatingOnThis": "Медитирую над задачей…",
+        "askingTheStars": "Спрашиваю звёзды…",
+        "readingTeaLeaves": "Гадаю на чайных листьях…",
+        "shakingTheMagic8Ball": "Трясу магический шар…",
+        "consultingAncientScrolls": "Сверяюсь с древними свитками…",
+        "decodingTheMatrix": "Расшифровываю матрицу…",
+        "communingWithTheEther": "Выхожу на связь с эфиром…",
+        "peeringIntoTheAbyss": "Вглядываюсь в бездну…",
+        "channelingTheCosmos": "Настраиваюсь на космос…",
+        "divingIn": "Погружаюсь…",
+        "rollingUpSleeves": "Засучиваю рукава…",
+        "gettingToWork": "Приступаю к работе…",
+        "tacklingThis": "Беру задачу в оборот…",
+        "onTheCase": "Иду по следу…",
+        "investigating": "Расследую…",
+        "exploring": "Исследую…",
+        "diggingDeeper": "Копаю глубже…",
+        "bearWithMe": "Немного терпения…",
+        "hangTight": "Ещё чуть-чуть…",
+        "justASec": "Секундочку…",
+        "workingMyMagic": "Творю магию…",
+        "almostThere": "Почти готово…",
+        "giveMeAMoment": "Дайте мне минутку…"
       },
-      "mine": "Моя версия",
-      "accepted": "Принятая версия",
-      "deleted": "Удалено",
-      "sideSummary": "{path} · {size}",
-      "blocking": "Этот конфликт нельзя разрешить автоматически. Переименуйте затронутый файл вне Collab и повторите попытку.",
-      "reload": "Перезагрузить конфликты"
+      "hint": " (Esc — прервать · {duration})"
     },
-    "team": {
-      "title": "Изменения команды",
-      "loading": "Загрузка запросов на изменения…",
-      "loadFailed": "Не удалось загрузить запросы на изменения.",
-      "retry": "Повторить",
-      "stale": "Показаны сохранённые запросы · Офлайн",
-      "empty": "Нет открытых изменений",
-      "unknownMember": "Неизвестный участник",
-      "ownMember": "Вы",
-      "comments": "Комментариев: {count}"
+    "contextUsage": {
+      "label": "Использование контекста",
+      "details": "Использование контекста: {details}",
+      "nearLimit": " (Почти достигнут лимит, выполните {command}, чтобы продолжить)"
     },
-    "comments": {
-      "title": "Комментарии ({count})",
-      "empty": "Комментариев пока нет",
-      "input": "Добавить комментарий",
-      "placeholder": "Добавьте контекст или отзыв…",
-      "required": "Введите комментарий.",
-      "tooLarge": "Комментарий слишком большой.",
-      "submitFailed": "Не удалось добавить комментарий.",
-      "submit": "Комментировать",
-      "submitting": "Добавление…",
-      "retry": "Повторить комментарий",
-      "outdated": "Устарело"
+    "suggestions": {
+      "loading": "Загрузка…",
+      "noMatches": "Нет совпадений",
+      "loadFailed": "Не удалось загрузить подсказки",
+      "retryHint": "Введите снова для повторной попытки",
+      "providerLoading": "Загрузка команд провайдера…",
+      "providerRetry": "Повторить поиск команд провайдера",
+      "builtInDescriptions": {
+        "new": "Начать новый разговор",
+        "compact": "Сжать историю разговора",
+        "sessions": "Продолжить предыдущий разговор",
+        "fast": "Переключить быстрый режим",
+        "side": "Задать временный дополнительный вопрос по последнему ответу"
+      }
     },
-    "retired": {
-      "title": "Retired",
-      "ended": "Collaboration ended on {date}.",
-      "unknownDate": "an unknown date",
-      "files": "Your current files are still in {path}.",
-      "keepFiles": "Keep files",
-      "deleteFiles": "Delete files",
-      "retryCleanup": "Retry cleanup",
-      "finishingCleanup": "Finishing local cleanup…",
-      "cleanupFailed": "Project cleanup needs attention. Retry when ready."
+    "approval": {
+      "title": "Требуется разрешение",
+      "question": "Разрешить это действие?",
+      "deny": "Отклонить",
+      "allowOnce": "Разрешить один раз",
+      "alwaysAllow": "Всегда разрешать",
+      "alwaysAllowActionInProject": "Всегда разрешать {action} в этом проекте.",
+      "alwaysAllowPatternsInProject": "Всегда разрешать эти шаблоны в этом проекте: {patterns}",
+      "mcpRequest": "Запрос MCP",
+      "mcpServer": "Сервер MCP: {server}",
+      "decline": "Отклонить",
+      "allow": "Разрешить",
+      "cancelRequest": "Отменить этот запрос.",
+      "declineRequest": "Отклонить этот запрос.",
+      "acceptRequest": "Принять этот запрос.",
+      "fileChange": "Изменение файла",
+      "fileChangeReason": "Изменение файла: {reason}",
+      "permissionRequest": "Запрос разрешения",
+      "permissionReason": "Запрос разрешения: {reason}",
+      "permissionRead": "Чтение: {paths}",
+      "permissionWrite": "Запись: {paths}",
+      "permissionDenyRead": "Чтение запрещено: {paths}",
+      "permissionNetwork": "Доступ к сети",
+      "permissionFullDisk": "вся файловая система",
+      "permissionMinimalPaths": "минимальные системные пути",
+      "permissionProjectRoots": "корневые папки проекта",
+      "permissionProjectRootsSubpath": "{subpath} в корневых папках проекта",
+      "networkAccess": "Разрешить доступ по {protocol} к {host}",
+      "execute": "Выполнить: {command}",
+      "executeCommand": "Выполнить команду",
+      "allowSimilar": "Разрешить похожие команды",
+      "execPolicy": "Одобрить и сохранить изменение политики выполнения.",
+      "host": "узел",
+      "allowHost": "Всегда разрешать {host}",
+      "denyHost": "Всегда блокировать {host}",
+      "allowRule": "Применить разрешающее правило для {host}.",
+      "denyRule": "Применить запрещающее правило для {host}.",
+      "allowStrictTurn": "Разрешить на этот ход со строгой автоматической проверкой",
+      "review": {
+        "inProgress": "Проверяется {action}",
+        "approved": "Автоматически одобрено: {action}",
+        "denied": "Автоматически отклонено: {action}",
+        "timedOut": "Время проверки истекло: {action}",
+        "aborted": "Проверка прервана: {action}",
+        "retryHint": "Пока сеанс подключён, введите /approve, чтобы разрешить одну повторную попытку.",
+        "terminalInput": "Ввод в терминал для {process}: {input}",
+        "risk": "Риск: {level}",
+        "riskLevels": {
+          "low": "низкий",
+          "medium": "средний",
+          "high": "высокий",
+          "critical": "критический"
+        },
+        "strictRequired": "Для этого хода требуется строгая автоматическая проверка.",
+        "noDenials": "В этом сеансе нет недавних автоматических отказов.",
+        "chooseRetry": "Выберите отклонённое действие для одной повторной попытки.",
+        "pickerSubtitle": "Одобрение разрешает одну повторную попытку. Автопроверка всё равно её проверит.",
+        "pickerTitle": "Одобрить отклонённое действие",
+        "selectHint": "Выбрать",
+        "approveHint": "Одобрить",
+        "cancelHint": "Отмена",
+        "retryUnconfirmed": "Не удалось подтвердить, что Codex зарегистрировал одобрение.",
+        "retryRecorded": "Одна повторная попытка разрешена. Codex проверит её."
+      },
+      "allowForTurn": "Разрешить для этого хода",
+      "allowForSession": "Разрешить для этой сессии",
+      "allowFilesForSession": "Разрешить изменения этих файлов для этой сессии",
+      "denyAndStop": "Отклонить и остановить ход",
+      "execPolicyPrefix": "Сохранить правило, разрешающее команды, которые начинаются с: {prefix}",
+      "details": "Подробности разрешения для {tool}",
+      "unexpectedSelection": "Неожиданный выбор разрешения: «{value}»",
+      "runCommand": "Выполнить команду: {pattern}",
+      "readFile": "Прочитать файл: {pattern}",
+      "writeFile": "Записать в файл: {pattern}",
+      "editFile": "Изменить файл: {pattern}",
+      "searchFiles": "Найти файлы по шаблону: {pattern}",
+      "searchContent": "Найти содержимое по шаблону: {pattern}",
+      "unknownPattern": "(неизвестно)",
+      "deepseekRequest": "DeepSeek запрашивает разрешение.",
+      "deepseekTool": "Инструмент DeepSeek"
+    },
+    "disclosure": {
+      "expand": "{label} — нажмите, чтобы развернуть",
+      "collapse": "{label} — нажмите, чтобы свернуть"
+    },
+    "removeItem": "Удалить {item}",
+    "agent": "Agent: {agent}",
+    "promptLine": "Промпт: {prompt}",
+    "executionNotices": {
+      "initializeFailed": "Не удалось подготовить запуск Agent. Попробуйте ещё раз.",
+      "unavailable": "Запуск Agent недоступен. Перезагрузите плагин.",
+      "sessionUnavailable": "Нативная сессия этого разговора недоступна при текущей конфигурации CLI. Начните новый чат, чтобы продолжить.",
+      "unsentFallback": "Сообщение не отправлено. Попробуйте ещё раз.",
+      "providerRetry": "Повторная попытка после ошибки провайдера (попытка {attempt}): {message}"
+    },
+    "images": {
+      "unsupportedProvider": "Этот провайдер не поддерживает вложения изображений.",
+      "tooLarge": "Изображение превышает ограничение {size}.",
+      "unsupportedType": "Неподдерживаемый формат изображения.",
+      "attachFailed": "Не удалось прикрепить изображение.",
+      "label": "Изображение",
+      "numbered": "Изображение {number}",
+      "attachment": "Вложенное изображение: {name} · {size}",
+      "fileNotFound": "{message} (Файл не найден)",
+      "permissionDenied": "{message} (Доступ запрещён)",
+      "preview": "Предпросмотр изображения: {name}",
+      "closePreview": "Закрыть предпросмотр изображения",
+      "previewImage": "Предпросмотр {name}",
+      "zoomLevel": "{percent} %"
+    },
+    "pi": {
+      "extension": "Расширение Pi",
+      "notification": "Уведомление расширения Pi.",
+      "retrying": "Pi повторяет ход (попытка {attempt} из {maxAttempts}).",
+      "retryingUnknownAttempt": "Pi повторяет ход.",
+      "retryFinished": "Pi завершил повтор.",
+      "compacting": "Pi сжимает контекст разговора."
+    },
+    "sessionMessage": {
+      "undelivered": "Не удалось доставить сообщения от {senders}.",
+      "fromLabel": "Из сессии:"
+    },
+    "lifecycleFeedback": {
+      "runningArchive": "Нельзя архивировать выполняющиеся сессии",
+      "archiveSkippedOne": "Пропущена {count} открытая или выполняющаяся сессия",
+      "archiveSkippedOther": "Пропущено открытых или выполняющихся сессий: {count}",
+      "runningDelete": "Нельзя удалять выполняющиеся сессии",
+      "deleteSkippedOne": "Пропущена {count} выполняющаяся сессия",
+      "deleteSkippedOther": "Пропущено выполняющихся сессий: {count}",
+      "deletedCloseFallback": "Не удалось закрыть удалённую сессию",
+      "autoFailed": "Не удалось автоматически архивировать неактивные сессии",
+      "autoOne": "Автоматически архивирована {count} неактивная сессия",
+      "autoOther": "Автоматически архивировано неактивных сессий: {count}",
+      "nativeFailure": "Провайдеру {provider} не удалось архивировать или восстановить сессии: {reason}"
+    },
+    "sessionTools": {
+      "mentionsUnavailable": "Этот провайдер не может читать упомянутые сеансы. Удалите упоминание или вставьте нужный текст.",
+      "noSessions": "Нет сессий",
+      "thisSession": "Эта сессия",
+      "truncated": "Показаны не все сессии",
+      "recipient": "Получатель",
+      "model": "Модель",
+      "reasoning": "Рассуждение",
+      "message": "Сообщение",
+      "openSession": "Открыть сессию {sessionId}",
+      "openProviderSession": "Открыть сессию {provider} {sessionId}",
+      "sessionMissing": "Эта сессия больше не существует.",
+      "openFailed": "Не удалось открыть сессию: {message}",
+      "openUnavailable": "Отсюда нельзя открывать сессии.",
+      "providersIncluded": "Включены доступные провайдеры и модели",
+      "newSession": "Новая сессия",
+      "session": "Сессия",
+      "turns": "Ходы",
+      "turnRange": "{from}–{to} из {total}",
+      "noTurns": "Пока нет",
+      "mode": "Доставка",
+      "modeSteer": "Добавить в текущий ход",
+      "modeInterrupt": "Прервать текущую работу"
+    },
+    "modelPicker": {
+      "options": "Параметры модели",
+      "provider": "Провайдер",
+      "modelLabel": "Модель: {label}",
+      "unavailable": "Модель недоступна",
+      "setup": "Настроить модели",
+      "guidance": "Выберите включённую модель в настройках провайдера. Если обнаружение не удалось, обновите список моделей.",
+      "model": "Модель",
+      "empty": "Нет доступных моделей. Проверьте настройки провайдера и обновите список моделей, если обнаружение не удалось.",
+      "changeModelFailed": "Не удалось сменить модель",
+      "defaultEffort": "По умолчанию",
+      "effortLabel": "уровень рассуждений {label}",
+      "thinking": "Размышления",
+      "changeEffortFailed": "Не удалось изменить уровень рассуждений",
+      "fastActive": "быстрый режим включён",
+      "fast": "Быстрый",
+      "fastLabel": "Быстрый режим: {label}",
+      "speed": "Скорость",
+      "speedActive": "скорость {label}",
+      "standard": "Стандартная",
+      "changeTierFailed": "Не удалось изменить уровень обслуживания"
+    },
+    "navigation": {
+      "scrollToTop": "Прокрутить вверх",
+      "previousMessage": "Предыдущее сообщение",
+      "directory": "Содержание разговора",
+      "nextMessage": "Следующее сообщение",
+      "scrollToBottom": "Прокрутить вниз",
+      "emptyDirectory": "В этом разговоре нет пользовательских запросов"
+    },
+    "tabNavigation": {
+      "tabName": "Имя вкладки",
+      "renameTab": "Переименовать вкладку…",
+      "resetName": "Сбросить имя вкладки",
+      "showNumber": "Показать номер",
+      "showName": "Показать имя",
+      "showTitle": "Показать заголовок",
+      "moveLeft": "Переместить влево",
+      "moveRight": "Переместить вправо",
+      "closeTab": "Закрыть вкладку",
+      "active": "активна",
+      "needsInput": "требуется ваш ввод",
+      "working": "в работе",
+      "errorReview": "остановлено из-за ошибки, готово к проверке",
+      "finishedReview": "завершено, готово к проверке",
+      "idle": "ожидание",
+      "badge": "{title}, {status}",
+      "namedBadge": "{label} ({title}), {status}",
+      "newTab": "Новая вкладка",
+      "newConversation": "Новый разговор",
+      "showWideFailed": "Не удалось открыть сессию в широком режиме",
+      "createTabFailed": "Не удалось создать вкладку",
+      "createConversationFailed": "Не удалось создать разговор",
+      "startConversationFailed": "Не удалось начать новый разговор",
+      "switchFailed": "Не удалось переключить вкладку",
+      "closeFailed": "Не удалось закрыть вкладку",
+      "resize": "Изменить ширину панелей разговора",
+      "previewCloseFailed": "Не удалось закрыть временный предпросмотр сессии",
+      "commandNew": "Создать",
+      "commandReplace": "Заменить текущий разговор",
+      "commandClose": "Закрыть текущую вкладку",
+      "commandRename": "Переименовать текущую вкладку"
+    },
+    "projects": {
+      "header": "Проекты",
+      "noSessions": "Нет сессий",
+      "newSessionIn": "Новая сессия в «{name}»",
+      "actionsFor": "Действия для {name}",
+      "newProjectAction": "Новый проект",
+      "chipLabel": "Проект: {name}",
+      "noProject": "Без проекта",
+      "menu": {
+        "edit": "Изменить проект",
+        "openMemory": "Открыть память проекта",
+        "archive": "Архивировать проект",
+        "restore": "Восстановить проект",
+        "pin": "Закрепить проект",
+        "unpin": "Открепить проект",
+        "delete": "Удалить проект",
+        "moveTo": "Переместить в проект…",
+        "moveSelectionTo": "Переместить сессии ({count}) в проект…",
+        "removeFrom": "Убрать из проекта",
+        "removeSelectionFrom": "Убрать сессию ({count}) из проекта",
+        "removeSelectionFromPlural": "Убрать сессии ({count}) из проекта",
+        "newProject": "Новый проект…"
+      },
+      "deleteConfirm": "Удалить проект «{name}» и переместить его файл памяти в корзину? Его сессии сохранятся вне проектов.",
+      "errors": {
+        "create": "Не удалось создать проект",
+        "update": "Не удалось обновить проект",
+        "delete": "Не удалось удалить проект",
+        "archive": "Не удалось архивировать проект",
+        "restore": "Не удалось восстановить проект",
+        "pin": "Не удалось изменить закрепление проекта",
+        "reorder": "Не удалось изменить порядок проектов",
+        "move": "Не удалось переместить сессии в проект",
+        "remove": "Не удалось убрать сессии из проекта",
+        "start": "Не удалось начать сессию в этом проекте"
+      },
+      "editor": {
+        "titleNew": "Новый проект",
+        "titleEdit": "Изменить проект",
+        "name": "Название",
+        "nameDesc": "Отображается в менеджере сессий и в сессиях проекта.",
+        "namePlaceholder": "Название проекта",
+        "iconButton": "Значок проекта: {icon}",
+        "iconDefault": "Папка по умолчанию",
+        "iconPicker": "Выбрать значок проекта",
+        "iconSearch": "Поиск значков",
+        "iconNoMatches": "Подходящих значков нет.",
+        "instructions": "Инструкции",
+        "instructionsDesc": "Добавляются в системный промпт каждой сессии проекта начиная со следующего хода.",
+        "memoryPath": "Файл памяти",
+        "memoryPathDesc": "Путь к файлу памяти проекта в хранилище. Если расширение .md не указано, оно добавится автоматически. Изменение пути переместит файл.",
+        "memoryPathPlaceholder": "Папка/MEMORY.md",
+        "memoryPathInvalid": "Укажите путь к файлу внутри хранилища, например Projects/MEMORY.md.",
+        "memoryPathTaken": "Путь {path} уже занят файлом или другим проектом.",
+        "openMemory": "Открыть",
+        "nameRequired": "Введите название проекта."
+      },
+      "memory": {
+        "title": "Память проекта: {name}",
+        "reload": "Перезагрузить",
+        "overwrite": "Перезаписать",
+        "recreate": "Создать заново из шаблона",
+        "edit": "Редактировать",
+        "preview": "Предпросмотр",
+        "missing": "Файл памяти проекта отсутствует.",
+        "conflict": "Файл памяти изменился после загрузки. Перезагрузите, чтобы отменить свои правки, или перезапишите, чтобы сохранить их.",
+        "loadFailed": "Не удалось загрузить память проекта",
+        "saveFailed": "Не удалось сохранить память проекта",
+        "saved": "Память проекта сохранена",
+        "loading": "Загрузка…",
+        "updated": "Обновлено {time}",
+        "changedOutside": "Файл памяти был изменён вне этого окна — вероятно, Agent.",
+        "keepMine": "Сохранить мои правки",
+        "discardConfirm": "Отменить несохранённые изменения памяти проекта?",
+        "discard": "Отменить",
+        "emptyHint": "Agents заполняют этот файл по ходу работы над проектом."
+      }
     }
   },
+  "inlineEdit": {
+    "commandName": "Встроенное редактирование",
+    "viewUnavailable": "Встроенное редактирование недоступно: не удалось получить доступ к активному представлению Markdown.",
+    "inserted": "Вставка выполнена",
+    "applied": "Изменение применено",
+    "editorUnavailable": "Встроенное редактирование недоступно: не удалось получить доступ к активному редактору. Попробуйте открыть заметку заново.",
+    "stale": "Изменение не применено: исходный документ или выделение изменились.",
+    "initialProviderFailed": "Встроенное редактирование недоступно: не удалось запустить провайдера {provider}.",
+    "vaultFailed": "Не удалось загрузить файлы хранилища. @-упоминания файлов хранилища могут быть недоступны.",
+    "editLabel": "Инструкции по редактированию",
+    "insertLabel": "Инструкции по вставке",
+    "editPlaceholder": "Инструкции по редактированию…",
+    "insertPlaceholder": "Инструкции по вставке…",
+    "modelUnavailable": "Выберите доступную модель в настройках Claudian.",
+    "providerFailed": "Не удалось запустить провайдера {provider}.",
+    "actionsLabel": "Действия встроенного редактирования",
+    "lineOne": "строка",
+    "lineOther": "строк",
+    "reject": "Отклонить",
+    "accept": "Принять",
+    "rejectLabel": "Отклонить встроенное редактирование",
+    "acceptLabel": "Принять встроенное редактирование",
+    "retryFallback": "Произошла ошибка. Повторите попытку",
+    "replyPlaceholder": "Ответьте, чтобы продолжить…",
+    "noResponseFallback": "Agent не ответил",
+    "followUpPlaceholder": "Попросите внести изменения или нажмите Enter, чтобы принять"
+  },
   "settings": {
-    "title": "Настройки Claudian",
     "tabs": {
       "general": "Общие",
-      "collab": "Совместная работа",
       "providers": "Провайдеры",
-      "claude": "Claude",
-      "codex": "Codex"
+      "skills": "Навыки"
+    },
+    "providerSettings": {
+      "unavailable": "Настройки провайдера недоступны.",
+      "loadFailed": "Не удалось загрузить настройки провайдера: {message}"
     },
     "display": "Отображение",
     "conversations": "Разговоры",
     "content": "Содержание",
     "input": "Ввод",
-    "setup": "Настройка",
     "models": "Модели",
+    "responses": "Ответы",
     "experimental": "Экспериментальное",
     "userName": {
       "name": "Как Claudian должен обращаться к вам?",
       "desc": "Ваше имя для персонализированных приветствий (оставьте пустым для общих приветствий)"
     },
     "excludedTags": {
-      "name": "Исключенные теги",
+      "name": "Исключённые теги",
       "desc": "Заметки с этими тегами не будут автоматически загружаться как контекст (по одному в строке, без #)"
     },
     "mediaFolder": {
@@ -451,227 +813,103 @@
       "name": "Пользовательский системный промпт",
       "desc": "Дополнительные инструкции, добавляемые к системному промпту по умолчанию"
     },
+    "showTabTitlesByDefault": {
+      "name": "Показывать заголовки вкладок по умолчанию",
+      "desc": "Новые вкладки чата показывают заголовок разговора вместо номера. Открытые вкладки сохраняют текущий вид, и любую вкладку по-прежнему можно переключить."
+    },
+    "chatFontScale": {
+      "name": "Размер шрифта чата",
+      "desc": "Масштаб текста чата относительно размера шрифта заметок. 100% — как в заметках."
+    },
     "autoTitle": {
-      "name": "Автоматически генерировать заголовки бесед",
-      "desc": "Автоматически генерировать заголовки бесед после первого сообщения пользователя."
+      "name": "Автоматически генерировать заголовки разговоров",
+      "desc": "Автоматически генерировать заголовки разговоров после первого сообщения пользователя."
     },
     "titleLanguage": {
       "name": "Язык генерации заголовков",
-      "desc": "Язык для автоматически создаваемых заголовков бесед.",
+      "desc": "Язык для автоматически генерируемых заголовков разговоров.",
       "followInterface": "Как язык интерфейса"
     },
     "titleModel": {
       "name": "Модель генерации заголовков",
-      "desc": "Модель, используемая для автоматической генерации заголовков бесед.",
-      "auto": "Авто (Haiku)"
+      "desc": "Модель для автоматической генерации заголовков разговоров.",
+      "select": "Выберите модель",
+      "unavailableWarning": "Автоматическое создание заголовков приостановлено. Выберите доступную модель для заголовков."
     },
     "navMappings": {
-      "name": "Сопоставления навигации в стиле Vim",
-      "desc": "По одному сопоставлению в строке. Формат: \"map <ключ> <действие>\" (действия: scrollUp, scrollDown, focusInput)."
+      "name": "Привязки навигации в стиле Vim",
+      "desc": "По одной привязке в строке. Формат: \"map <клавиша> <действие>\" (действия: scrollUp, scrollDown, focusInput)."
     },
     "requireCommandOrControlEnterToSend": {
       "name": "Требовать Command/Ctrl+Enter для отправки",
-      "desc": "Если включено, Enter вставляет новую строку. Command+Enter отправляет на macOS; Ctrl+Enter отправляет на Windows и Linux."
-    },
-    "hotkeys": "Горячие клавиши",
-    "inlineEditHotkey": {
-      "name": "Инлайн-редактирование",
-      "descWithKey": "Текущая клавиша: {hotkey}",
-      "descNoKey": "Клавиша не назначена",
-      "btnChange": "Изменить",
-      "btnSet": "Назначить"
-    },
-    "openChatHotkey": {
-      "name": "Открыть чат",
-      "descWithKey": "Текущая клавиша: {hotkey}",
-      "descNoKey": "Клавиша не назначена",
-      "btnChange": "Изменить",
-      "btnSet": "Назначить"
-    },
-    "newSessionHotkey": {
-      "name": "Заменить текущий диалог",
-      "descWithKey": "Текущая клавиша: {hotkey}",
-      "descNoKey": "Клавиша не назначена",
-      "btnChange": "Изменить",
-      "btnSet": "Назначить"
-    },
-    "newTabHotkey": {
-      "name": "Новое",
-      "descWithKey": "Текущая клавиша: {hotkey}",
-      "descNoKey": "Клавиша не назначена",
-      "btnChange": "Изменить",
-      "btnSet": "Назначить"
-    },
-    "closeTabHotkey": {
-      "name": "Закрыть вкладку",
-      "descWithKey": "Текущая клавиша: {hotkey}",
-      "descNoKey": "Клавиша не назначена",
-      "btnChange": "Изменить",
-      "btnSet": "Назначить"
-    },
-    "slashCommands": {
-      "name": "Команды и навыки",
-      "desc": "Управление командами и навыками на уровне хранилища, расположенными в .claude/commands/ и .claude/skills/. Запускаются через /имя."
-    },
-    "hiddenSlashCommands": {
-      "name": "Скрытые команды и навыки",
-      "desc": "Скрыть определённые команды и навыки из выпадающего списка. Полезно для скрытия записей Claude Code, которые не актуальны для Claudian. Вводите имена без начального слэша, по одному на строку.",
-      "placeholder": "commit\nbuild\ntest"
-    },
-    "mcpServers": {
-      "name": "MCP серверы",
-      "descBeforeCommand": "Claude Code управляет MCP-серверами через собственный CLI. Настройте через ",
-      "descAfterCommand": ", и они будут доступны в Claudian. ",
-      "learnMore": "Подробнее"
-    },
-    "plugins": {
-      "name": "Плагины Claude Code",
-      "desc": "Управление плагинами Claude Code из ~/.claude/plugins. Включенные плагины сохраняются для каждого хранилища в .claude/settings.json."
-    },
-    "subagents": {
-      "name": "Субагенты",
-      "desc": "Управление субагентами на уровне хранилища в .claude/agents/. Каждый Markdown-файл определяет одного пользовательского агента.",
-      "noAgents": "Субагенты не настроены. Нажмите +, чтобы создать одного.",
-      "deleteConfirm": "Удалить субагента \"{name}\"?",
-      "saveFailed": "Не удалось сохранить субагента: {message}",
-      "refreshFailed": "Не удалось обновить субагентов: {message}",
-      "deleteFailed": "Не удалось удалить субагента: {message}",
-      "renameCleanupFailed": "Предупреждение: не удалось удалить старый файл для \"{name}\"",
-      "created": "Субагент \"{name}\" создан",
-      "updated": "Субагент \"{name}\" обновлён",
-      "deleted": "Субагент \"{name}\" удалён",
-      "duplicateName": "Агент с именем \"{name}\" уже существует",
-      "descriptionRequired": "Описание обязательно",
-      "promptRequired": "Системный промпт обязателен",
-      "modal": {
-        "titleEdit": "Редактировать субагента",
-        "titleAdd": "Добавить субагента",
-        "name": "Имя",
-        "nameDesc": "Только строчные буквы, цифры и дефисы",
-        "namePlaceholder": "code-reviewer",
-        "description": "Описание",
-        "descriptionDesc": "Краткое описание этого агента",
-        "descriptionPlaceholder": "Проверяет код на ошибки и стиль",
-        "advancedOptions": "Дополнительные параметры",
-        "model": "Модель",
-        "modelDesc": "Переопределение модели для этого агента",
-        "tools": "Инструменты",
-        "toolsDesc": "Список разрешённых инструментов через запятую (пусто = все)",
-        "disallowedTools": "Запрещённые инструменты",
-        "disallowedToolsDesc": "Список инструментов, которые нужно запретить, через запятую",
-        "skills": "Навыки",
-        "skillsDesc": "Список навыков через запятую",
-        "prompt": "Системный промпт",
-        "promptDesc": "Инструкции для агента",
-        "promptPlaceholder": "Вы специалист по проверке кода. Проанализируйте предоставленный код на предмет..."
-      }
+      "descByDefault": "Enter отправляет, Shift+Enter вставляет новую строку, а Cmd/Ctrl+Enter корректирует выполняющийся ход.",
+      "descWhenRequired": "Enter вставляет новую строку, Cmd/Ctrl+Enter отправляет, а Cmd/Ctrl+Shift+Enter корректирует выполняющийся ход."
     },
     "safety": "Безопасность",
     "loadUserSettings": {
-      "name": "Загружать пользовательские настройки Claude",
-      "desc": "Загружает ~/.claude/settings.json. При включении пользовательские правила разрешений Claude Code могут обходить безопасный режим."
+      "name": "Загружать пользовательские настройки Claude Code",
+      "desc": "Загружает пользовательскую конфигурацию Claude Code из ~/.claude: settings.json, навыки, команды, Agents и плагины. При отключении доступна только конфигурация уровня хранилища. При включении также действуют пользовательские правила разрешений, которые могут разрешать действия без запроса."
     },
-    "claudeSafeMode": {
-      "name": "Безопасный режим",
-      "desc": "Режим разрешений, используемый, когда переключатель Safe активен."
-    },
-    "codexSafeMode": {
-      "name": "Безопасный режим",
-      "desc": "Режим песочницы, используемый, когда переключатель Safe активен."
+    "codexSandbox": {
+      "name": "Песочница",
+      "desc": "Доступ к файлам в режимах «Approve for me» и «Ask for approval». «Только чтение» запрашивает подтверждение перед каждым изменением; «Full access» игнорирует эту настройку."
     },
     "environment": "Окружение",
+    "sharedEnvironment": {
+      "name": "Общее окружение",
+      "desc": "Независимые от провайдера переменные среды выполнения, общие для всех провайдеров. Используйте для PATH, прокси, сертификатов и временных переменных."
+    },
     "customVariables": {
       "name": "Пользовательские переменные",
-      "desc": "Переменные окружения для Claude SDK (формат KEY=VALUE, по одной в строке). Префикс export поддерживается."
+      "desc": "Переменные среды выполнения только для Claude Code. Используйте для ANTHROPIC_* и переключателей, специфичных для Claude Code."
     },
     "envSnippets": {
       "name": "Сниппеты",
       "addBtn": "Добавить сниппет",
-      "noSnippets": "Нет сохраненных сниппетов окружения. Нажмите +, чтобы сохранить текущую конфигурацию.",
-      "nameRequired": "Пожалуйста, введите название сниппета",
+      "saveCurrent": "Сохранить текущее окружение как сниппет",
+      "nameRequired": "Введите название сниппета",
+      "insert": "Вставить",
       "modal": {
         "titleEdit": "Редактировать сниппет",
         "titleSave": "Сохранить сниппет",
-        "name": "Имя",
+        "name": "Название",
         "namePlaceholder": "Описательное название для этой конфигурации",
         "description": "Описание",
-        "descPlaceholder": "Опциональное описание",
+        "descPlaceholder": "Необязательное описание",
         "envVars": "Переменные окружения",
         "envVarsPlaceholder": "Формат KEY=VALUE, по одной в строке (префикс export поддерживается)",
         "save": "Сохранить",
         "update": "Обновить",
         "cancel": "Отмена"
-      }
-    },
-    "customModelOverrides": {
-      "name": "Переопределения пользовательских моделей",
-      "desc": "Настройте псевдонимы в селекторе моделей и размеры окна контекста для пользовательских моделей."
+      },
+      "insertFailed": "Не удалось вставить сниппет",
+      "deleteConfirm": "Удалить сниппет окружения «{name}»?",
+      "deleteFailed": "Не удалось удалить сниппет"
     },
     "customModelAliases": {
-      "placeholder": "Псевдоним"
-    },
-    "customContextLimits": {
-      "name": "Пользовательские лимиты контекста",
-      "desc": "Установите размеры окна контекста для ваших пользовательских моделей. Оставьте пустым для использования значения по умолчанию (200k токенов).",
-      "invalid": "Неверный формат. Используйте: 256k, 1m или точное число (1000-10000000)."
-    },
-    "customModels": {
-      "name": "Пользовательские модели",
-      "desc": "Добавьте дополнительные ID моделей Claude в список выбора, по одному на строку. Переопределения модели из окружения по-прежнему заменяют список.",
-      "placeholder": "claude-opus-4-6\nclaude-opus-4-5-20251101"
+      "ariaLabel": "Псевдоним для {model}",
+      "ariaDescription": "Пользовательская метка в селекторе моделей. Оставьте пустым, чтобы использовать значение по умолчанию."
     },
     "enableChrome": {
       "name": "Включить расширение Chrome",
-      "desc": "Разрешить Claude взаимодействовать с Chrome через расширение claude-in-chrome. Требуется установка расширения. Требуется перезапуск сессии."
-    },
-    "enableBangBash": {
-      "name": "Включить режим bash (!)",
-      "desc": "Введите ! в пустом поле ввода, чтобы перейти в режим bash. Команды выполняются напрямую через Node.js child_process. Требуется повторно открыть представление.",
-      "validation": {
-        "noNode": "Node.js не найден в PATH. Установите Node.js или проверьте настройку PATH."
-      }
-    },
-    "maxWarmAgentProcesses": {
-      "name": "Максимум одновременно запущенных сессий",
-      "desc": "Максимальное число сессий агента, готовых к работе одновременно (5-10). Старые неактивные сессии автоматически приостанавливаются и возобновляются при использовании."
-    },
-    "collabGitInstallation": {
-      "summary": "Помощь с настройкой Git",
-      "requirement": "Claudian Collab использует установленный на этом компьютере Native Git 2.38 или новее.",
-      "verify": "Попросите Claudian проверить вашу установку:",
-      "prompt": "Проверь установку Git на этом компьютере.\n1. Сообщи, установлен ли Git, путь к исполняемому файлу и версию.\n2. Если Git не установлен, посоветуй, как установить его на это устройство.\n3. Ничего не устанавливай и не изменяй."
-    },
-    "collabGitStatus": {
-      "checking": "Проверка Git…",
-      "available": "Исполняемый файл Git обнаружен",
-      "unavailable": "Исполняемый файл Git не найден"
-    },
-    "collabReadMore": "Подробнее о режиме Claudian Collab",
-    "collabGitPath": {
-      "name": "Путь к Native Git",
-      "desc": "Необязательный абсолютный путь к Native Git для Collab. Оставьте пустым для автоматического поиска Git.",
-      "placeholder": "Найти Git автоматически"
-    },
-    "collabEnabled": {
-      "name": "Включить Collab",
-      "desc": "Включает локальную совместную работу, ссылки Collab и Agent Runtime для этого хранилища."
-    },
-    "collabProjectsFolder": {
-      "name": "Папка проектов",
-      "desc": "Путь относительно хранилища для будущих проектов Collab. Создавать папку заранее не нужно: Claudian создаст или примет её при следующем создании проекта или присоединении. Существующие проекты останутся на месте.",
-      "placeholder": "workspace"
+      "desc": "Разрешить Claude Code взаимодействовать с Chrome через расширение claude-in-chrome. Требуется установка расширения. Требуется перезапуск сессии."
     },
     "enableDualPane": {
       "name": "Включить двухпанельный режим",
-      "desc": "Автоматически показывать менеджер сессий рядом с чатом, когда ширина представления не менее 600 px."
+      "desc": "Автоматически показывать менеджер сессий рядом с чатом, когда ширина области просмотра не менее 600 px."
     },
     "restoreTabsOnStartup": {
       "name": "Восстанавливать вкладки при запуске",
       "desc": "Повторно открывать все вкладки в однопанельном режиме или только последнюю активную вкладку в двухпанельном режиме."
     },
-    "enableFilePane": {
-      "name": "Включить панель файлов",
-      "desc": "Показывать вкладку «Файлы» в менеджере сессий двухпанельного режима."
+    "sessionAutoArchiveAfter": {
+      "name": "Автоматически архивировать неактивные сессии",
+      "desc": "Архивировать незакреплённые сессии без активности в течение выбранного периода. Открытые и выполняющиеся сессии пропускаются.",
+      "multiSelectHint": "Щёлкайте по сессиям с зажатой клавишей Option (Alt в Windows и Linux), чтобы выбрать несколько, затем щёлкните правой кнопкой мыши, чтобы закрепить или архивировать их.",
+      "off": "Выкл.",
+      "days7": "Через 7 дней",
+      "days14": "Через 14 дней",
+      "days30": "Через 30 дней"
     },
     "dualPaneSide": {
       "name": "Сторона второй панели",
@@ -681,11 +919,15 @@
     },
     "enableAutoScroll": {
       "name": "Автопрокрутка во время потоковой передачи",
-      "desc": "Автоматически прокручивать вниз, пока Claude передает ответы. Отключите, чтобы оставаться наверху и читать с начала."
+      "desc": "Автоматически прокручивать вниз, пока Claude передаёт ответы. Отключите, чтобы оставаться наверху и читать с начала."
     },
     "deferMathRenderingDuringStreaming": {
-      "name": "Отложить рендеринг формул во время потока",
+      "name": "Откладывать рендеринг формул во время потоковой передачи",
       "desc": "Показывать исходный LaTeX во время потоковой передачи и рендерить формулы один раз после завершения каждого текстового блока."
+    },
+    "pluginRenderedFenceLanguages": {
+      "name": "Языки блоков кода, отображаемые плагинами",
+      "desc": "Языки блоков кода, по одному в строке, которые передаются плагину, отображающему их в заметках (например, vega-lite). Они отображаются после завершения ответа. Остальные блоки кода всегда показываются как код."
     },
     "expandFileEditsByDefault": {
       "name": "Раскрывать правки файлов по умолчанию",
@@ -693,19 +935,36 @@
     },
     "chatViewPlacement": {
       "name": "Открывать Claudian в",
-      "desc": "Выберите, где открывается панель чата при создании",
+      "desc": "Выберите, где открывать панель чата при создании",
       "rightSidebar": "Правая боковая панель",
       "leftSidebar": "Левая боковая панель",
       "mainTab": "Основная вкладка редактора"
     },
+    "enableZenMode": {
+      "name": "Включить режим дзен",
+      "desc": "Оставлять минимальный интерфейс чата видимым, когда боковая панель скрыта."
+    },
+    "cliInstallation": {
+      "disclosure": "Установка {name}",
+      "description": "Необязательный путь к CLI на этом компьютере. Оставьте пустым для автоматического обнаружения.",
+      "checking": "Проверка CLI…",
+      "versionUnavailable": "Версия недоступна",
+      "notFound": "Не найден",
+      "custom": "Пользовательский путь",
+      "auto": "Определено автоматически",
+      "checkFailed": "Не удалось проверить CLI",
+      "saveFailed": "Не удалось сохранить путь. Повторите попытку."
+    },
     "cliPath": {
-      "name": "Путь к CLI Claude",
-      "desc": "Пользовательский путь к Claude Code CLI. Оставьте пустым для автоматического определения.",
-      "descWindows": "Для нативного установщика используйте claude.exe. Для установок через npm/pnpm/yarn или другие менеджеры пакетов используйте путь к cli-wrapper.cjs (не claude.cmd).",
-      "descUnix": "Вставьте вывод команды \"which claude\" — работает как для нативных установок, так и для npm/pnpm/yarn.",
+      "name": "Путь к CLI Claude Code",
+      "genericName": "Путь к CLI",
       "validation": {
         "notExist": "Путь не существует",
-        "isDirectory": "Путь является директорией, а не файлом"
+        "isDirectory": "Путь указывает на папку, а не на файл",
+        "mustBeAbsolute": "Путь должен быть абсолютным",
+        "notFile": "Путь должен указывать на файл",
+        "notAccessible": "Путь недоступен",
+        "notExecutable": "Файл должен быть исполняемым"
       }
     },
     "language": {
@@ -714,38 +973,73 @@
     },
     "providerEnablement": {
       "name": "Включить {provider}",
-      "desc": "Сделать включённые модели {provider} доступными для новых бесед. Существующие сеансы сохраняются после отключения.",
       "lastProviderWarning": "Для работы Claudian должен быть включён хотя бы один провайдер.",
       "noModelsWarning": "Нет включённых моделей {provider}. В разделе «Модели» ниже включите хотя бы одну модель."
     },
+    "modelPicker": {
+      "name": "Видимые модели",
+      "desc": "Выберите, какие модели доступны в селекторе чата. Перетаскивайте их, чтобы изменить порядок; провайдер использует первую доступную сейчас модель по умолчанию. Выберите хотя бы одну модель, чтобы использовать этого провайдера.",
+      "browse": "Обзор моделей",
+      "filterLabel": "Фильтр моделей {provider}",
+      "searchPlaceholder": "Фильтр по модели, провайдеру или ID…",
+      "providerFilterLabel": "Фильтр провайдеров моделей",
+      "allProviders": "Все провайдеры ({count})",
+      "discover": "Обнаружить",
+      "visible": "Видимых: ",
+      "ofDiscovered": " из {count} обнаруженных",
+      "oneProvider": " | провайдеров: 1",
+      "manyProviders": " | провайдеров: {count}",
+      "loadingModels": "Загрузка моделей…",
+      "loading": "Загрузка…",
+      "available": "Доступно: {count}",
+      "noneDiscovered": "Модели пока не обнаружены",
+      "selected": "Выбрано ({count})",
+      "clearAllLabel": "Снять выбор со всех моделей {provider}",
+      "reorderLabel": "Изменить порядок {model}; перетащите или используйте клавиши со стрелками вверх и вниз",
+      "default": "По умолчанию",
+      "unavailable": "Недоступна",
+      "aliasLabel": "Псевдоним (необязательно)",
+      "removeLabel": "Удалить {model}",
+      "noMatch": "Нет моделей, соответствующих фильтру.",
+      "emptyCatalog": "Провайдер {provider} не вернул ни одной модели. Проверьте конфигурацию и нажмите «Обнаружить».",
+      "loadingCatalog": "Загрузка моделей {provider}…",
+      "stale": "Каталог моделей {provider} устарел. Нажмите «Обнаружить», чтобы обновить его."
+    },
+    "claude": {
+      "promptSuggestions": {
+        "name": "Подсказки запросов",
+        "desc": "Показывать предсказанный Claude следующий запрос в пустом поле ввода. Каждая подсказка — это дополнительный запрос к Claude после каждого хода, что может быстрее расходовать ваши лимиты."
+      },
+      "configuration": "Конфигурация",
+      "responseStyle": {
+        "name": "Стиль ответа",
+        "desc": "Стиль вывода ответов Claude Code, включая пользовательские стили. «Настройка Claude Code» следует вашей конфигурации Claude Code. Список обновляется при обновлении моделей или начале нового чата.",
+        "default": "По умолчанию",
+        "inherit": "Настройка Claude Code"
+      }
+    },
     "codex": {
-      "installationMethod": {
-        "name": "Способ установки",
-        "desc": "Как Claudian должен запускать Codex в Windows. Нативный Windows использует путь к Windows-исполняемому файлу. WSL запускает Linux CLI внутри выбранного дистрибутива.",
-        "nativeWindows": "Нативный Windows",
-        "wsl": "WSL"
-      },
       "cliPath": {
-        "name": "Путь к Codex CLI",
-        "descUnix": "Пользовательский путь к локальному Codex CLI. Оставьте пустым, чтобы сначала использовать известные установки Codex, затем PATH.",
-        "descWindows": "Пользовательский путь к локальному Codex CLI. Оставьте пустым для автоопределения через PATH. Используйте путь к нативному Windows-исполняемому файлу, обычно `codex.exe`.",
-        "descWsl": "Linux-команда Codex или абсолютный путь для запуска внутри WSL. Оставьте пустым для поиска в PATH выбранного дистрибутива.",
-        "validation": {
-          "wslWindowsPath": "В режиме WSL ожидается Linux-команда или абсолютный Linux-путь, а не путь к Windows-исполняемому файлу."
-        }
-      },
-      "wslDistroOverride": {
-        "name": "Переопределение дистрибутива WSL",
-        "desc": "Необязательное расширенное переопределение. Оставьте пустым, чтобы по возможности определить дистрибутив из пути рабочей области WSL, иначе будет использован дистрибутив WSL по умолчанию."
+        "name": "Путь к Codex CLI"
       },
       "safeMode": {
         "workspaceWrite": "Запись в рабочую область",
         "readOnly": "Только чтение"
       },
-      "customModels": {
-        "name": "Пользовательские модели",
-        "desc": "Добавьте дополнительные ID моделей Codex в список выбора, по одному на строку. `OPENAI_MODEL` по-прежнему имеет приоритет, если задан.",
-        "placeholder": "gpt-5.4\ngpt-5.3-codex-spark"
+      "responseStyle": {
+        "name": "Стиль ответа",
+        "desc": "Выберите стиль общения Codex для поддерживаемых моделей.",
+        "pragmatic": "Прагматичный",
+        "friendly": "Дружелюбный",
+        "neutral": "Нейтральный"
+      },
+      "responseVerbosity": {
+        "name": "Подробность ответов",
+        "desc": "Выберите уровень подробности ответов для поддерживаемых моделей. По умолчанию используется конфигурация Codex.",
+        "default": "По умолчанию",
+        "low": "Низкая",
+        "medium": "Средняя",
+        "high": "Высокая"
       },
       "reasoningSummary": {
         "name": "Сводка рассуждений",
@@ -757,103 +1051,203 @@
       },
       "ultraEffort": {
         "name": "Включить уровень Ultra",
-        "desc": "Показывать Ultra в выборе усилия для моделей Codex, которые его поддерживают. Ultra использует максимальное рассуждение с автоматическим делегированием задач."
-      },
-      "skills": {
-        "name": "Навыки Codex",
-        "desc": "Manage shared vault-level skills stored only in .agents/skills/.",
-        "hiddenName": "Скрытые навыки",
-        "hiddenDesc": "Скрыть отдельные навыки Codex из списка. Введите имена навыков без начального $, по одному на строку.",
-        "hiddenPlaceholder": "analyze\nexplain\nfix"
-      },
-      "subagents": {
-        "name": "Субагенты Codex",
-        "desc": "Управляйте субагентами Codex уровня vault, сохраненными в .codex/agents/. Каждый TOML-файл задает одного пользовательского агента."
-      },
-      "mcp": {
-        "descBeforeCommand": "Codex управляет MCP-серверами через собственный CLI. Настройте через ",
-        "descAfterCommand": ", и они будут доступны в Claudian. ",
-        "learnMore": "Подробнее"
+        "desc": "Разрешить выбор уровня Ultra для моделей Codex, которые его поддерживают. Ultra использует максимальную глубину рассуждений с автоматическим делегированием задач."
       },
       "environment": {
         "name": "Окружение Codex",
-        "desc": "Только переменные среды выполнения, принадлежащие Codex. Используйте для настроек OPENAI_* и CODEX_*. Если автоопределению Codex нужна помощь, добавьте каталог установки в общий PATH, а не в этот раздел провайдера."
+        "desc": "Переменные среды выполнения только для Codex. Используйте для настроек OPENAI_* и CODEX_*. Если автоопределению Codex нужна помощь, добавьте каталог установки в общий PATH, а не в этот раздел провайдера."
       }
     },
     "agentSkills": {
-      "sectionTitle": "Skills", "fixedRoot": "Managed in .agents/skills", "sharedExpectation": "Manage shared skills in .agents/skills/ for compatible providers.", "noSkills": "No shared skills configured. Click + to create one.", "skillBadge": "skill", "diagnosticsTitle": "Skills needing attention", "loadFailed": "Could not load shared skills.", "savedRefreshFailed": "Saved, but provider refresh failed.", "validationFailed": "Invalid skill: {message}", "collisionFailed": "A skill named \"{name}\" already exists.", "saveFailed": "Failed to save shared skill: {message}", "deleteFailed": "Failed to move shared skill to trash: {message}", "staleConflict": "This skill changed elsewhere; refresh before saving.", "created": "Shared skill \"{name}\" created.", "updated": "Shared skill \"{name}\" updated.", "deleted": "Shared skill \"{name}\" moved to trash.",
-      "modal": { "titleEdit": "Edit Shared Skill", "titleAdd": "Add Shared Skill", "name": "Skill name", "nameDesc": "Lowercase letters and numbers separated by single hyphens", "namePlaceholder": "code-reviewer", "description": "Description", "descriptionDesc": "Required portable description used by providers to select the skill", "descriptionPlaceholder": "Reviews code for correctness and maintainability", "instructions": "Instructions", "instructionsDesc": "Required SKILL.md instructions", "instructionsPlaceholder": "Review the supplied code and report actionable findings..." },
-      "delete": { "title": "Delete Shared Skill", "description": "The entire skill folder, including scripts, references, and assets, will be moved to trash.", "confirm": "Move to trash" }
-    },
-    "codexSkills": {
-      "modal": {
-        "titleEdit": "Редактировать навык Codex",
-        "titleAdd": "Добавить навык Codex",
-        "directory": "Каталог",
-        "directoryDesc": "Где хранить навык",
-        "skillName": "Имя навыка",
-        "skillNameDesc": "Имя, используемое после $ (например, \"analyze\" для $analyze)",
-        "description": "Описание",
-        "descriptionDesc": "Необязательное описание, отображаемое в списке",
-        "instructions": "Инструкции",
-        "instructionsDesc": "Инструкции навыка (содержимое SKILL.md)",
-        "instructionsPlaceholder": "Analyze the code for..."
-      },
-      "instructionsRequired": "Инструкции обязательны",
-      "saveFailed": "Не удалось сохранить навык Codex",
-      "header": "Навыки Codex",
-      "noSkills": "В vault нет навыков Codex. Нажмите +, чтобы создать навык.",
+      "sharedExpectation": "Управляйте общими навыками в .agents/skills/ для совместимых провайдеров.",
+      "noSkills": "Общие навыки не настроены. Нажмите +, чтобы создать навык.",
       "skillBadge": "навык",
-      "deleted": "Навык Codex \"{name}\" удален",
-      "deleteFailed": "Не удалось удалить навык Codex",
-      "created": "Навык Codex \"{name}\" создан",
-      "updated": "Навык Codex \"{name}\" обновлен"
-    },
-    "codexSubagents": {
+      "diagnosticsTitle": "Навыки, требующие внимания",
+      "loadFailed": "Не удалось загрузить общие навыки.",
+      "savedRefreshFailed": "Сохранено, но не удалось обновить провайдер.",
+      "validationFailed": "Недопустимый навык: {message}",
+      "collisionFailed": "Навык «{name}» уже существует.",
+      "saveFailed": "Не удалось сохранить общий навык: {message}",
+      "deleteFailed": "Не удалось переместить общий навык в корзину: {message}",
+      "staleConflict": "Этот навык был изменён в другом месте; обновите перед сохранением.",
+      "created": "Общий навык «{name}» создан.",
+      "updated": "Общий навык «{name}» обновлён.",
+      "deleted": "Общий навык «{name}» перемещён в корзину.",
+      "fix": "Исправить",
+      "fixed": "Навык «{name}» исправлен.",
       "modal": {
-        "titleEdit": "Редактировать субагента Codex",
-        "titleAdd": "Добавить субагента Codex",
-        "nameDesc": "Имя агента, которое Codex использует при запуске (строчные буквы, дефисы, подчеркивания)",
-        "descriptionDesc": "Когда Codex должен использовать этого агента",
-        "modelDesc": "Переопределение модели (пусто = наследовать)",
-        "namePlaceholder": "code_reviewer"
+        "titleEdit": "Изменить общий навык",
+        "titleAdd": "Добавить общий навык",
+        "titleFix": "Исправить навык",
+        "name": "Имя навыка",
+        "nameDesc": "Строчные буквы и цифры, разделённые одиночными дефисами",
+        "namePlaceholder": "code-reviewer",
+        "description": "Описание",
+        "descriptionDesc": "Обязательное переносимое описание, по которому провайдеры выбирают навык",
+        "descriptionPlaceholder": "Проверяет код на корректность и удобство сопровождения",
+        "instructions": "Инструкции",
+        "instructionsDesc": "Обязательные инструкции SKILL.md",
+        "instructionsPlaceholder": "Проверьте предоставленный код и укажите конкретные замечания…"
       },
-      "reasoningEffort": {
-        "name": "Усилие рассуждения",
-        "desc": "Уровень усилия рассуждения модели",
-        "inherit": "Наследовать",
-        "low": "Низкий",
-        "medium": "Средний",
-        "high": "Высокий",
-        "xhigh": "Очень высокий"
+      "delete": {
+        "title": "Удалить общий навык",
+        "description": "Вся папка навыка, включая скрипты, справочные материалы и ресурсы, будет перемещена в корзину.",
+        "confirm": "Переместить в корзину"
+      }
+    },
+    "copilot": {
+      "connect": "Подключить Copilot",
+      "rememberSignIns": "Запоминать входы на серверы MCP"
+    },
+    "opencode": {
+      "emptyModels": "Сервер OpenCode не вернул включённых моделей для этого хранилища. Проверьте .opencode/opencode.json в хранилище и журналы OpenCode (выполните opencode debug paths, чтобы найти их). В OpenCode v2 настроенные плагины V1 могут быть несовместимы. Сравните результат opencode models --standalone в хранилище, а затем нажмите «Обнаружить».",
+      "environment": {
+        "name": "Переменные окружения OpenCode",
+        "desc": "Дополнительные переменные окружения, передаваемые в OpenCode."
       },
-      "sandboxMode": {
-        "name": "Режим песочницы",
-        "desc": "Ограничение песочницы для этого агента",
-        "inherit": "Наследовать",
-        "readOnly": "Только чтение",
-        "dangerFullAccess": "Полный доступ",
-        "workspaceWrite": "Запись в рабочую область"
+      "migrationNotice": {
+        "text": "OpenCode v1 больше не поддерживается. Обновитесь до OpenCode v2, чтобы использовать его в Claudian.",
+        "link": "Перейти на OpenCode v2"
+      }
+    },
+    "pi": {
+      "environment": {
+        "name": "Переменные окружения Pi",
+        "desc": "Переменные окружения, передаваемые только в Pi."
       },
-      "nicknameCandidates": {
-        "name": "Варианты псевдонимов",
-        "desc": "Отображаемые псевдонимы через запятую (например: atlas, delta, echo)"
+      "models": {
+        "desc": "Claudian ведёт собственный список моделей отдельно от enabledModels в Pi. Кнопка «Обнаружить» показывает все модели, которые Pi может аутентифицировать в текущем окружении, сгруппированные по маршруту провайдера, который вызовет Pi. Маршрут определяет учётные данные и оплату."
+      }
+    },
+    "grok": {
+      "environment": {
+        "name": "Переменные окружения Grok Build",
+        "desc": "Переменные окружения, передаваемые только в Grok Build. Секреты пользовательских моделей остаются в области этого провайдера, а нативная конфигурация ссылается на них через env_key."
+      }
+    },
+    "antigravity": {
+      "environment": {
+        "name": "Переменные окружения Antigravity",
+        "desc": "Переменные окружения, передаваемые только Antigravity (agy), например GEMINI_API_KEY."
       },
-      "developerInstructions": {
-        "name": "Инструкции разработчика",
-        "desc": "Основные инструкции, определяющие поведение агента",
-        "placeholder": "Review code like an owner.\nPrioritize correctness, security, and missing test coverage.",
-        "required": "Инструкции разработчика обязательны"
+      "listModelsFailed": "Не удалось получить список моделей Antigravity. Запустите agy models в терминале, чтобы узнать подробности. Для входа выполните agy acp --login.",
+      "updateReminder": "Claudian поддерживает только последнюю версию agy, а agy быстро меняется. Обновляйте его:"
+    },
+    "deepseek": {
+      "installation": {
+        "desc": "В режиме «Авто» сначала выбирается dsh, затем ищется Desktop в macOS или Windows. Чтобы использовать Desktop, если установлены оба варианта, укажите путь к .app или папку установки в Windows. Откройте Desktop один раз, чтобы завершить настройку.",
+        "wslDesc": "Для WSL требуются Linux-версия Node.js и npm-пакет dsh в выбранном дистрибутиве с настроенным нативным профилем Web. DeepSeek Harness Desktop нельзя использовать как установку для WSL. Установите @deepseek-ai/dsh в дистрибутиве или выберите «Нативный Windows», чтобы использовать Desktop."
       },
-      "validation": {
-        "nameRequired": "Имя субагента обязательно",
-        "nameTooLong": "Имя субагента должно быть не длиннее {count} символов",
-        "nameInvalid": "Имя субагента может содержать только строчные буквы, цифры, дефисы и подчеркивания",
-        "nicknameInvalid": "Варианты псевдонимов могут содержать только ASCII-буквы, цифры, пробелы, дефисы и подчеркивания",
-        "nicknameDuplicate": "Варианты псевдонимов должны быть уникальными"
+      "preset": "Пресет",
+      "codeMode": {
+        "name": "Включить режим кода",
+        "desc": "Применяется со следующего хода каждого разговора, включая существующие. Модель вызывает инструменты из нативных программ run_code, а не напрямую."
       },
-      "header": "Субагенты Codex",
-      "noAgents": "В vault нет субагентов Codex. Нажмите +, чтобы создать одного."
+      "presetPlugins": {
+        "name": "Дополнительные плагины пресета",
+        "desc": "Для опытных пользователей. YAML-список (в формате dsh) строк нативных плагинов dsh, добавляемых в чат-пресет Claudian; у каждой строки должны быть свои \"id\" и \"name\". Эти строки не могут заменить собственные строки Claudian. Сохранение перезапускает DeepSeek Harness и останавливает текущие ходы. Плагины без интерфейса в Claudian, например режим планирования, могут не работать."
+      },
+      "presetPreview": "Предпросмотр пресета",
+      "environment": {
+        "name": "Переменные окружения DeepSeek Harness",
+        "desc": "Переменные окружения, передаваемые только DeepSeek Harness. Использует выбранный нативный профиль Web или Desktop, ваши учётные данные, модели и MCP-серверы."
+      }
+    },
+    "skills": {
+      "subTabs": {
+        "claude": "Claude Code",
+        "shared": "Другие провайдеры"
+      },
+      "claudeHelp": "Навыки Claude Code в .claude/skills/ и команды в .claude/commands/.",
+      "sharedHelp": "Общие навыки в .agents/skills/ для Codex, OpenCode, Pi, Grok Build и DeepSeek Harness.",
+      "status": {
+        "error": "Не удалось прочитать папки навыков: {message}"
+      },
+      "synced": "Синхронизировано",
+      "actions": {
+        "sync": "Синхронизировать",
+        "resync": "Синхронизировать снова"
+      },
+      "commands": {
+        "title": "Команды Claude Code",
+        "hint": "Команды работают только в Claude Code. Рекомендуется преобразовать их в навыки.",
+        "badge": "команда",
+        "empty": "В .claude/commands нет команд.",
+        "convert": "Преобразовать в навык",
+        "editTitle": "Изменить команду",
+        "convertTitle": "Преобразовать команду в навык",
+        "nameDesc": "Путь внутри .claude/commands без .md; вложенные команды используют /",
+        "descriptionDesc": "Необязательное описание в меню команд",
+        "updated": "Команда «{name}» обновлена.",
+        "converted": "Команда преобразована в навык «{name}».",
+        "deleted": "Команда «{name}» перемещена в корзину.",
+        "deleteTitle": "Удалить команду",
+        "deleteDescription": "Файл команды будет перемещён в корзину.",
+        "collisionFailed": "Команда «{name}» уже существует."
+      },
+      "droppedFrontmatterWarning": "При сохранении остаются только имя и описание. Эти ключи будут удалены, и поведение провайдеров может измениться: {keys}",
+      "hidden": {
+        "name": "Скрытые команды и навыки",
+        "desc": "Скрывает команды и навыки в меню команд всех провайдеров. Вводите точные имена без начальной косой черты, по одному в строке (для навыков Pi используйте формат skill:name).",
+        "placeholder": "commit\ncompact\nskill:review"
+      },
+      "sync": {
+        "title": "Синхронизация навыков",
+        "repairTitle": "Исправление ссылки навыков",
+        "loading": "Проверка папок навыков…",
+        "intro": "Синхронизация объединяет навыки и команды Claude Code в .agents/skills и делает .claude/skills ссылкой на эту папку.",
+        "pros": {
+          "oneList": "Один список для всех провайдеров.",
+          "newSkills": "Новые навыки появляются везде."
+        },
+        "cons": {
+          "dropped": "Сохраняются только имя и описание; настройки конкретных провайдеров удаляются, и поведение может измениться.",
+          "claudeSyntax": "Синтаксис, доступный только в Claude Code, не будет работать у других провайдеров: {names}"
+        },
+        "attentionTitle": "Требует внимания",
+        "nothingNeedsAttention": "Ничего не требует внимания.",
+        "nameField": "Имя",
+        "descriptionField": "Описание",
+        "ready": "Готово",
+        "problems": {
+          "name": "Недопустимое имя. Используйте строчные буквы, цифры и дефисы.",
+          "description": "Нет описания.",
+          "instructions": "Нет инструкций. Добавьте их в файл и синхронизируйте снова.",
+          "unreadable": "Не удаётся прочитать frontmatter. Исправьте файл и синхронизируйте снова.",
+          "sharedConflict": "Общий навык «{name}» уже существует.",
+          "itemConflict": "Другой элемент тоже называется «{name}»."
+        },
+        "options": {
+          "fix": "Исправить",
+          "replace": "Заменить общий навык",
+          "discard": "Удалить (в корзину)",
+          "keep": "Оставить командой"
+        },
+        "continue": "Продолжить",
+        "confirmTitle": "Заменить .claude/skills ссылкой?",
+        "confirmBody": "Папка .claude/skills будет заменена ссылкой на .agents/skills. Это действие нельзя отменить.",
+        "repairBody": "Папка .claude/skills будет заменена ссылкой на .agents/skills. Папка, на которую она сейчас указывает, не изменится.",
+        "linkBody": "Создаёт .claude/skills как ссылку на .agents/skills, чтобы Claude Code использовал общие навыки. Файлы не перемещаются.",
+        "linkWithItemsBody": "Команды станут навыками, а затем .claude/skills будет создана как ссылка на .agents/skills. Это действие нельзя отменить.",
+        "devicesWarning": "Хранилище синхронизируется между устройствами? Ссылка может не синхронизироваться; выполните синхронизацию на каждом устройстве.",
+        "confirm": "Синхронизировать и связать",
+        "partial": "Синхронизация остановлена до создания ссылки. Исправьте элементы ниже и запустите синхронизацию снова.",
+        "failed": "Ошибка синхронизации: {message}",
+        "summary": "Перемещено {moved}, преобразовано {converted}, в корзине {trashed}, удалено ссылок: {unlinked}."
+      }
+    },
+    "executionTarget": {
+      "installationMethod": {
+        "name": "Способ установки",
+        "desc": "Как Claudian должен запускать {provider} в Windows. «Нативный Windows» использует путь к исполняемому файлу Windows. WSL запускает Linux CLI внутри выбранного дистрибутива.",
+        "nativeWindows": "Нативный Windows",
+        "wsl": "WSL"
+      },
+      "wslDistroOverride": {
+        "name": "Переопределение дистрибутива WSL",
+        "desc": "Необязательное расширенное переопределение. Оставьте пустым, чтобы по возможности определить дистрибутив из пути рабочей области WSL, иначе будет использован дистрибутив WSL по умолчанию."
+      },
+      "wslWindowsPath": "В режиме WSL ожидается Linux-команда или абсолютный путь Linux, а не путь к исполняемому файлу Windows."
     }
   }
 }

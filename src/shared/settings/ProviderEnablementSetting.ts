@@ -1,4 +1,7 @@
-import { Setting, type ToggleComponent } from 'obsidian';
+import { type Setting, type ToggleComponent } from 'obsidian';
+
+import { AccessibleSetting } from '@/shared/settings/AccessibleSetting';
+import { bindCommittedControl } from '@/shared/settings/CommittedControl';
 
 export interface ProviderEnablementSettingOptions {
   container: HTMLElement;
@@ -20,39 +23,22 @@ export function renderProviderEnablementSetting(
 ): ProviderEnablementSettingControl {
   let disabled = options.disabled ?? false;
   let toggle!: ToggleComponent;
-  const setting = new Setting(options.container)
+  const setting = new AccessibleSetting(options.container)
     .setName(options.name)
     .setDesc(options.description)
     .addToggle((component) => {
       toggle = component;
-      component
-        .setValue(options.getValue())
-        .onChange(async (enabled) => {
-          if (disabled) {
-            component.setValue(options.getValue());
-            return;
-          }
-
-          try {
-            await options.onChange(enabled);
-          } finally {
-            component.setValue(options.getValue());
-          }
-        });
+      bindCommittedControl(component, options.getValue, async (enabled) => {
+        if (disabled) return;
+        await options.onChange(enabled);
+      });
     });
 
   const setDisabled = (nextDisabled: boolean): void => {
     disabled = nextDisabled;
-    const component = toggle as ToggleComponent & {
-      setDisabled?: (value: boolean) => ToggleComponent;
-      toggleEl?: HTMLElement;
-    };
-    component.setDisabled?.(nextDisabled);
-    component.toggleEl?.setAttribute?.('aria-disabled', String(nextDisabled));
+    toggle.setDisabled(nextDisabled);
   };
 
-  const toggleElement = (toggle as ToggleComponent & { toggleEl?: HTMLElement }).toggleEl;
-  toggleElement?.setAttribute?.('aria-label', options.name);
   setDisabled(disabled);
 
   return { setDisabled, setting, toggle };

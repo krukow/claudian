@@ -1,17 +1,17 @@
-import { ChatModelSelectionCoordinator } from '@/app/settings/ChatModelSelectionCoordinator';
-import { SettingsCoordinator } from '@/app/settings/SettingsCoordinator';
-import { ProviderExecutionLifecycleRegistry } from '@/core/execution';
+import '@/providers';
+
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
+
 import { resolveNewConversationModel } from '@/core/providers/conversationModel';
 import type { ProviderHost } from '@/core/providers/ProviderHost';
 import type { ClaudianSettings } from '@/core/types';
-import { registerBuiltInProviders } from '@/providers';
 import {
   CopilotConnectionCoordinator,
   type CopilotConnectionState,
 } from '@/providers/copilot/app/CopilotConnectionCoordinator';
 import { getCopilotProviderSettings, updateCopilotProviderSettings } from '@/providers/copilot/settings';
 
-import { createDeferred, FakeCopilotSdkClient, FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 const MODEL = {
   capabilities: {
@@ -22,29 +22,17 @@ const MODEL = {
   name: 'GPT-5 mini',
 };
 
-function createHost(onSave: (settings: ClaudianSettings) => void = () => {}): ProviderHost {
-  const settings: Record<string, unknown> = { settingsProvider: 'copilot' };
-  const registry = new ProviderExecutionLifecycleRegistry();
-  const coordinator = new SettingsCoordinator(
-    settings as unknown as ClaudianSettings, async snapshot => { onSave(snapshot); },
-  );
-  return {
-    app: { vault: { adapter: { basePath: '/vault' } } },
-    chatModelSelection: new ChatModelSelectionCoordinator(coordinator),
-    mutateSettings: (mutation: (settings: ClaudianSettings) => void) => coordinator.mutate(mutation),
-    executionLifecycleRegistry: registry,
-    getResolvedProviderCliPath: async () => '/usr/local/bin/copilot',
-    notifyProviderChatOptionsChanged: () => {},
-    settings,
-  } as unknown as ProviderHost;
+async function createHost(onSave: (settings: ClaudianSettings) => void = () => {}): Promise<ProviderHost> {
+  const { host } = await createProviderHostFixture({ beforePersist: onSave,
+    overrides: { getResolvedProviderCliPath: async () => '/usr/local/bin/copilot' },
+  });
+  return host;
 }
-
-beforeAll(() => { registerBuiltInProviders(); });
 
 describe('CopilotConnectionCoordinator', () => {
   it('uses existing sign-in, discovers models, and waits for model confirmation', async () => {
-    const host = createHost();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const host = await createHost();
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       models: [
         MODEL,
         {
@@ -83,12 +71,11 @@ describe('CopilotConnectionCoordinator', () => {
 
   it('makes the confirmed model the durable new-chat choice without replacing Claude settings', async () => {
     let saved = '';
-    const host = createHost(settings => { saved = JSON.stringify(settings); });
-    host.settings.settingsProvider = 'claude';
-    host.settings.model = 'opus';
+    const host = await createHost(settings => { saved = JSON.stringify(settings); });
+    await host.mutateSettings(settings => { settings.settingsProvider = 'claude'; settings.model = 'opus'; });
     const connection = new CopilotConnectionCoordinator(host, {
       login: { signIn: async () => {} },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
     });
     await connection.connect();
     await connection.confirmModel('gpt-5-mini');
@@ -106,9 +93,9 @@ describe('CopilotConnectionCoordinator', () => {
   });
 
   it('signs in only when needed and verifies the resulting authentication before discovery', async () => {
-    const host = createHost();
+    const host = await createHost();
     let authenticated = false;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatus: { isAuthenticated: authenticated },
       models: [MODEL],
     }));
@@ -132,9 +119,9 @@ describe('CopilotConnectionCoordinator', () => {
   });
 
   it('does not treat login process success as authenticated without a fresh SDK check', async () => {
-    const connection = new CopilotConnectionCoordinator(createHost(), {
+    const connection = new CopilotConnectionCoordinator(await createHost(), {
       login: { signIn: async () => {} },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
         authStatus: { isAuthenticated: false },
         models: [MODEL],
       })),
@@ -146,9 +133,9 @@ describe('CopilotConnectionCoordinator', () => {
   });
 
   it('cancels browser sign-in and permits a later retry without losing existing settings', async () => {
-    const host = createHost();
+    const host = await createHost();
     const loginStarted = createDeferred();
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatus: { isAuthenticated: false }, models: [MODEL],
     }));
     const connection = new CopilotConnectionCoordinator(host, {
@@ -173,14 +160,19 @@ describe('CopilotConnectionCoordinator', () => {
     await connection.dispose();
   });
 
-  it('rejects catalog confirmation after the CLI settings change', async () => {
-    const host = createHost();
+  it.each(['CLI path', 'runtime generation'])('rejects catalog confirmation after a change to the %s', async change => {
+    const host = await createHost();
     const connection = new CopilotConnectionCoordinator(host, {
       login: { signIn: async () => {} },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
     });
+
     await connection.connect();
-    updateCopilotProviderSettings(host.settings, { cliPath: '/another/copilot' });
+    if (change === 'CLI path') {
+      await host.mutateSettings(settings => { updateCopilotProviderSettings(settings, { cliPath: '/another/copilot' }); });
+    } else {
+      await host.runProviderExecutionTransition(['copilot'], async () => {});
+    }
     await connection.confirmModel(MODEL.id);
 
     expect(connection.state).toMatchObject({
@@ -191,18 +183,39 @@ describe('CopilotConnectionCoordinator', () => {
     await connection.dispose();
   });
 
+  it.each(['cancelled', 'superseded', 'superseded before save starts'] as const)('does not seed a %s confirmation', async reason => {
+    const entered = createDeferred();
+    const release = createDeferred();
+    const host = await createHost(async () => { entered.resolve(); await release.promise; });
+    const connection = new CopilotConnectionCoordinator(host, {
+      login: { signIn: async () => {} },
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [MODEL] })),
+    });
+    await connection.connect();
+    const confirmation = connection.confirmModel(MODEL.id);
+    if (reason !== 'superseded before save starts') await entered.promise;
+    const other = { providerId: 'claude', model: 'opus' };
+    const replacement = reason === 'cancelled'
+      ? connection.cancel() : host.beginFutureChatModelSelection(other)(() => true);
+    release.resolve();
+    await Promise.all([replacement, confirmation]);
+    expect(host.settings.lastSelectedChatModel).toEqual(reason === 'cancelled' ? null : other);
+    expect(getCopilotProviderSettings(host.settings).enabled).toBe(true);
+    await connection.dispose();
+  });
+
   it('starts a new connection when reopened while cancellation is draining', async () => {
     const entered = createDeferred();
     const release = createDeferred();
     let authenticated = false;
-    const connection = new CopilotConnectionCoordinator(createHost(), {
+    const connection = new CopilotConnectionCoordinator(await createHost(), {
       login: {
         signIn: async () => {
           entered.resolve();
           await release.promise;
         },
       },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
         authStatus: { isAuthenticated: authenticated }, models: [MODEL],
       })),
     });
@@ -222,7 +235,7 @@ describe('CopilotConnectionCoordinator', () => {
     const entered = createDeferred();
     const release = createDeferred();
     const prompts: string[] = [];
-    const connection = new CopilotConnectionCoordinator(createHost(), {
+    const connection = new CopilotConnectionCoordinator(await createHost(), {
       login: {
         signIn: async () => {
           prompts.push('browser sign-in');
@@ -230,7 +243,7 @@ describe('CopilotConnectionCoordinator', () => {
           await release.promise;
         },
       },
-      runtime: new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+      runtime: new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
         authStatus: { isAuthenticated: false }, models: [MODEL],
       })),
     });
@@ -252,7 +265,7 @@ describe('CopilotConnectionCoordinator', () => {
     const release = createDeferred();
     let authenticated = false;
     let heldCatalog = false;
-    const runtime = new FakeCopilotSdkRuntime(() => {
+    const runtime = new FakeCopilotSDKRuntime(() => {
       const client = new FakeCopilotSdkClient({
         authStatus: { isAuthenticated: authenticated }, models: [MODEL],
       });
@@ -266,7 +279,7 @@ describe('CopilotConnectionCoordinator', () => {
       };
       return client;
     });
-    const connection = new CopilotConnectionCoordinator(createHost(), {
+    const connection = new CopilotConnectionCoordinator(await createHost(), {
       login: {
         signIn: async (_identity, _signal, onAuthorizationUrl) => {
           onAuthorizationUrl?.('https://github.com/login/oauth/authorize?state=synthetic');

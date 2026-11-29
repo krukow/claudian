@@ -1,44 +1,54 @@
 {
   "common": {
+    "inputSuggestions": "输入建议",
     "save": "保存",
     "cancel": "取消",
     "delete": "删除",
     "edit": "编辑",
-    "preview": "预览",
     "add": "添加",
-    "remove": "移除",
-    "clear": "清除",
     "clearAll": "清除全部",
-    "loading": "加载中",
     "error": "错误",
-    "success": "成功",
-    "warning": "警告",
     "confirm": "确认",
-    "settings": "设置",
-    "advanced": "高级",
-    "enabled": "已启用",
-    "disabled": "已禁用",
-    "platform": "平台",
     "refresh": "刷新",
-    "rewind": "回退"
+    "retry": "重试",
+    "none": "无"
   },
   "chat": {
+    "responseControl": {
+      "label": "停止回复",
+      "stop": "停止",
+      "stopping": "正在停止…"
+    },
+    "queue": {
+      "queued": "排队中",
+      "steering": "引导中",
+      "steerNow": "立即引导",
+      "steerShortcut": "快捷键：{shortcut}",
+      "edit": "编辑排队中的消息",
+      "discard": "丢弃排队中的消息",
+      "images": "[图片]"
+    },
+    "promptSuggestionHint": "按 Tab 接受",
+    "selectAvailableModel": "请先选择可用的模型再发送。",
+    "reloadingHistory": "此对话在 Claudian 外部发生了变更，正在重新加载。请等待加载完成后再发送。",
+    "changedOutsideWithBackgroundTask": "此对话已在 Claudian 外部继续进行，但此前会话的后台任务仍在运行。请停止该任务或等待其完成后再发送。",
+    "selectAvailableTitleModel": "请在 Claudian 设置中选择可用的标题生成模型。",
     "rewind": {
-      "confirmMessage": "回退到此处？此消息之后的文件更改可能被覆盖或删除。此操作无法撤销。",
-      "confirmMessageConflicts": "回退到此处？检测到 {count} 个文件在代理之外被修改，继续操作将覆盖这些更改：\n{files}",
-      "confirmMessageConversationOnly": "将对话回退到此处？文件更改将保留。",
+      "confirmMessage": "确定回退到此处？此消息之后的文件更改可能会被覆盖或删除，且此操作无法撤销。",
+      "confirmMessageConflicts": "确定回退到此处？以下 {count} 个文件已在 Agent 外部被修改，回退将覆盖这些更改：\n{files}",
+      "confirmMessageConversationOnly": "确定将对话回退到此处？文件更改将被保留。",
       "confirmButton": "回退",
       "inProgress": "请等待当前回退操作完成。",
       "ariaLabel": "回退到此处",
       "menuConversationOnly": "仅回退对话",
       "menuCodeAndConversation": "回退代码 + 对话",
       "notice": "已回退：还原了 {count} 个文件",
-      "noticeConversationOnly": "已回退对话；文件更改已保留",
-      "noticeSaveFailed": "已回退：还原了 {count} 个文件，但无法保存状态：{error}",
-      "noticeConversationOnlySaveFailed": "已回退对话，但无法保存状态：{error}",
+      "noticeConversationOnly": "已回退对话，文件更改已保留",
+      "noticeSaveFailed": "已回退：还原了 {count} 个文件，但保存状态失败：{error}",
+      "noticeConversationOnlySaveFailed": "已回退对话，但保存状态失败：{error}",
       "failed": "回退失败：{error}",
       "cannot": "无法回退：{error}",
-      "unavailableStreaming": "流式响应中无法回退",
+      "unavailableStreaming": "正在生成回复，无法回退",
       "unavailableNoUuid": "无法回退：缺少消息标识符"
     },
     "fork": {
@@ -49,395 +59,747 @@
       "notice": "已分叉到新标签页",
       "noticeCurrentTab": "已在当前标签页分叉",
       "failed": "分叉失败：{error}",
-      "unavailableStreaming": "流式响应中无法分叉",
+      "unavailableStreaming": "正在生成回复，无法分叉",
       "unavailableNoUuid": "无法分叉：缺少消息标识符",
-      "unavailableNoResponse": "无法分叉：没有可分叉的响应",
       "errorMessageNotFound": "未找到消息",
       "errorNoSession": "没有可用的会话 ID",
-      "errorNoActiveTab": "没有活动标签页",
-      "commandNoMessages": "无法分叉：对话中没有消息",
-      "commandNoAssistantUuid": "无法分叉：没有带标识符的助手回复"
+      "errorNoActiveTab": "没有活动的标签页"
     },
-    "bangBash": {
-      "placeholder": "> 运行命令...",
-      "commandPanel": "命令面板",
-      "copyAriaLabel": "复制最新命令输出",
-      "clearAriaLabel": "清除命令输出",
-      "commandLabel": "{command}",
-      "statusLabel": "状态: {status}",
-      "collapseOutput": "折叠命令输出",
-      "expandOutput": "展开命令输出",
-      "running": "运行中...",
-      "copyFailed": "复制到剪贴板失败"
-    }
-  },
-  "collab": {
-    "surfaceGroupLabel": "侧边栏视图",
-    "sessionsSurfaceLabel": "会话",
-    "commands": {
-      "open": "打开协作",
-      "createProject": "创建协作项目",
-      "joinProject": "加入协作项目",
-      "resumeSetup": "继续协作项目设置"
+    "quote": {
+      "buttonLabel": "引用"
     },
-    "notices": {
-      "desktopRequired": "协作功能需要本地桌面仓库。",
-      "createRequiresGit": "创建协作项目之前需要先配置 Native Git。",
-      "joinRequiresGit": "加入协作项目之前需要先配置 Native Git。",
-      "initializationFailed": "协作功能无法初始化。请打开协作面板查看恢复选项。",
-      "setupReady": "协作项目“{name}”已就绪。",
-      "setupNeedsAttention": "协作项目设置仍需处理。",
-      "noInterruptedSetup": "未找到中断的协作项目设置。",
-      "projectFilesAvailable": "项目文件位于 {path}。",
-      "conflictUnavailable": "协作冲突解决暂不可用。",
-      "reviewUnavailable": "协作请求审查暂不可用。"
+    "codeBlock": {
+      "copyAriaLabel": "复制 {language} 代码",
+      "copied": "已复制！"
     },
-    "surfaceLabel": "协作",
-    "gitSetup": {
-      "title": "需要 Native Git",
-      "ready": "Native Git {version} 已就绪。",
-      "missing": "请安装 Native Git 2.38 或更高版本以使用协作功能。",
-      "incompatible": "当前 Git 安装不符合协作功能的要求。",
-      "officialGuide": "打开 Git 官方安装指南",
-      "agentPrompt": "交给 Agent 的安装提示词",
-      "copyPrompt": "复制提示词",
-      "rescan": "重新检测",
-      "manualPath": "高级 Git 路径",
-      "savePath": "保存路径"
+    "mermaid": {
+      "diagramAlt": "Mermaid 图表",
+      "showSource": "显示图表源码"
     },
-    "createProject": {
-      "title": "创建协作项目",
-      "projectName": "项目名称",
-      "projectNamePlaceholder": "研究笔记",
-      "memberName": "你的显示名称",
-      "memberNamePlaceholder": "Alice",
-      "create": "创建项目",
-      "creating": "正在创建项目…",
-      "createFailed": "无法创建项目。",
-      "resumeRequired": "项目 authority 已保存，但 setup 尚未完成。",
-      "resume": "继续 setup",
-      "resumeFailed": "Setup 仍需处理，请再次尝试继续。"
+    "sideChat": {
+      "title": "侧边对话",
+      "collapse": "收起",
+      "fullHeight": "全高显示",
+      "discard": "放弃",
+      "statusPreparing": "准备中",
+      "statusQueued": "{count} 条排队中",
+      "statusWorking": "处理中",
+      "statusError": "需要处理",
+      "statusActionRequired": "需要输入",
+      "placeholder": "在侧边对话中继续提问",
+      "composerLabel": "侧边对话消息",
+      "needsPrompt": "请在 /side 后输入提示词以开始侧边对话。",
+      "unsupportedProvider": "当前提供商不支持侧边对话。",
+      "unavailableBusy": "开启侧边对话需要一条已完成的回复，请等待当前轮次结束。",
+      "unavailableNoCheckpoint": "请先在此对话中完成一次回复，再开始侧边对话。",
+      "unavailableNoSession": "侧边对话无法解析该对话的提供商会话。",
+      "alreadyExists": "此对话已存在侧边对话，请先放弃后再新建。",
+      "nestedUnavailable": "无法在侧边对话中再开启侧边对话，请先收起返回主对话。",
+      "mainOnlyCommand": "/{command} 仅可在主对话中使用。",
+      "startFailed": "侧边对话启动失败：{error}",
+      "queued": "已加入侧边对话队列。",
+      "busySide": "侧边对话仍在回复中，请等待其完成。"
     },
-    "joinProject": {
-      "title": "加入协作项目",
-      "invitation": "邀请字符串",
-      "invitationPlaceholder": "粘贴邀请字符串",
-      "memberName": "你的显示名称",
-      "memberNamePlaceholder": "Alice",
-      "join": "加入项目",
-      "joining": "正在加入项目…",
-      "joinFailed": "无法加入项目。",
-      "resumeRequired": "成员身份已保存，但 setup 尚未完成。",
-      "resume": "继续加入",
-      "resumeFailed": "加入流程仍需处理，请重试。"
+    "zen": {
+      "regionLabel": "Claudian 聊天",
+      "showHistory": "显示对话",
+      "move": "移动聊天面板",
+      "working": "处理中…",
+      "thinking": "思考中…",
+      "interrupted": "已中断",
+      "workedFor": "耗时 {duration}",
+      "workedForResult": "耗时 {duration} · {result}",
+      "actionRequired": "需要你的输入",
+      "error": "错误：{message}",
+      "toolRunning": "{tool} · 运行中",
+      "toolCompleted": "{tool} · 已完成",
+      "toolFailed": "{tool} · 失败",
+      "toolBlocked": "{tool} · 已阻止"
     },
-    "reconnectProject": {
-      "title": "重新连接项目",
-      "description": "粘贴 Host 新生成的邀请字符串，以重新连接 {name}。",
-      "invitation": "邀请字符串",
-      "invitationPlaceholder": "粘贴新的邀请字符串",
-      "reconnect": "重新连接",
-      "reconnecting": "正在重新连接项目…",
-      "failed": "无法重新连接项目，请检查邀请字符串后重试。"
+    "composer": {
+      "placeholder": "提出修改要求、@ 提及文件、输入 / 运行命令",
+      "message": "消息",
+      "dropImage": "将图片拖到这里",
+      "moreContext": "显示另外 {count} 项上下文",
+      "showLess": "收起",
+      "moreItems": "+{count} 项"
     },
-    "panel": {
-      "title": "协作",
-      "addProject": "添加项目",
-      "createProject": "创建",
-      "projectPicker": "选择项目",
-      "emptyDescription": "创建一个本地项目，或加入其他 Claudian 用户的项目。",
-      "joinProject": "加入",
-      "reconnectProject": "重新连接项目…",
-      "joinUnavailable": "局域网协作完成后即可加入项目。",
-      "openProject": "打开项目",
-      "setupIncomplete": "项目 setup 尚未完成，已保存的 authority 不会丢失。",
-      "workingCopyMissing": "本地工作副本缺失，但已保存的项目没有被删除。",
-      "myChanges": "我的修改",
-      "myChangesReady": "项目已就绪；修改发布将在下一个里程碑加入。",
-      "membersAccess": "成员与权限",
-      "lanHost": "局域网 Host",
-      "startHost": "启动局域网 Host",
-      "stopHost": "停止 Host",
-      "createInvitation": "创建邀请",
-      "invitation": "邀请字符串",
-      "hostUnavailable": "只有项目 Host 可以启动局域网共享。",
-      "hostRunning": "Host 运行中",
-      "hostStopped": "Host 已停止",
-      "offline": "离线",
-      "manager": "Manager",
-      "member": "成员",
-      "loading": "正在加载协作…",
-      "loadFailed": "协作功能需要处理后才能继续。",
-      "retry": "重试"
+    "welcome": {
+      "sunday": "周日快乐",
+      "sundayNamed": "周日快乐，{name}",
+      "monday": "周一快乐",
+      "mondayNamed": "周一快乐，{name}",
+      "tuesday": "周二快乐",
+      "tuesdayNamed": "周二快乐，{name}",
+      "wednesday": "周三快乐",
+      "wednesdayNamed": "周三快乐，{name}",
+      "thursday": "周四快乐",
+      "thursdayNamed": "周四快乐，{name}",
+      "friday": "周五快乐",
+      "fridayNamed": "周五快乐，{name}",
+      "saturday": "周六快乐！",
+      "saturdayNamed": "周六快乐，{name}",
+      "backAtIt": "继续加油！",
+      "backAtItNamed": "{name}，继续加油！",
+      "fridayFeeling": "终于到周五啦",
+      "fridayFeelingNamed": "{name}，终于到周五啦",
+      "weekend": "周末愉快",
+      "weekendNamed": "周末愉快，{name}",
+      "sundaySession": "周日来聊会儿？",
+      "morning": "早上好",
+      "morningNamed": "早上好，{name}",
+      "coffee": "来杯咖啡，开启 {brand} 时光？",
+      "afternoon": "下午好",
+      "afternoonNamed": "下午好，{name}",
+      "hey": "嗨，你好",
+      "heyNamed": "嗨，{name}",
+      "howGoing": "最近怎么样？",
+      "howGoingNamed": "{name}，最近怎么样？",
+      "evening": "晚上好",
+      "eveningNamed": "晚上好，{name}",
+      "eveningShort": "晚上好呀",
+      "eveningShortNamed": "晚上好呀，{name}",
+      "howDay": "今天过得怎么样？",
+      "howDayNamed": "{name}，今天过得怎么样？",
+      "nightOwl": "你好，夜猫子",
+      "hiHow": "嗨，一切都好吗？",
+      "hiHowNamed": "{name}，一切都好吗？",
+      "welcomeBack": "欢迎回来！",
+      "welcomeBackNamed": "欢迎回来，{name}！",
+      "whatsNew": "有什么新鲜事？",
+      "whatsNewNamed": "{name}，有什么新鲜事？",
+      "returnsNamed": "{name} 回来啦！",
+      "right": "你说得完全正确！"
     },
-    "projectManagement": {
-      "title": "项目管理"
+    "worked": "已完成",
+    "taskNotification": "任务通知",
+    "stopHook": "Stop 钩子",
+    "copyMessage": "复制消息",
+    "showEarlierMessages": "显示更早的消息",
+    "renderFailed": "消息内容渲染失败。",
+    "interruptedHint": "· 接下来想让 Claudian 做什么？",
+    "sessions": {
+      "deleteOneConfirm": "要从 Claudian 中删除“{title}”吗？此操作无法撤销。你的笔记和服务提供商的历史记录不会被删除。",
+      "deleteManyConfirm": "要永久删除 {count} 个会话吗？",
+      "empty": "暂无对话",
+      "noMatch": "没有匹配的会话",
+      "resume": "继续对话",
+      "loading": "正在加载对话…",
+      "current": "当前会话",
+      "loadFailed": "加载对话失败",
+      "search": "搜索会话",
+      "searchArchived": "搜索已归档会话",
+      "clearSearch": "清除搜索",
+      "showArchive": "显示已归档会话",
+      "showSessions": "显示活跃会话"
     },
-    "access": {
-      "memberCount": "{count} 位成员",
-      "noMembers": "暂无成员。",
-      "loading": "正在加载成员…",
-      "loadFailed": "无法加载成员。",
-      "retry": "重试",
-      "invitations": "邀请",
-      "createInvitation": "创建邀请",
-      "creatingInvitation": "正在创建邀请…",
-      "invitation": "邀请字符串",
-      "copyInvitation": "复制邀请",
-      "revokeInvitation": "撤销邀请",
-      "invitationCopied": "邀请已复制。",
-      "invitationRevoked": "邀请已撤销。",
-      "invitationFailed": "无法完成邀请操作。",
-      "copyFailed": "无法复制邀请。",
-      "manager": "Manager",
-      "managerCount": "Manager：{count}",
-      "host": "Host",
-      "you": "你",
+    "linkedContent": {
+      "label": "关联内容：",
+      "choices": "关联内容选项",
+      "noMatch": "没有匹配的文件或文件夹",
+      "missing": "内容缺失",
+      "path": "关联内容：{path}",
+      "missingPath": "关联内容：{path}（内容缺失）",
+      "noContent": "无关联内容",
+      "missingNotice": "关联内容缺失：{path}",
+      "openFailed": "打开关联内容失败：{error}"
+    },
+    "selectedContext": {
+      "line": "已选择 {count} 行",
+      "lines": "已选择 {count} 行",
+      "node": "已选择 {count} 个节点",
+      "nodes": "已选择 {count} 个节点"
+    },
+    "questions": {
+      "title": "问题",
+      "submit": "提交",
+      "review": "检查你的回答",
+      "ready": "准备提交回答了吗？",
+      "sending": "正在发送…",
+      "submitAnswers": "提交回答",
+      "notAnswered": "未回答",
+      "customAnswer": "输入你的回答…",
+      "secret": "输入私密内容…",
+      "editAnswer": "修改“{question}”的回答",
+      "waiting": "等待回答…",
+      "noOptions": "未记录选项",
+      "sendFailed": "无法发送回答，请重试。",
+      "answerBelow": "请在下方的问题面板中回答。",
+      "expired": "问题已过期。",
+      "notSent": "回答未发送，请重试。",
+      "unsupportedReply": "此问题不支持该回复内容。",
+      "uncertainDelivery": "无法确认回答是否送达。为避免重复发送，未将其重新加入队列。",
+      "differentConversation": "此问题属于另一段对话。",
+      "sideUnavailable": "此侧边对话已不可用。"
+    },
+    "tools": {
+      "calls": "工具调用",
+      "output": "输出",
+      "noResult": "无结果",
+      "noMatches": "未找到匹配项",
+      "tasksUpdated": "任务已更新",
+      "noChanges": "无变更",
+      "moreLines": "…还有 {count} 行",
+      "moreCharacters": "…还有 {count} 个字符",
+      "running": "运行中…",
+      "noOutput": "无输出",
       "status": {
-        "active": "已加入",
-        "pending": "等待加入",
-        "revoked": "已移除",
-        "left": "已退出"
+        "running": "状态：运行中",
+        "completed": "状态：已完成",
+        "error": "状态：错误",
+        "cancelled": "状态：已取消",
+        "blocked": "状态：已阻止"
       },
-      "makeManager": "设为 Manager",
-      "makeMember": "设为普通成员",
-      "completePromotion": "完成提升",
-      "promotionPending": "等待确认",
-      "cancelPromotion": "取消提升",
-      "cancelManagerSuccession": "取消选择继任者",
-      "removeMember": "移除",
-      "leaveProject": "退出项目",
-      "hostRemovalBlocked": "无法移除局域网 Host 的成员身份。",
-      "confirmPromote": "将 {name} 设为 Manager？你们两人都会保留 Manager 身份。",
-      "confirmDemote": "将 {name} 设为普通成员？",
-      "demoteHostUnchanged": "这只会更改其角色。如果对方是局域网 Host，Host 职责仍由对方承担。",
-      "confirmRemove": "从协作中移除 {name}？",
-      "confirmLeave": "退出此协作？",
-      "removedFilesRetained": "对方设备上的本地项目文件和历史记录会继续保留。",
-      "confirm": "确认",
-      "actionFailed": "无法完成权限变更，可以安全地重试。",
-      "transferHost": "Transfer Host",
-      "acceptHost": "Accept Host",
-      "decline": "Decline",
-      "cancelTransfer": "Cancel transfer",
-      "managerSuccessorRequired": "Choose a successor before leaving.",
-      "lastManagerRequired": "必须至少保留一名 Manager。",
-      "chooseManagerSuccessor": "Choose a successor to receive Manager responsibility.",
-      "waitingForManagerAcknowledgement": "正在等待 {name} 确认 Manager 职责。",
-      "managerSuccessorAcknowledged": "继任者已确认。你现在可以退出。",
-      "hostTransferRequired": "Transfer Host before leaving.",
-      "retireProject": "Retire project",
-      "confirmRetire": "Retire this project for everyone?",
-      "leaveCleanupWarning": "Choose what happens to this local copy. Git history and unpublished Git-only work cannot be recovered after cleanup.",
-      "retireWarning": "This ends collaboration for every Member. Visible files remain on each device, but collaboration history and Git-only work are not recoverable.",
-      "actionComplete": "权限已更新。"
+      "inProgress": "状态：进行中",
+      "writing": "正在写入…",
+      "done": "已完成",
+      "errorResult": "错误",
+      "tasks": "任务",
+      "taskProgress": "任务 {completed}/{total}",
+      "taskProgressLabel": "任务（{completed}/{total}）",
+      "changes": "变更：+{added} -{removed}",
+      "fileDeleted": "文件已删除",
+      "noTextDiff": "无可用文本差异",
+      "patch": "补丁",
+      "files": "{count} 个文件",
+      "file": "文件",
+      "enteringPlan": "正在进入规划模式",
+      "planComplete": "规划完成",
+      "messageAgent": "向 Agent 发送消息",
+      "listDestinations": "列出目标",
+      "messageSession": "向会话发送消息",
+      "stopSession": "停止会话",
+      "readSession": "读取会话",
+      "continueAgent": "继续 Agent 任务",
+      "listAgents": "列出 Agents",
+      "interruptAgent": "中断 Agent",
+      "startAgent": "启动 Agent",
+      "closeAgent": "关闭 Agent",
+      "allAgents": "所有 Agents",
+      "commandPlaceholder": "命令",
+      "filesPlaceholder": "文件",
+      "patternPlaceholder": "匹配模式",
+      "toolsPlaceholder": "工具",
+      "agentCount": "{count} 个 Agent",
+      "agentCountPlural": "{count} 个 Agent"
     },
-    "host": {
-      "summary": "局域网 Host",
-      "hostedHere": "托管于此设备",
-      "hostedElsewhere": "托管于另一台设备",
-      "legacyClaimConfirmation": "使用此设备作为 Host 所有者？",
-      "legacyClaimAction": "使用此设备",
-      "status": {
-        "stopped": "已停止",
-        "starting": "正在启动",
-        "running": "运行中",
-        "stopping": "正在停止",
-        "needsAttention": "需要处理"
+    "subagentUI": {
+      "prompt": "提示词",
+      "result": "结果",
+      "taskLabel": "Subagent 任务：{description} - {status}",
+      "backgroundTaskLabel": "后台任务：{description} - {status}",
+      "statusLabel": "状态：{status}",
+      "initializing": "初始化中",
+      "error": "错误",
+      "orphaned": "未完成",
+      "completed": "已完成",
+      "runningInBackground": "后台运行中",
+      "running": "运行中",
+      "orphanedResult": "对话在任务完成前已结束",
+      "lastTool": "最近工具：{name}",
+      "toolUse": "{count} 次工具调用",
+      "toolUses": "{count} 次工具调用",
+      "tokens": "{value} 个 token",
+      "compactTokens": "{value}k 个 token",
+      "previousRuns": "历史运行（{count}）",
+      "runLabel": "第 {number} 次运行 · {status}"
+    },
+    "citations": {
+      "memoryUsed": "引用的记忆",
+      "source": "{count} 个来源",
+      "sources": "{count} 个来源"
+    },
+    "web": {
+      "findInPage": "在页面中查找",
+      "openPage": "打开页面",
+      "urlUnavailable": "网址不可用",
+      "clickLink": "点击链接 {id}",
+      "pattern": "匹配模式：{pattern}",
+      "query": "搜索词：{query}",
+      "altQuery": "备选搜索词：{query}",
+      "search": "搜索网页",
+      "moreQueries": "…还有 {count} 个搜索词",
+      "clickInPage": "在 {url} 中点击链接 {id}",
+      "open": "打开 {url}",
+      "find": "查找“{pattern}”",
+      "inPage": "在 {url} 中{action}",
+      "operations": "{count} 个网页操作",
+      "searchTerm": "搜索"
+    },
+    "permissionMode": {
+      "label": "权限模式",
+      "current": "权限模式：{mode}",
+      "changeFailed": "切换权限模式失败",
+      "antigravity": {
+        "autoDesc": "自动批准沙盒命令和编辑（包括部分仓库外的编辑）；风险更高的访问需确认"
       },
-      "start": "启动 Host",
-      "starting": "正在启动 Host…",
-      "stop": "停止 Host",
-      "stopping": "正在停止 Host…",
-      "diagnostics": "诊断",
-      "copyDiagnostics": "复制诊断信息",
-      "diagnosticsCopied": "诊断信息已复制。",
-      "diagnosticsCopyFailed": "无法复制诊断信息。",
-      "retry": "重试",
-      "startFailed": "无法启动 Host，请查看诊断后重试。",
-      "stopFailed": "无法正常停止 Host，请查看诊断后重试。"
-    },
-    "publish": {
-      "title": "我的修改",
-      "loading": "正在检查修改…",
-      "updateAvailable": "有可用更新",
-      "clean": "已是最新",
-      "changedFiles": "{count} 个文件有修改",
-      "action": "发布",
-      "publishing": "正在发布…",
-      "offline": "离线 · 修改已保存在本地",
-      "pushed": "修改已发送到 Host",
-      "awaitingRequest": "正在等待同步协作请求",
-      "conflict": "冲突需要审阅",
-      "cancelled": "发布已取消",
-      "error": "发布需要处理",
-      "description": "说明",
-      "descriptionRequired": "发布前请先添加说明。",
-      "descriptionPlaceholder": "描述本次审阅节点。使用 #171 关联 Ticket，或使用 Fixes #171 解决它。",
-      "saveDescription": "保存说明",
-      "savingDescription": "正在保存说明…",
-      "descriptionSaved": "说明已保存。",
-      "descriptionNotSynced": "本地草稿 — 尚未同步。",
-      "descriptionSaveFailed": "无法保存说明。",
-      "references": "关联",
-      "resolves": "解决",
-      "fileKind": {
-        "added": "新增",
-        "modified": "修改",
-        "deleted": "删除",
-        "renamed": "重命名",
-        "copied": "复制",
-        "typeChanged": "类型变更"
+      "claude": {
+        "autoDesc": "由 Claude 决定是否授权",
+        "manualDesc": "修改前始终询问",
+        "acceptEditsDesc": "自动接受所有文件编辑",
+        "yoloDesc": "无需询问，允许所有操作"
+      },
+      "codex": {
+        "autoReviewDesc": "自动审核额外访问权限。",
+        "readOnlyDesc": "编辑或联网前询问。",
+        "normalDesc": "请求额外访问前询问。",
+        "yoloDesc": "不限制文件和网络访问。"
       }
     },
-    "review": {
-      "title": "审阅修改",
-      "publicationTitle": "发布前审阅",
-      "reviewAndPublish": "审阅并发布",
-      "confirmPublish": "确认并发布",
-      "confirmingPublish": "正在发布…",
-      "confirmPublishFailed": "无法发布修改",
-      "readyToPublish": "可以发布",
-      "openRequest": "打开一项团队修改以进行审阅。",
-      "loading": "正在加载审阅…",
-      "loadFailed": "这项修改已变化或无法加载，请重新打开。",
-      "fileCount": "{count} 个文件有修改",
-      "sections": "审查部分",
-      "overview": "概览",
-      "changes": "更改 ({count})",
-      "scope": "文件范围",
-      "currentFile": "当前文件",
-      "allFiles": "全部文件",
-      "openFile": "打开此文件",
-      "layout": "差异布局",
-      "unified": "统一视图",
-      "split": "左右并排",
-      "clean": "可以接受",
-      "conflicting": "需要解决冲突",
-      "stale": "成员已发布更新的修改",
-      "noFiles": "没有修改的文件",
-      "loadingFile": "正在加载文件…",
-      "accept": "接受修改",
-      "acceptRequiresSync": "请先重新连接并与 Host 同步，再接受修改。",
-      "largeText": "此文本文件过大，无法逐行审阅。",
-      "binary": "二进制文件",
-      "fileSize": "修改前：{oldSize} · 修改后：{newSize}",
-      "fileLoadFailed": "无法加载此文件进行审阅。",
-      "accepting": "正在接受…",
-      "accepted": "修改已接受",
-      "acceptFailed": "无法接受修改"
+    "thinking": {
+      "active": "思考中（{seconds} 秒）…",
+      "completed": "思考了 {seconds} 秒",
+      "label": "思考过程"
     },
-    "tickets": {
-      "editorTitle": "Ticket",
-      "sectionTitle": "Tickets",
-      "open": "Open",
-      "closed": "Closed",
-      "add": "新建 Ticket",
-      "loading": "正在加载 Ticket…",
-      "loadMore": "加载更多",
-      "loadFailed": "无法加载 Ticket。",
-      "offlineReadOnly": "离线 · 正在只读显示已保存的 Ticket",
-      "offlineCreateUnavailable": "重新连接后才能创建 Ticket。",
-      "offlineCacheUnavailable": "离线状态下没有可用的已保存 Ticket。",
-      "empty": "没有 Ticket",
-      "createTitle": "新建 Ticket",
-      "create": "创建 Ticket",
-      "title": "标题",
-      "body": "说明",
-      "save": "保存",
-      "saving": "正在保存…",
-      "saveFailed": "无法保存 Ticket。",
-      "close": "关闭",
-      "reopen": "重新打开",
-      "acceptedChanges": "已接受的改动",
-      "noAcceptedChanges": "还没有已接受的改动关联此 Ticket。",
-      "resolvedBy": "解决于",
-      "referencedBy": "关联于",
-      "activity": "动态（{count}）",
-      "comments": "评论（{count}）",
-      "addComment": "添加评论",
-      "comment": "评论"
-    },
-    "conflict": {
-      "title": "查看冲突",
-      "requestTitle": "请求存在冲突",
-      "myChangesTitle": "我的修改存在冲突",
-      "fileCount": "{count} 个冲突文件",
-      "editAndPublish": "修改项目文件，然后再次发布。",
-      "loading": "正在加载冲突…",
-      "loadFailed": "无法加载这些冲突，请重试。",
-      "loadingFile": "正在加载文件版本…",
-      "fileLoadFailed": "无法加载此文件。",
-      "kind": {
-        "text": "文本冲突",
-        "binary": "二进制文件",
-        "deleteModify": "一侧已删除",
-        "renameDelete": "一侧已重命名",
-        "directoryFile": "文件与文件夹冲突",
-        "portability": "文件名冲突"
+    "busyIndicator": {
+      "flavors": {
+        "thinking": "思考中…",
+        "pondering": "琢磨中…",
+        "processing": "处理中…",
+        "analyzing": "分析中…",
+        "considering": "考虑中…",
+        "workingOnIt": "正在努力…",
+        "vibing": "进入状态中…",
+        "oneMoment": "稍等片刻…",
+        "onIt": "马上处理…",
+        "ruminating": "反复推敲中…",
+        "contemplating": "沉思中…",
+        "reflecting": "反思中…",
+        "mullingItOver": "仔细斟酌中…",
+        "letMeThink": "让我想想…",
+        "hmm": "嗯…",
+        "cogitating": "思索中…",
+        "deliberating": "审慎思考中…",
+        "weighingOptions": "权衡选项中…",
+        "gatheringThoughts": "整理思路中…",
+        "brewingIdeas": "酝酿灵感中…",
+        "connectingDots": "串联线索中…",
+        "assemblingThoughts": "组织思路中…",
+        "spinningUpNeurons": "激活脑细胞中…",
+        "loadingBrilliance": "加载灵感中…",
+        "consultingTheOracle": "请教先知中…",
+        "summoningKnowledge": "召唤知识中…",
+        "crunchingThoughts": "消化想法中…",
+        "dustingOffNeurons": "唤醒脑细胞…",
+        "wranglingIdeas": "梳理想法中…",
+        "herdingThoughts": "收拢思绪中…",
+        "jugglingConcepts": "玩转概念中…",
+        "untanglingThis": "理清头绪中…",
+        "piecingItTogether": "拼合思路中…",
+        "sippingCoffee": "喝口咖啡…",
+        "warmingUp": "热身中…",
+        "gettingCozyWithThis": "慢慢进入状态…",
+        "settlingIn": "静下心来…",
+        "makingTea": "泡杯茶…",
+        "grabbingASnack": "拿点零食…",
+        "parsing": "解析中…",
+        "compilingThoughts": "编译思绪中…",
+        "runningInference": "推理运算中…",
+        "queryingTheVoid": "向虚空查询…",
+        "defragmentingBrain": "整理大脑碎片中…",
+        "allocatingMemory": "分配内存中…",
+        "optimizing": "优化中…",
+        "indexing": "建立索引中…",
+        "syncingNeurons": "同步神经元中…",
+        "breathing": "深呼吸…",
+        "findingClarity": "理清思绪中…",
+        "channelingFocus": "集中注意力…",
+        "centering": "凝神静心…",
+        "aligningChakras": "校准脉轮中…",
+        "meditatingOnThis": "静心思考中…",
+        "askingTheStars": "向星辰提问…",
+        "readingTeaLeaves": "茶叶占卜中…",
+        "shakingTheMagic8Ball": "摇一摇魔法八号球…",
+        "consultingAncientScrolls": "查阅古老卷轴…",
+        "decodingTheMatrix": "解码矩阵中…",
+        "communingWithTheEther": "与以太通灵中…",
+        "peeringIntoTheAbyss": "凝望深渊中…",
+        "channelingTheCosmos": "连接宇宙灵感…",
+        "divingIn": "深入探索中…",
+        "rollingUpSleeves": "撸起袖子…",
+        "gettingToWork": "开始干活…",
+        "tacklingThis": "着手解决中…",
+        "onTheCase": "正在调查…",
+        "investigating": "探究中…",
+        "exploring": "探索中…",
+        "diggingDeeper": "深挖线索中…",
+        "bearWithMe": "请稍等…",
+        "hangTight": "耐心等一下…",
+        "justASec": "稍等一下…",
+        "workingMyMagic": "施展魔法中…",
+        "almostThere": "快好了…",
+        "giveMeAMoment": "给我一点时间…"
       },
-      "mine": "我的版本",
-      "accepted": "已接受的版本",
-      "deleted": "已删除",
-      "sideSummary": "{path} · {size}",
-      "blocking": "此冲突无法自动解决。请在协作功能外重命名受影响的文件，然后重试。",
-      "reload": "重新加载冲突"
+      "hint": "（按 Esc 中断 · {duration}）"
     },
-    "team": {
-      "title": "团队变更",
-      "loading": "正在加载变更请求…",
-      "loadFailed": "无法加载变更请求。",
-      "retry": "重试",
-      "stale": "正在显示已保存的变更请求 · 离线",
-      "empty": "暂无开放变更",
-      "unknownMember": "未知成员",
-      "ownMember": "你",
-      "comments": "{count} 条评论"
+    "contextUsage": {
+      "label": "上下文用量",
+      "details": "上下文用量：{details}",
+      "nearLimit": "（接近上限，运行 {command} 以继续）"
     },
-    "comments": {
-      "title": "评论（{count}）",
-      "empty": "暂无评论",
-      "input": "添加评论",
-      "placeholder": "添加背景信息或反馈…",
-      "required": "请输入评论。",
-      "tooLarge": "评论内容过大。",
-      "submitFailed": "无法添加评论。",
-      "submit": "评论",
-      "submitting": "正在添加…",
-      "retry": "重试评论",
-      "outdated": "已过时"
+    "suggestions": {
+      "loading": "正在加载…",
+      "noMatches": "无匹配项",
+      "loadFailed": "无法加载建议",
+      "retryHint": "再次输入以重试",
+      "providerLoading": "正在加载提供商命令…",
+      "providerRetry": "重新查找提供商命令",
+      "builtInDescriptions": {
+        "new": "开始新对话",
+        "compact": "压缩对话历史",
+        "sessions": "恢复之前的对话",
+        "fast": "切换快速模式",
+        "side": "基于最新回复临时提问"
+      }
     },
-    "retired": {
-      "title": "Retired",
-      "ended": "Collaboration ended on {date}.",
-      "unknownDate": "an unknown date",
-      "files": "Your current files are still in {path}.",
-      "keepFiles": "Keep files",
-      "deleteFiles": "Delete files",
-      "retryCleanup": "Retry cleanup",
-      "finishingCleanup": "Finishing local cleanup…",
-      "cleanupFailed": "Project cleanup needs attention. Retry when ready."
+    "approval": {
+      "title": "需要授权",
+      "question": "允许此操作吗？",
+      "deny": "拒绝",
+      "allowOnce": "允许一次",
+      "alwaysAllow": "始终允许",
+      "alwaysAllowActionInProject": "在此项目中始终允许 {action}。",
+      "alwaysAllowPatternsInProject": "在此项目中始终允许以下模式：{patterns}",
+      "mcpRequest": "MCP 请求",
+      "mcpServer": "MCP 服务器：{server}",
+      "decline": "拒绝",
+      "allow": "允许",
+      "cancelRequest": "取消此请求。",
+      "declineRequest": "拒绝此请求。",
+      "acceptRequest": "接受此请求。",
+      "fileChange": "文件修改",
+      "fileChangeReason": "文件修改：{reason}",
+      "permissionRequest": "权限请求",
+      "permissionReason": "权限请求：{reason}",
+      "permissionRead": "读取：{paths}",
+      "permissionWrite": "写入：{paths}",
+      "permissionDenyRead": "禁止读取：{paths}",
+      "permissionNetwork": "网络访问",
+      "permissionFullDisk": "整个文件系统",
+      "permissionMinimalPaths": "最少系统路径",
+      "permissionProjectRoots": "项目根目录",
+      "permissionProjectRootsSubpath": "项目根目录中的 {subpath}",
+      "networkAccess": "允许通过 {protocol} 访问 {host}",
+      "execute": "执行：{command}",
+      "executeCommand": "执行命令",
+      "allowSimilar": "允许类似命令",
+      "execPolicy": "批准并保存执行策略变更。",
+      "host": "主机",
+      "allowHost": "始终允许 {host}",
+      "denyHost": "始终阻止 {host}",
+      "allowRule": "对 {host} 应用允许规则。",
+      "denyRule": "对 {host} 应用拒绝规则。",
+      "allowStrictTurn": "本轮允许，并启用严格自动审核",
+      "review": {
+        "inProgress": "正在审核：{action}",
+        "approved": "自动审核已批准：{action}",
+        "denied": "自动审核已拒绝：{action}",
+        "timedOut": "自动审核超时：{action}",
+        "aborted": "自动审核已中断：{action}",
+        "retryHint": "此会话保持连接时，可使用 /approve 授权重试一次。",
+        "terminalInput": "向 {process} 发送的终端输入：{input}",
+        "risk": "风险：{level}",
+        "riskLevels": {
+          "low": "低",
+          "medium": "中",
+          "high": "高",
+          "critical": "严重"
+        },
+        "strictRequired": "本轮需要严格自动审核。",
+        "noDenials": "当前会话近期没有被自动审核拒绝的操作。",
+        "chooseRetry": "选择一个被拒绝的操作，授权重试一次。",
+        "pickerSubtitle": "批准后可重试一次，重试仍会经过自动审核。",
+        "pickerTitle": "批准被拒绝的操作",
+        "selectHint": "选择",
+        "approveHint": "批准",
+        "cancelHint": "取消",
+        "retryUnconfirmed": "无法确认 Codex 是否已记录此次批准。",
+        "retryRecorded": "已授权重试一次。Codex 将审核本次重试。"
+      },
+      "allowForTurn": "在本轮次中允许",
+      "allowForSession": "在此会话中允许",
+      "allowFilesForSession": "在此会话中允许更改这些文件",
+      "denyAndStop": "拒绝并停止本轮次",
+      "execPolicyPrefix": "保存规则，允许以下列内容开头的命令：{prefix}",
+      "details": "{tool} 授权详情",
+      "unexpectedSelection": "意外的授权选项：“{value}”",
+      "runCommand": "运行命令：{pattern}",
+      "readFile": "读取文件：{pattern}",
+      "writeFile": "写入文件：{pattern}",
+      "editFile": "编辑文件：{pattern}",
+      "searchFiles": "搜索匹配的文件：{pattern}",
+      "searchContent": "搜索匹配的内容：{pattern}",
+      "unknownPattern": "（未知）",
+      "deepseekRequest": "DeepSeek 请求授权。",
+      "deepseekTool": "DeepSeek 工具"
+    },
+    "disclosure": {
+      "expand": "{label} - 点击展开",
+      "collapse": "{label} - 点击折叠"
+    },
+    "removeItem": "移除{item}",
+    "agent": "Agent：{agent}",
+    "promptLine": "提示词：{prompt}",
+    "executionNotices": {
+      "initializeFailed": "无法初始化 Agent 执行。请重试。",
+      "unavailable": "Agent 执行不可用。请重新加载插件。",
+      "sessionUnavailable": "此对话的原生会话在当前 CLI 配置下不可用。请新建对话以继续。",
+      "unsentFallback": "消息未发送。请重试。",
+      "providerRetry": "提供方出错，正在重试（第 {attempt} 次）：{message}"
+    },
+    "images": {
+      "unsupportedProvider": "此提供商不支持图片附件。",
+      "tooLarge": "图片大小超过 {size} 限制。",
+      "unsupportedType": "不支持的图片格式。",
+      "attachFailed": "添加图片附件失败。",
+      "label": "图片",
+      "numbered": "图片 {number}",
+      "attachment": "图片附件：{name} · {size}",
+      "fileNotFound": "{message}（文件不存在）",
+      "permissionDenied": "{message}（无访问权限）",
+      "preview": "图片预览：{name}",
+      "closePreview": "关闭图片预览",
+      "previewImage": "预览 {name}",
+      "zoomLevel": "{percent}%"
+    },
+    "pi": {
+      "extension": "Pi 扩展",
+      "notification": "Pi 扩展通知。",
+      "retrying": "Pi 正在重试本轮（第 {attempt} 次，共 {maxAttempts} 次）。",
+      "retryingUnknownAttempt": "Pi 正在重试本轮。",
+      "retryFinished": "Pi 重试已完成。",
+      "compacting": "Pi 正在压缩对话上下文。"
+    },
+    "sessionMessage": {
+      "undelivered": "无法投递来自 {senders} 的消息。",
+      "fromLabel": "来自会话："
+    },
+    "lifecycleFeedback": {
+      "runningArchive": "无法归档正在运行的会话",
+      "archiveSkippedOne": "已跳过 {count} 个已打开或正在运行的会话",
+      "archiveSkippedOther": "已跳过 {count} 个已打开或正在运行的会话",
+      "runningDelete": "无法删除正在运行的会话",
+      "deleteSkippedOne": "已跳过 {count} 个正在运行的会话",
+      "deleteSkippedOther": "已跳过 {count} 个正在运行的会话",
+      "deletedCloseFallback": "无法关闭已删除的会话",
+      "autoFailed": "无法自动归档不活跃会话",
+      "autoOne": "已自动归档 {count} 个不活跃会话",
+      "autoOther": "已自动归档 {count} 个不活跃会话",
+      "nativeFailure": "{provider} 无法归档或恢复其会话：{reason}"
+    },
+    "sessionTools": {
+      "mentionsUnavailable": "此提供商无法读取提及的会话。请移除会话提及或粘贴相关文本。",
+      "noSessions": "没有会话",
+      "thisSession": "本会话",
+      "truncated": "还有更多会话未显示",
+      "recipient": "接收方",
+      "model": "模型",
+      "reasoning": "推理",
+      "message": "消息",
+      "openSession": "打开会话 {sessionId}",
+      "openProviderSession": "打开 {provider} 会话 {sessionId}",
+      "sessionMissing": "该会话已不存在。",
+      "openFailed": "无法打开会话：{message}",
+      "openUnavailable": "无法从此处打开会话。",
+      "providersIncluded": "已包含可用的提供商和模型",
+      "newSession": "新会话",
+      "session": "会话",
+      "turns": "轮次",
+      "turnRange": "{from}–{to}，共 {total}",
+      "noTurns": "暂无",
+      "mode": "投递方式",
+      "modeSteer": "插入正在进行的轮次",
+      "modeInterrupt": "中断当前任务"
+    },
+    "modelPicker": {
+      "options": "模型选项",
+      "provider": "提供商",
+      "modelLabel": "模型：{label}",
+      "unavailable": "模型不可用",
+      "setup": "设置模型",
+      "guidance": "请在提供商设置中选择已启用的模型。如果模型发现失败，请刷新模型列表。",
+      "model": "模型",
+      "empty": "没有可用模型。请检查提供商设置，如果模型发现失败，请刷新模型列表。",
+      "changeModelFailed": "无法切换模型",
+      "defaultEffort": "默认",
+      "effortLabel": "思考强度 {label}",
+      "thinking": "思考",
+      "changeEffortFailed": "无法更改思考强度",
+      "fastActive": "快速模式已开启",
+      "fast": "快速",
+      "fastLabel": "快速模式：{label}",
+      "speed": "速度",
+      "speedActive": "速度 {label}",
+      "standard": "标准",
+      "changeTierFailed": "无法更改服务层级"
+    },
+    "navigation": {
+      "scrollToTop": "滚动到顶部",
+      "previousMessage": "上一条消息",
+      "directory": "对话目录",
+      "nextMessage": "下一条消息",
+      "scrollToBottom": "滚动到底部",
+      "emptyDirectory": "此对话中暂无用户提示词"
+    },
+    "tabNavigation": {
+      "tabName": "标签页名称",
+      "renameTab": "重命名标签页…",
+      "resetName": "重置标签页名称",
+      "showNumber": "显示编号",
+      "showName": "显示名称",
+      "showTitle": "显示标题",
+      "moveLeft": "向左移动",
+      "moveRight": "向右移动",
+      "closeTab": "关闭标签页",
+      "active": "当前",
+      "needsInput": "需要你输入",
+      "working": "处理中",
+      "errorReview": "因错误而停止，可供查看",
+      "finishedReview": "已完成，可供查看",
+      "idle": "空闲",
+      "badge": "{title}，{status}",
+      "namedBadge": "{label}（{title}），{status}",
+      "newTab": "新建标签页",
+      "newConversation": "新建对话",
+      "showWideFailed": "无法在双栏布局中显示会话",
+      "createTabFailed": "无法创建标签页",
+      "createConversationFailed": "无法创建对话",
+      "startConversationFailed": "无法开始新对话",
+      "switchFailed": "无法切换标签页",
+      "closeFailed": "无法关闭标签页",
+      "resize": "调整会话面板大小",
+      "previewCloseFailed": "无法关闭临时会话预览",
+      "commandNew": "新建",
+      "commandReplace": "替换当前对话",
+      "commandClose": "关闭当前标签页",
+      "commandRename": "重命名当前标签页"
+    },
+    "projects": {
+      "header": "项目",
+      "noSessions": "暂无会话",
+      "newSessionIn": "在 {name} 中新建会话",
+      "actionsFor": "{name} 的操作",
+      "newProjectAction": "新建项目",
+      "chipLabel": "项目：{name}",
+      "noProject": "无项目",
+      "menu": {
+        "edit": "编辑项目",
+        "openMemory": "打开项目记忆",
+        "archive": "归档项目",
+        "restore": "恢复项目",
+        "pin": "置顶项目",
+        "unpin": "取消置顶项目",
+        "delete": "删除项目",
+        "moveTo": "移动到项目…",
+        "moveSelectionTo": "将 {count} 个会话移动到项目…",
+        "removeFrom": "从项目中移除",
+        "removeSelectionFrom": "从项目中移除 {count} 个会话",
+        "removeSelectionFromPlural": "从项目中移除 {count} 个会话",
+        "newProject": "新建项目…"
+      },
+      "deleteConfirm": "确定删除项目“{name}”并将其记忆文件移至回收站？该项目下的会话将被保留，但不再属于任何项目。",
+      "errors": {
+        "create": "创建项目失败",
+        "update": "更新项目失败",
+        "delete": "删除项目失败",
+        "archive": "归档项目失败",
+        "restore": "恢复项目失败",
+        "pin": "更新项目置顶状态失败",
+        "reorder": "重新排序项目失败",
+        "move": "将会话移动到项目失败",
+        "remove": "从项目中移除会话失败",
+        "start": "在此项目中新建会话失败"
+      },
+      "editor": {
+        "titleNew": "新建项目",
+        "titleEdit": "编辑项目",
+        "name": "名称",
+        "nameDesc": "显示在会话管理器及所属会话中。",
+        "namePlaceholder": "项目名称",
+        "iconButton": "项目图标：{icon}",
+        "iconDefault": "默认文件夹",
+        "iconPicker": "选择项目图标",
+        "iconSearch": "搜索图标",
+        "iconNoMatches": "没有匹配的图标。",
+        "instructions": "指令",
+        "instructionsDesc": "从下一轮对话起，添加到该项目下所有会话的系统提示词中。",
+        "memoryPath": "记忆文件",
+        "memoryPathDesc": "项目记忆文件在仓库中的路径。如未包含 .md 扩展名将自动补全；修改路径后会同步移动该文件。",
+        "memoryPathPlaceholder": "文件夹/MEMORY.md",
+        "memoryPathInvalid": "请输入仓库内的文件路径，例如 Projects/MEMORY.md。",
+        "memoryPathTaken": "{path} 已被某个文件或其他项目使用。",
+        "openMemory": "打开",
+        "nameRequired": "请输入项目名称。"
+      },
+      "memory": {
+        "title": "项目记忆：{name}",
+        "reload": "重新加载",
+        "overwrite": "覆盖",
+        "recreate": "从模板重新创建",
+        "edit": "编辑",
+        "preview": "预览",
+        "missing": "项目记忆文件不存在。",
+        "conflict": "记忆文件自加载以来已被修改。选择“重新加载”将放弃你的更改，选择“覆盖”将保留你的更改。",
+        "loadFailed": "加载项目记忆失败",
+        "saveFailed": "保存项目记忆失败",
+        "saved": "项目记忆已保存",
+        "loading": "加载中…",
+        "updated": "更新于 {time}",
+        "changedOutside": "记忆文件已在此窗口外部被更新（可能是由 Agent 修改）。",
+        "keepMine": "保留我的编辑",
+        "discardConfirm": "放弃对项目记忆的未保存更改？",
+        "discard": "放弃",
+        "emptyHint": "Agent 会随着项目推进自动补充此处内容。"
+      }
     }
   },
+  "inlineEdit": {
+    "commandName": "行内编辑",
+    "viewUnavailable": "行内编辑不可用：无法访问当前 Markdown 视图。",
+    "inserted": "已插入",
+    "applied": "已应用编辑",
+    "editorUnavailable": "行内编辑不可用：无法访问当前编辑器。请尝试重新打开笔记。",
+    "stale": "源文档或选区已更改，未应用行内编辑。",
+    "initialProviderFailed": "行内编辑不可用：无法启动 {provider} 提供商。",
+    "vaultFailed": "无法加载仓库文件。仓库 @ 提及可能不可用。",
+    "editLabel": "编辑指令",
+    "insertLabel": "插入指令",
+    "editPlaceholder": "编辑指令…",
+    "insertPlaceholder": "插入指令…",
+    "modelUnavailable": "请在 Claudian 设置中选择可用模型。",
+    "providerFailed": "无法启动 {provider} 提供商。",
+    "actionsLabel": "行内编辑操作",
+    "lineOne": "行",
+    "lineOther": "行",
+    "reject": "拒绝",
+    "accept": "接受",
+    "rejectLabel": "拒绝行内编辑",
+    "acceptLabel": "接受行内编辑",
+    "retryFallback": "出错了，请重试",
+    "replyPlaceholder": "回复以继续…",
+    "noResponseFallback": "Agent 未返回响应",
+    "followUpPlaceholder": "提出修改要求，或按 Enter 接受"
+  },
   "settings": {
-    "title": "Claudian 设置",
     "tabs": {
       "general": "通用",
-      "collab": "协作",
       "providers": "提供商",
-      "claude": "Claude",
-      "codex": "Codex"
+      "skills": "技能"
+    },
+    "providerSettings": {
+      "unavailable": "提供商设置不可用。",
+      "loadFailed": "无法加载提供商设置：{message}"
     },
     "display": "显示",
     "conversations": "对话",
     "content": "内容",
     "input": "输入",
-    "setup": "设置",
     "models": "模型",
+    "responses": "回复",
     "experimental": "实验性功能",
     "userName": {
       "name": "Claudian 应该如何称呼你？",
-      "desc": "用于个性化问候的用户名（留空使用通用问候）"
+      "desc": "用于个性化问候的称呼（留空则使用通用问候）"
     },
     "excludedTags": {
       "name": "排除的标签",
@@ -445,11 +807,19 @@
     },
     "mediaFolder": {
       "name": "媒体文件夹",
-      "desc": "存放附件/图片的文件夹。当笔记使用 ![[image.jpg]] 时，Claude 会在此查找。留空使用仓库根目录。"
+      "desc": "存放附件或图片的文件夹。当笔记中使用 ![[image.jpg]] 时，Claude 会在此目录查找。留空则使用仓库根目录。"
     },
     "systemPrompt": {
       "name": "自定义系统提示词",
       "desc": "附加到默认系统提示词的额外指令"
+    },
+    "showTabTitlesByDefault": {
+      "name": "默认显示标签页标题",
+      "desc": "新建的聊天标签页默认显示对话标题而非编号。已打开的标签页保持原样，且随时可手动切换。"
+    },
+    "chatFontScale": {
+      "name": "聊天字体大小",
+      "desc": "按笔记字体大小的比例缩放聊天文本。100% 与笔记相同。"
     },
     "autoTitle": {
       "name": "自动生成对话标题",
@@ -463,132 +833,42 @@
     "titleModel": {
       "name": "标题生成模型",
       "desc": "用于自动生成对话标题的模型。",
-      "auto": "自动 (Haiku)"
+      "select": "选择模型",
+      "unavailableWarning": "自动生成标题已暂停。请选择一个可用的标题生成模型。"
     },
     "navMappings": {
       "name": "Vim 风格导航映射",
-      "desc": "每行一个映射。格式：\"map <键> <动作>\"（动作：scrollUp, scrollDown, focusInput）。"
+      "desc": "每行一个映射。格式：\"map <键> <动作>\"（可用动作：scrollUp、scrollDown、focusInput）。"
     },
     "requireCommandOrControlEnterToSend": {
-      "name": "需要 Command/Ctrl+Enter 发送",
-      "desc": "启用后，Enter 会插入换行。macOS 使用 Command+Enter 发送；Windows 和 Linux 使用 Ctrl+Enter 发送。"
-    },
-    "hotkeys": "快捷键",
-    "inlineEditHotkey": {
-      "name": "内联编辑",
-      "descWithKey": "当前快捷键：{hotkey}",
-      "descNoKey": "未设置快捷键",
-      "btnChange": "更改",
-      "btnSet": "设置快捷键"
-    },
-    "openChatHotkey": {
-      "name": "打开聊天",
-      "descWithKey": "当前快捷键：{hotkey}",
-      "descNoKey": "未设置快捷键",
-      "btnChange": "更改",
-      "btnSet": "设置快捷键"
-    },
-    "newSessionHotkey": {
-      "name": "替换当前会话",
-      "descWithKey": "当前快捷键：{hotkey}",
-      "descNoKey": "未设置快捷键",
-      "btnChange": "更改",
-      "btnSet": "设置快捷键"
-    },
-    "newTabHotkey": {
-      "name": "新建",
-      "descWithKey": "当前快捷键：{hotkey}",
-      "descNoKey": "未设置快捷键",
-      "btnChange": "更改",
-      "btnSet": "设置快捷键"
-    },
-    "closeTabHotkey": {
-      "name": "关闭标签页",
-      "descWithKey": "当前快捷键：{hotkey}",
-      "descNoKey": "未设置快捷键",
-      "btnChange": "更改",
-      "btnSet": "设置快捷键"
-    },
-    "slashCommands": {
-      "name": "命令与技能",
-      "desc": "管理存储在 .claude/commands/ 和 .claude/skills/ 中的 Vault 级命令与技能。由 /名称 触发。"
-    },
-    "hiddenSlashCommands": {
-      "name": "隐藏命令与技能",
-      "desc": "从下拉菜单中隐藏特定的命令与技能。适用于隐藏与 Claudian 无关的 Claude Code 条目。每行输入一个名称，无需前导斜杠。",
-      "placeholder": "commit\nbuild\ntest"
-    },
-    "mcpServers": {
-      "name": "MCP 服务器",
-      "descBeforeCommand": "Claude Code 通过自己的 CLI 管理 MCP 服务器。请使用 ",
-      "descAfterCommand": " 进行配置，它们会在 Claudian 中可用。",
-      "learnMore": "了解更多"
-    },
-    "plugins": {
-      "name": "Claude Code 插件",
-      "desc": "管理从 ~/.claude/plugins 发现的 Claude Code 插件。启用的插件按 Vault 存储在 .claude/settings.json 中。"
-    },
-    "subagents": {
-      "name": "子代理",
-      "desc": "管理存储在 .claude/agents/ 中的 Vault 级子代理。每个 Markdown 文件定义一个自定义代理。",
-      "noAgents": "尚未配置子代理。点击 + 创建一个。",
-      "deleteConfirm": "删除子代理“{name}”？",
-      "saveFailed": "保存子代理失败：{message}",
-      "refreshFailed": "刷新子代理失败：{message}",
-      "deleteFailed": "删除子代理失败：{message}",
-      "renameCleanupFailed": "警告：无法删除“{name}”的旧文件",
-      "created": "已创建子代理“{name}”",
-      "updated": "已更新子代理“{name}”",
-      "deleted": "已删除子代理“{name}”",
-      "duplicateName": "名为“{name}”的代理已存在",
-      "descriptionRequired": "描述为必填项",
-      "promptRequired": "系统提示词为必填项",
-      "modal": {
-        "titleEdit": "编辑子代理",
-        "titleAdd": "添加子代理",
-        "name": "名称",
-        "nameDesc": "仅允许小写字母、数字和连字符",
-        "namePlaceholder": "code-reviewer",
-        "description": "描述",
-        "descriptionDesc": "该代理的简要描述",
-        "descriptionPlaceholder": "审查代码中的错误和风格问题",
-        "advancedOptions": "高级选项",
-        "model": "模型",
-        "modelDesc": "该代理的模型覆盖",
-        "tools": "工具",
-        "toolsDesc": "允许使用的工具列表，用逗号分隔（留空 = 全部）",
-        "disallowedTools": "禁用工具",
-        "disallowedToolsDesc": "要禁用的工具列表，用逗号分隔",
-        "skills": "技能",
-        "skillsDesc": "技能列表，用逗号分隔",
-        "prompt": "系统提示词",
-        "promptDesc": "给代理的指令",
-        "promptPlaceholder": "你是一名代码审查员。请分析给定代码中的..."
-      }
+      "name": "仅用 Command/Ctrl+Enter 发送",
+      "descByDefault": "Enter 发送，Shift+Enter 换行，Cmd/Ctrl+Enter 引导正在运行的回合。",
+      "descWhenRequired": "Enter 换行，Cmd/Ctrl+Enter 发送，Cmd/Ctrl+Shift+Enter 引导正在运行的回合。"
     },
     "safety": "安全",
     "loadUserSettings": {
-      "name": "加载用户 Claude 设置",
-      "desc": "加载 ~/.claude/settings.json。启用后，用户的 Claude Code 权限规则可能绕过安全模式。"
+      "name": "加载用户 Claude Code 设置",
+      "desc": "从 ~/.claude 加载用户级 Claude Code 配置（包括 settings.json、技能、命令、Agents 和插件）。禁用时仅使用仓库级配置。启用后，用户权限规则也会生效，可能无需询问即允许操作。"
     },
-    "claudeSafeMode": {
-      "name": "安全模式",
-      "desc": "启用 Safe 开关时使用的权限模式。"
-    },
-    "codexSafeMode": {
-      "name": "安全模式",
-      "desc": "启用 Safe 开关时使用的沙盒模式。"
+    "codexSandbox": {
+      "name": "沙盒",
+      "desc": "“Approve for me”和“Ask for approval”模式下的文件访问权限。“只读”模式会在每次编辑前请求确认；“Full access”模式会忽略此设置。"
     },
     "environment": "环境",
+    "sharedEnvironment": {
+      "name": "共享环境",
+      "desc": "跨提供商共享的运行时环境变量，适用于 PATH、网络代理、证书和临时目录等配置。"
+    },
     "customVariables": {
       "name": "自定义变量",
-      "desc": "Claude SDK 的环境变量（KEY=VALUE 格式，每行一个）。支持 export 前缀。"
+      "desc": "仅用于 Claude Code 的运行时环境变量，适用于 ANTHROPIC_* 及 Claude Code 专属配置项。"
     },
     "envSnippets": {
       "name": "片段",
       "addBtn": "添加片段",
-      "noSnippets": "尚无保存的环境变量片段。点击 + 保存当前配置。",
+      "saveCurrent": "将当前环境保存为片段",
       "nameRequired": "请输入片段名称",
+      "insert": "插入",
       "modal": {
         "titleEdit": "编辑片段",
         "titleSave": "保存片段",
@@ -601,77 +881,35 @@
         "save": "保存",
         "update": "更新",
         "cancel": "取消"
-      }
-    },
-    "customModelOverrides": {
-      "name": "自定义模型覆盖",
-      "desc": "为自定义模型设置模型选择器别名和上下文窗口大小。"
+      },
+      "insertFailed": "插入片段失败",
+      "deleteConfirm": "删除环境变量片段“{name}”？",
+      "deleteFailed": "删除片段失败"
     },
     "customModelAliases": {
-      "placeholder": "别名"
-    },
-    "customContextLimits": {
-      "name": "自定义上下文限制",
-      "desc": "为您的自定义模型设置上下文窗口大小。留空使用默认值（200k 令牌）。",
-      "invalid": "格式无效。使用：256k、1m 或精确数量（1000-10000000）。"
-    },
-    "customModels": {
-      "name": "自定义模型",
-      "desc": "向选择器追加额外的 Claude 模型 ID，每行一个。环境中的模型覆盖仍会替换选择器。",
-      "placeholder": "claude-opus-4-6\nclaude-opus-4-5-20251101"
+      "ariaLabel": "{model} 的别名",
+      "ariaDescription": "显示在模型选择器中的自定义标签。留空则使用默认值。"
     },
     "enableChrome": {
       "name": "启用 Chrome 扩展",
-      "desc": "允许 Claude 通过 claude-in-chrome 扩展与 Chrome 交互。需要安装该扩展。需要重启会话。"
-    },
-    "enableBangBash": {
-      "name": "启用命令模式 (!)",
-      "desc": "在空输入框中输入 ! 进入命令模式。通过 Node.js child_process 直接运行命令。需要重新打开视图。",
-      "validation": {
-        "noNode": "未在 PATH 中找到 Node.js。请安装 Node.js 或检查 PATH 配置。"
-      }
-    },
-    "maxWarmAgentProcesses": {
-      "name": "最大并发运行会话数",
-      "desc": "同时保持就绪的代理会话最大数量（5-10）。较早的空闲会话会自动暂停，并在使用时恢复。"
-    },
-    "collabGitInstallation": {
-      "summary": "Git 设置帮助",
-      "requirement": "Claudian Collab 使用安装在电脑上的 Native Git 2.38 或更高版本。",
-      "verify": "让 Claudian 检查并验证你的安装：",
-      "prompt": "请检查这台电脑上的 Git 安装。\n1. 报告是否已安装 Git、可执行文件路径和版本。\n2. 如果尚未安装 Git，请告诉我如何在这台设备上安装。\n3. 不要安装或更改任何内容。"
-    },
-    "collabGitStatus": {
-      "checking": "正在检查 Git…",
-      "available": "已检测到 Git 可执行文件",
-      "unavailable": "未找到 Git 可执行文件"
-    },
-    "collabReadMore": "了解更多 Claudian Collab 模式",
-    "collabGitPath": {
-      "name": "Native Git 路径",
-      "desc": "Collab 使用的 Native Git 绝对路径（可选）。留空时自动检测 Git。",
-      "placeholder": "自动检测 Git"
-    },
-    "collabEnabled": {
-      "name": "启用 Collab",
-      "desc": "为当前 Vault 启用本地协作、Collab 引用和 Agent Runtime。"
-    },
-    "collabProjectsFolder": {
-      "name": "项目文件夹",
-      "desc": "后续 Collab 项目使用的 Vault 相对路径。无需预先创建；Claudian 会在下次新建或加入项目时创建或认领它。已有项目的位置不会改变。",
-      "placeholder": "workspace"
+      "desc": "允许 Claude Code 通过 claude-in-chrome 扩展与 Chrome 交互。需预先安装该扩展，且更改后需要重启会话。"
     },
     "enableDualPane": {
       "name": "启用双栏模式",
-      "desc": "当视图宽度至少为 600 像素时，自动在聊天旁显示会话管理器。"
+      "desc": "当视图宽度不小于 600 px 时，自动在聊天面板旁显示会话管理器。"
     },
     "restoreTabsOnStartup": {
       "name": "启动时恢复标签页",
       "desc": "单栏模式下重新打开所有标签页，双栏模式下仅重新打开上次活动的标签页。"
     },
-    "enableFilePane": {
-      "name": "启用文件面板",
-      "desc": "在双栏模式的会话管理器中显示“文件”标签页。"
+    "sessionAutoArchiveAfter": {
+      "name": "自动归档不活跃会话",
+      "desc": "归档在所选时间段内没有活动的未置顶会话。已打开和正在运行的会话会被跳过。",
+      "multiSelectHint": "按住 Option 键（Windows 和 Linux 上为 Alt 键）点击会话可多选，然后右键点击即可置顶或归档。",
+      "off": "关闭",
+      "days7": "7 天后",
+      "days14": "14 天后",
+      "days30": "30 天后"
     },
     "dualPaneSide": {
       "name": "双栏位置",
@@ -687,9 +925,13 @@
       "name": "流式传输时延迟渲染数学公式",
       "desc": "响应流式传输时显示原始 LaTeX，并在每个文本块完成后只渲染一次数学公式。"
     },
+    "pluginRenderedFenceLanguages": {
+      "name": "由插件渲染的代码块语言",
+      "desc": "每行填写一种代码块语言（例如 vega-lite），交由对应插件在回复完成后进行渲染。其他代码块将始终以纯代码形式显示。"
+    },
     "expandFileEditsByDefault": {
       "name": "默认展开文件编辑",
-      "desc": "Write 和 Edit diff 首次出现时以展开状态显示。"
+      "desc": "Write 和 Edit 的差异对比首次出现时默认展开。"
     },
     "chatViewPlacement": {
       "name": "Claudian 打开位置",
@@ -698,14 +940,31 @@
       "leftSidebar": "左侧边栏",
       "mainTab": "主编辑器标签页"
     },
+    "enableZenMode": {
+      "name": "启用禅模式",
+      "desc": "侧边栏隐藏时，保持显示精简的聊天界面。"
+    },
+    "cliInstallation": {
+      "disclosure": "{name} 安装",
+      "description": "本机的可选 CLI 路径，留空则自动检测。",
+      "checking": "正在检测 CLI…",
+      "versionUnavailable": "版本未知",
+      "notFound": "未找到",
+      "custom": "自定义路径",
+      "auto": "自动检测",
+      "checkFailed": "无法检测 CLI",
+      "saveFailed": "无法保存路径，请重试。"
+    },
     "cliPath": {
-      "name": "Claude CLI 路径",
-      "desc": "Claude Code CLI 的自定义路径。留空使用自动检测。",
-      "descWindows": "对于原生安装程序，使用 claude.exe。对于 npm/pnpm/yarn 或其他包管理器安装，使用 cli-wrapper.cjs 路径（不是 claude.cmd）。",
-      "descUnix": "粘贴 \"which claude\" 的输出 - 适用于原生安装和 npm/pnpm/yarn 安装。",
+      "name": "Claude Code CLI 路径",
+      "genericName": "CLI 路径",
       "validation": {
         "notExist": "路径不存在",
-        "isDirectory": "路径是目录，不是文件"
+        "isDirectory": "路径是目录，不是文件",
+        "mustBeAbsolute": "路径必须是绝对路径",
+        "notFile": "路径必须指向文件",
+        "notAccessible": "路径无法访问",
+        "notExecutable": "路径必须可执行"
       }
     },
     "language": {
@@ -714,38 +973,73 @@
     },
     "providerEnablement": {
       "name": "启用 {provider}",
-      "desc": "让已启用的 {provider} 模型可用于新对话。禁用后，现有会话仍会保留。",
       "lastProviderWarning": "至少需要启用一个提供商，Claudian 才能正常工作。",
       "noModelsWarning": "未启用任何 {provider} 模型。请前往下方的“模型”部分并至少启用一个模型。"
     },
+    "modelPicker": {
+      "name": "可见模型",
+      "desc": "选择在聊天模型选择器中显示的模型。拖动可调整顺序，提供商会将排序第一的可用模型作为默认模型。请至少选择一个模型以使用此提供商。",
+      "browse": "浏览模型",
+      "filterLabel": "筛选 {provider} 模型",
+      "searchPlaceholder": "按模型、提供商或 ID 筛选…",
+      "providerFilterLabel": "筛选模型提供商",
+      "allProviders": "所有提供商（{count}）",
+      "discover": "发现",
+      "visible": "可见：",
+      "ofDiscovered": " / 已发现 {count} 个",
+      "oneProvider": " | 1 个提供商",
+      "manyProviders": " | {count} 个提供商",
+      "loadingModels": "正在加载模型…",
+      "loading": "正在加载…",
+      "available": "{count} 个可用",
+      "noneDiscovered": "尚未发现模型",
+      "selected": "已选择（{count}）",
+      "clearAllLabel": "清除所有已选择的 {provider} 模型",
+      "reorderLabel": "调整 {model} 的顺序；拖动或使用上下方向键",
+      "default": "默认",
+      "unavailable": "不可用",
+      "aliasLabel": "别名（可选）",
+      "removeLabel": "移除 {model}",
+      "noMatch": "没有与筛选条件匹配的模型。",
+      "emptyCatalog": "{provider} 未返回任何模型。请检查配置后点击“发现”。",
+      "loadingCatalog": "正在加载 {provider} 模型…",
+      "stale": "{provider} 模型目录已过期。点击“发现”以刷新。"
+    },
+    "claude": {
+      "promptSuggestions": {
+        "name": "提示词建议",
+        "desc": "在空白输入框中显示 Claude 预测的下一条提示词。每条建议都会在每轮对话后额外发起一次 Claude 请求，可能更快耗尽用量额度。"
+      },
+      "configuration": "配置",
+      "responseStyle": {
+        "name": "回复风格",
+        "desc": "Claude Code 回复所用的输出风格（包括自定义风格）。选择“Claude Code 设置”将沿用你的 Claude Code 配置。刷新模型或开启新对话时会自动更新列表。",
+        "default": "默认",
+        "inherit": "Claude Code 设置"
+      }
+    },
     "codex": {
-      "installationMethod": {
-        "name": "安装方式",
-        "desc": "Claudian 在 Windows 上启动 Codex 的方式。原生 Windows 使用 Windows 可执行文件路径；WSL 会在所选发行版内启动 Linux CLI。",
-        "nativeWindows": "原生 Windows",
-        "wsl": "WSL"
-      },
       "cliPath": {
-        "name": "Codex CLI 路径",
-        "descUnix": "本机 Codex CLI 的自定义路径。留空会优先使用已知 Codex 安装，然后查找 PATH。",
-        "descWindows": "本机 Codex CLI 的自定义路径。留空会从 PATH 自动检测。请使用原生 Windows 可执行文件路径，通常为 `codex.exe`。",
-        "descWsl": "在 WSL 内运行的 Linux 端 Codex 命令或绝对路径。留空会在所选发行版内查找 PATH。",
-        "validation": {
-          "wslWindowsPath": "WSL 模式需要 Linux 命令或 Linux 绝对路径，而不是 Windows 可执行文件路径。"
-        }
-      },
-      "wslDistroOverride": {
-        "name": "WSL 发行版覆盖",
-        "desc": "可选高级覆盖。留空时会尽可能从 WSL 工作区路径推断发行版，否则使用默认 WSL 发行版。"
+        "name": "Codex CLI 路径"
       },
       "safeMode": {
         "workspaceWrite": "工作区可写",
         "readOnly": "只读"
       },
-      "customModels": {
-        "name": "自定义模型",
-        "desc": "向选择器追加额外的 Codex 模型 ID，每行一个。设置 `OPENAI_MODEL` 时仍优先生效。",
-        "placeholder": "gpt-5.4\ngpt-5.3-codex-spark"
+      "responseStyle": {
+        "name": "回复风格",
+        "desc": "选择 Codex 在受支持模型上的回复风格。",
+        "pragmatic": "务实",
+        "friendly": "友好",
+        "neutral": "中性"
+      },
+      "responseVerbosity": {
+        "name": "回复详细程度",
+        "desc": "选择受支持模型的回复详细程度。“默认”将沿用你的 Codex 配置。",
+        "default": "默认",
+        "low": "低",
+        "medium": "中",
+        "high": "高"
       },
       "reasoningSummary": {
         "name": "推理摘要",
@@ -759,101 +1053,201 @@
         "name": "启用 Ultra 推理强度",
         "desc": "在支持 Ultra 的 Codex 模型的推理强度选择器中显示此选项。Ultra 使用最高推理强度并自动委派任务。"
       },
-      "skills": {
-        "name": "Codex 技能",
-        "desc": "Manage shared vault-level skills stored only in .agents/skills/.",
-        "hiddenName": "隐藏技能",
-        "hiddenDesc": "从下拉菜单中隐藏特定 Codex 技能。每行输入一个技能名称，不带前导 $。",
-        "hiddenPlaceholder": "analyze\nexplain\nfix"
-      },
-      "subagents": {
-        "name": "Codex 子代理",
-        "desc": "管理存储在 .codex/agents/ 中的 Vault 级 Codex 子代理。每个 TOML 文件定义一个自定义代理。"
-      },
-      "mcp": {
-        "descBeforeCommand": "Codex 通过自己的 CLI 管理 MCP 服务器。请使用 ",
-        "descAfterCommand": " 进行配置，它们会在 Claudian 中可用。",
-        "learnMore": "了解更多"
-      },
       "environment": {
         "name": "Codex 环境",
-        "desc": "仅限 Codex 拥有的运行时变量。用于 OPENAI_* 和 CODEX_* 设置。如果 Codex 自动检测需要帮助，请把安装目录添加到共享 PATH，而不是此提供商环境。"
+        "desc": "仅用于 Codex 的运行时环境变量，适用于 OPENAI_* 和 CODEX_* 配置。如果 Codex 无法自动检测，请将其安装目录添加到“共享环境”的 PATH 中，而不是此处。"
       }
     },
     "agentSkills": {
-      "sectionTitle": "Skills", "fixedRoot": "Managed in .agents/skills", "sharedExpectation": "Manage shared skills in .agents/skills/ for compatible providers.", "noSkills": "No shared skills configured. Click + to create one.", "skillBadge": "skill", "diagnosticsTitle": "Skills needing attention", "loadFailed": "Could not load shared skills.", "savedRefreshFailed": "Saved, but provider refresh failed.", "validationFailed": "Invalid skill: {message}", "collisionFailed": "A skill named \"{name}\" already exists.", "saveFailed": "Failed to save shared skill: {message}", "deleteFailed": "Failed to move shared skill to trash: {message}", "staleConflict": "This skill changed elsewhere; refresh before saving.", "created": "Shared skill \"{name}\" created.", "updated": "Shared skill \"{name}\" updated.", "deleted": "Shared skill \"{name}\" moved to trash.",
-      "modal": { "titleEdit": "Edit Shared Skill", "titleAdd": "Add Shared Skill", "name": "Skill name", "nameDesc": "Lowercase letters and numbers separated by single hyphens", "namePlaceholder": "code-reviewer", "description": "Description", "descriptionDesc": "Required portable description used by providers to select the skill", "descriptionPlaceholder": "Reviews code for correctness and maintainability", "instructions": "Instructions", "instructionsDesc": "Required SKILL.md instructions", "instructionsPlaceholder": "Review the supplied code and report actionable findings..." },
-      "delete": { "title": "Delete Shared Skill", "description": "The entire skill folder, including scripts, references, and assets, will be moved to trash.", "confirm": "Move to trash" }
-    },
-    "codexSkills": {
-      "modal": {
-        "titleEdit": "编辑 Codex 技能",
-        "titleAdd": "添加 Codex 技能",
-        "directory": "目录",
-        "directoryDesc": "技能的存储位置",
-        "skillName": "技能名称",
-        "skillNameDesc": "在 $ 后使用的名称（例如 $analyze 的名称为 “analyze”）",
-        "description": "描述",
-        "descriptionDesc": "下拉菜单中显示的可选描述",
-        "instructions": "指令",
-        "instructionsDesc": "技能指令（SKILL.md 内容）",
-        "instructionsPlaceholder": "Analyze the code for..."
-      },
-      "instructionsRequired": "指令为必填项",
-      "saveFailed": "保存 Codex 技能失败",
-      "header": "Codex 技能",
-      "noSkills": "Vault 中没有 Codex 技能。点击 + 创建一个。",
+      "sharedExpectation": "管理 .agents/skills/ 中供兼容提供商使用的共享技能。",
+      "noSkills": "尚未配置共享技能。点击 + 创建一个。",
       "skillBadge": "技能",
-      "deleted": "已删除 Codex 技能“{name}”",
-      "deleteFailed": "删除 Codex 技能失败",
-      "created": "已创建 Codex 技能“{name}”",
-      "updated": "已更新 Codex 技能“{name}”"
-    },
-    "codexSubagents": {
+      "diagnosticsTitle": "需要处理的技能",
+      "loadFailed": "无法加载共享技能。",
+      "savedRefreshFailed": "已保存，但刷新提供商失败。",
+      "validationFailed": "技能无效：{message}",
+      "collisionFailed": "名为“{name}”的技能已存在。",
+      "saveFailed": "保存共享技能失败：{message}",
+      "deleteFailed": "将共享技能移至回收站失败：{message}",
+      "staleConflict": "此技能已在外部被修改，请先刷新后再保存。",
+      "created": "已创建共享技能“{name}”。",
+      "updated": "已更新共享技能“{name}”。",
+      "deleted": "已将共享技能“{name}”移至回收站。",
+      "fix": "修复",
+      "fixed": "已修复技能“{name}”。",
       "modal": {
-        "titleEdit": "编辑 Codex 子代理",
-        "titleAdd": "添加 Codex 子代理",
-        "nameDesc": "Codex 派生代理时使用的代理名称（小写、连字符、下划线）",
-        "descriptionDesc": "Codex 应在何时使用该代理",
-        "modelDesc": "模型覆盖（留空表示继承）",
-        "namePlaceholder": "code_reviewer"
+        "titleEdit": "编辑共享技能",
+        "titleAdd": "添加共享技能",
+        "titleFix": "修复技能",
+        "name": "技能名称",
+        "nameDesc": "小写字母和数字，以单个连字符分隔",
+        "namePlaceholder": "code-reviewer",
+        "description": "描述",
+        "descriptionDesc": "必填的通用描述，供提供商选择技能时参考",
+        "descriptionPlaceholder": "审查代码的正确性和可维护性",
+        "instructions": "指令",
+        "instructionsDesc": "必填的 SKILL.md 指令",
+        "instructionsPlaceholder": "审查提供的代码并报告需要处理的问题…"
       },
-      "reasoningEffort": {
-        "name": "推理强度",
-        "desc": "模型推理强度级别",
-        "inherit": "继承",
-        "low": "低",
-        "medium": "中",
-        "high": "高",
-        "xhigh": "极高"
+      "delete": {
+        "title": "删除共享技能",
+        "description": "整个技能文件夹（包括脚本、参考资料和资源文件）将被移至回收站。",
+        "confirm": "移至回收站"
+      }
+    },
+    "copilot": {
+      "connect": "连接 Copilot",
+      "rememberSignIns": "记住 MCP 登录状态"
+    },
+    "opencode": {
+      "emptyModels": "OpenCode 服务端未返回此仓库的已启用模型。请检查仓库中的 .opencode/opencode.json 和 OpenCode 日志（运行 opencode debug paths 查看日志路径）。在 OpenCode v2 中，已配置的 V1 插件可能不兼容。请在仓库中运行 opencode models --standalone 进行核对，然后点击“发现”。",
+      "environment": {
+        "name": "OpenCode 环境变量",
+        "desc": "传递给 OpenCode 的额外环境变量。"
       },
-      "sandboxMode": {
-        "name": "沙盒模式",
-        "desc": "该代理的沙盒限制",
-        "inherit": "继承",
-        "readOnly": "只读",
-        "dangerFullAccess": "完全访问",
-        "workspaceWrite": "工作区可写"
+      "migrationNotice": {
+        "text": "OpenCode v1 已不再受支持。请更新到 OpenCode v2 以在 Claudian 中使用。",
+        "link": "迁移到 OpenCode v2"
+      }
+    },
+    "pi": {
+      "environment": {
+        "name": "Pi 环境变量",
+        "desc": "仅传递给 Pi 的环境变量。"
       },
-      "nicknameCandidates": {
-        "name": "昵称候选",
-        "desc": "显示昵称，使用逗号分隔（例如 atlas, delta, echo）"
+      "models": {
+        "desc": "Claudian 维护独立的模型列表，与 Pi 的 enabledModels 互不影响。点击“发现”可列出 Pi 在当前环境中可认证的所有模型，并按 Pi 实际调用的提供商路由分组。路由决定了所使用的凭据与计费方式。"
+      }
+    },
+    "grok": {
+      "environment": {
+        "name": "Grok Build 环境变量",
+        "desc": "仅传递给 Grok Build 的环境变量。自定义模型的密钥保留在此提供商范围内，并在原生配置中通过 env_key 引用。"
+      }
+    },
+    "antigravity": {
+      "environment": {
+        "name": "Antigravity 环境变量",
+        "desc": "仅传递给 Antigravity（agy）的环境变量，例如 GEMINI_API_KEY。"
       },
-      "developerInstructions": {
-        "name": "开发者指令",
-        "desc": "定义代理行为的核心指令",
-        "placeholder": "Review code like an owner.\nPrioritize correctness, security, and missing test coverage.",
-        "required": "开发者指令为必填项"
+      "listModelsFailed": "无法获取 Antigravity 模型列表。在终端运行 agy models 查看详情。如需登录，请运行 agy acp --login。",
+      "updateReminder": "Claudian 仅支持最新版 agy，且 agy 迭代较快，请及时保持更新："
+    },
+    "deepseek": {
+      "installation": {
+        "desc": "自动检测优先使用 dsh，其次查找 macOS 或 Windows 上的 Desktop。若两者均已安装，输入 Desktop 的 .app 路径或 Windows 安装目录即可指定使用。请先打开一次 Desktop 以完成初始设置。",
+        "wslDesc": "WSL 模式需要在所选发行版中安装 Linux 版 Node.js 和 npm dsh，并配置好其原生 Web 配置文件。DeepSeek Harness Desktop 无法用于 WSL 环境。请在该发行版中安装 @deepseek-ai/dsh，或选择“原生 Windows”以使用 Desktop。"
       },
-      "validation": {
-        "nameRequired": "子代理名称为必填项",
-        "nameTooLong": "子代理名称必须不超过 {count} 个字符",
-        "nameInvalid": "子代理名称只能包含小写字母、数字、连字符和下划线",
-        "nicknameInvalid": "昵称候选只能包含 ASCII 字母、数字、空格、连字符和下划线",
-        "nicknameDuplicate": "昵称候选必须唯一"
+      "preset": "预设",
+      "codeMode": {
+        "name": "启用代码模式",
+        "desc": "从每个对话的下一轮开始生效，包括已有对话。模型通过原生 run_code 程序调用工具，而不是直接调用。"
       },
-      "header": "Codex 子代理",
-      "noAgents": "Vault 中没有 Codex 子代理。点击 + 创建一个。"
+      "presetPlugins": {
+        "name": "附加预设插件",
+        "desc": "高级选项。以 YAML 列表（dsh 格式）填写要追加到 Claudian 聊天预设中的原生 dsh 插件条目，每项需包含各自的 \"id\" 和 \"name\"，且不能替换 Claudian 内置条目。保存后会重启 DeepSeek Harness 并中止正在进行的轮次。Claudian 尚未提供界面支持的插件（如规划模式）可能无法正常工作。"
+      },
+      "presetPreview": "预设预览",
+      "environment": {
+        "name": "DeepSeek Harness 环境变量",
+        "desc": "仅传递给 DeepSeek Harness 的环境变量。使用所选的原生 Web 或 Desktop 配置文件、凭据、模型和 MCP 服务器。"
+      }
+    },
+    "skills": {
+      "subTabs": {
+        "claude": "Claude Code",
+        "shared": "其他提供商"
+      },
+      "claudeHelp": ".claude/skills/ 中的 Claude Code 技能和 .claude/commands/ 中的命令。",
+      "sharedHelp": ".agents/skills/ 中供 Codex、OpenCode、Pi、Grok Build 和 DeepSeek Harness 使用的共享技能。",
+      "status": {
+        "error": "无法读取技能文件夹：{message}"
+      },
+      "synced": "已同步",
+      "actions": {
+        "sync": "同步",
+        "resync": "重新同步"
+      },
+      "commands": {
+        "title": "Claude Code 命令",
+        "hint": "命令仅在 Claude Code 中可用。建议将其转换为技能。",
+        "badge": "命令",
+        "empty": ".claude/commands 中没有命令。",
+        "convert": "转换为技能",
+        "editTitle": "编辑命令",
+        "convertTitle": "将命令转换为技能",
+        "nameDesc": ".claude/commands 下不含 .md 扩展名的路径；嵌套命令使用 / 分隔",
+        "descriptionDesc": "显示在命令菜单中的可选描述",
+        "updated": "已更新命令“{name}”。",
+        "converted": "已将命令转换为技能“{name}”。",
+        "deleted": "已将命令“{name}”移至回收站。",
+        "deleteTitle": "删除命令",
+        "deleteDescription": "命令文件将被移至回收站。",
+        "collisionFailed": "名为“{name}”的命令已存在。"
+      },
+      "droppedFrontmatterWarning": "保存后仅保留名称和描述。以下字段将被移除，提供商的行为可能会发生变化：{keys}",
+      "hidden": {
+        "name": "隐藏的命令和技能",
+        "desc": "在所有提供商的命令菜单中隐藏指定命令和技能。请每行输入一个不含前导斜杠的准确名称（Pi 技能请使用 skill:name 格式）。",
+        "placeholder": "commit\ncompact\nskill:review"
+      },
+      "sync": {
+        "title": "同步技能",
+        "repairTitle": "修复技能链接",
+        "loading": "正在检查技能文件夹…",
+        "intro": "同步会将 Claude Code 的技能和命令合并到 .agents/skills，并将 .claude/skills 链接到该目录。",
+        "pros": {
+          "oneList": "所有提供商共用同一份列表。",
+          "newSkills": "新建技能可在所有提供商中生效。"
+        },
+        "cons": {
+          "dropped": "仅保留名称和描述；提供商专属设置会被移除，行为可能会发生变化。",
+          "claudeSyntax": "以下仅 Claude Code 支持的语法在其他提供商中不会生效：{names}"
+        },
+        "attentionTitle": "需要处理",
+        "nothingNeedsAttention": "没有需要处理的项目。",
+        "nameField": "名称",
+        "descriptionField": "描述",
+        "ready": "已就绪",
+        "problems": {
+          "name": "名称无效。请使用小写字母、数字和连字符。",
+          "description": "缺少描述。",
+          "instructions": "没有指令。请在文件中补充后重新同步。",
+          "unreadable": "无法读取其 frontmatter。请修正文件后重新同步。",
+          "sharedConflict": "名为“{name}”的共享技能已存在。",
+          "itemConflict": "另一个条目也名为“{name}”。"
+        },
+        "options": {
+          "fix": "修复",
+          "replace": "替换共享技能",
+          "discard": "放弃（移至回收站）",
+          "keep": "保留为命令"
+        },
+        "continue": "继续",
+        "confirmTitle": "是否用链接替换 .claude/skills？",
+        "confirmBody": ".claude/skills 将被替换为指向 .agents/skills 的链接。此操作无法撤销。",
+        "repairBody": ".claude/skills 将被替换为指向 .agents/skills 的链接。它当前指向的文件夹不会被修改。",
+        "linkBody": "将 .claude/skills 创建为指向 .agents/skills 的链接，使 Claude Code 使用共享技能。不会移动任何文件。",
+        "linkWithItemsBody": "命令将转换为技能，随后 .claude/skills 会被创建为指向 .agents/skills 的链接。此操作无法撤销。",
+        "devicesWarning": "如果在多台设备间同步此仓库，符号链接可能无法同步，请在每台设备上分别执行同步。",
+        "confirm": "同步并链接",
+        "partial": "同步在创建链接前停止。请修复以下项目后重新同步。",
+        "failed": "同步失败：{message}",
+        "summary": "已移动 {moved} 项，已转换 {converted} 项，已移至回收站 {trashed} 项，已移除 {unlinked} 个链接。"
+      }
+    },
+    "executionTarget": {
+      "installationMethod": {
+        "name": "安装方式",
+        "desc": "Claudian 在 Windows 上启动 {provider} 的方式。原生 Windows 使用 Windows 可执行文件路径；WSL 会在所选发行版内启动 Linux CLI。",
+        "nativeWindows": "原生 Windows",
+        "wsl": "WSL"
+      },
+      "wslDistroOverride": {
+        "name": "WSL 发行版覆盖",
+        "desc": "可选的高级覆盖项。留空时会优先从 WSL 工作区路径推断发行版，否则使用默认 WSL 发行版。"
+      },
+      "wslWindowsPath": "WSL 模式需要 Linux 命令或 Linux 绝对路径，而不是 Windows 可执行文件路径。"
     }
   }
 }

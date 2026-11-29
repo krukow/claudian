@@ -1,72 +1,68 @@
 import * as fsp from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 
-import * as fs from 'fs';
+import type * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import {
+  buildImageAttachmentFromBase64,
+  parseImageDataUri,
+} from '@/core/execution/imageAttachment';
+import { extractUserDisplayContent } from '@/core/prompt/promptContext';
+import { unwrapRecoveryPrompt } from '@/core/prompt/recoveryPrompt';
+import { decodeSessionMessage } from '@/core/session-tools/sessionMessageEnvelope';
+import type { NormalizedCodexToolCall } from '@/providers/codex/normalization/codexToolNormalization';
+import {
+  extractCodexUserVisibleText,
+  getCodexStopHookFeedback,
+  joinCodexUserTextParts,
+  trimCodexUserText,
+} from '@/providers/codex/normalization/codexUserText';
+import { forEachJSONLLine } from '@/utils/jsonlFile';
+
+import { normalizeWebSearchResults } from '../../../core/tools/toolResultDetails';
 import type {
   ChatMessage,
   CitationGroup,
   ContentBlock,
   ImageAttachment,
+  SubagentInfo,
   ToolCallInfo,
 } from '../../../core/types';
-import { extractUserDisplayContent } from '../../../utils/context';
-import {
-  buildImageAttachmentFromBase64,
-  parseImageDataUri,
-} from '../../../utils/imageAttachment';
-import {
-  extractCodexUserVisibleText,
-  joinCodexUserTextParts,
-} from '../codexUserText';
+import { createTurnStats, isTokenCount, settleInterruptedTurn } from '../../../core/types';
 import {
   normalizeCodexMemoryCitation,
   stripCodexMemoryCitationMarkup,
 } from '../normalization/CodexMemoryCitation';
+import { getCodexQuestionAnswerKey, parseCodexQuestionReply } from '../normalization/codexQuestionNormalization';
+import { applyCodexSubagentActivity, normalizeCodexSubagentActivity } from '../normalization/codexSubagentActivity';
+import { buildCodexSubagentInfo } from '../normalization/codexSubagentNormalization';
 import {
   appendCodexCommandOutput,
-  decodeCodexExecEnvelope,
+  CODEX_ASYNC_QUESTION_RESULT,
+  CODEX_WEB_SEARCH_RESULT,
+  codexScriptToolNamesMatch,
+  codexToolRequestsMatch,
+  decodeCodexExecEnvelopeCalls,
   extractCodexExecCellId,
+  isCodexFailedToolStatus,
+  isCodexInternalToolCall,
+  isCodexSilentWriteStdinCall,
   isCodexToolOutputError,
-  normalizeCodexMcpToolInput,
-  normalizeCodexMcpToolName,
-  normalizeCodexMcpToolState,
+  normalizeCodexMCPToolCompletion,
+  normalizeCodexMCPToolInput,
+  normalizeCodexMCPToolName,
   normalizeCodexToolCall,
-  normalizeCodexToolInput,
-  normalizeCodexToolName,
   normalizeCodexToolResult,
+  normalizeCodexWebSearchInput,
   parseCodexArguments,
   readCodexExecCellIdArgument,
-  stringifyCodexToolOutput,
+  stringifyCodexToolOutput
 } from '../normalization/codexToolNormalization';
 
-interface CodexEvent {
-  type: string;
-  thread_id?: string;
-  item?: CodexItem;
-  usage?: { input_tokens: number; cached_input_tokens: number; output_tokens: number };
-  error?: { message: string };
-  message?: string;
-}
-
-interface CodexItem {
-  id: string;
-  type: string;
-  text?: string;
-  command?: string;
-  aggregated_output?: string;
-  exit_code?: number;
-  status?: string;
-  changes?: Array<{ path: string; kind: string }>;
-  query?: string;
-  message?: string;
-  server?: string;
-  tool?: string;
-}
-
 interface PersistedMessagePart {
-  image_url?: string | { url?: string };
+  image_url?: string;
   type?: string;
   text?: string;
 }
@@ -87,6 +83,7 @@ interface PersistedReasoningPayload {
 interface PersistedToolCallPayload {
   type: 'function_call' | 'custom_tool_call';
   name?: string;
+  namespace?: string;
   arguments?: string;
   call_id?: string;
   input?: string;
@@ -108,22 +105,31 @@ interface PersistedWebSearchCallPayload {
     pattern?: string;
   };
   status?: string;
-  call_id?: string;
-}
-
-interface PersistedMcpToolCallPayload {
-  type: 'mcp_tool_call';
-  server?: string;
-  tool?: string;
-  call_id?: string;
-  status?: string;
-  arguments?: string | Record<string, unknown>;
-  result?: { content?: Array<{ type?: string; text?: string }> } | null;
-  error?: string | null;
-  duration_ms?: number | null;
 }
 
 interface PersistedEventPayload {
+  item?: {
+    type?: string;
+    kind?: string;
+    id?: string;
+    delivery?: string;
+    questions?: unknown[];
+    query?: string;
+    action?: unknown;
+    results?: unknown;
+    command?: unknown;
+    cwd?: unknown;
+    parsed_cmd?: Array<{ cmd?: unknown }>;
+    aggregated_output?: unknown;
+    exit_code?: unknown;
+    server?: unknown;
+    tool?: unknown;
+    arguments?: unknown;
+    status?: unknown;
+    result?: unknown;
+    error?: unknown;
+    fragments?: unknown;
+  };
   type?: string;
   text?: string;
   message?: string;
@@ -136,10 +142,9 @@ interface PersistedCompactionPayload {
   encrypted_content?: string;
 }
 
-interface ParsedSessionRecord {
+export interface CodexSessionRecord {
   timestamp: number;
   type?: string;
-  event?: CodexEvent;
   payload?: PersistedPayload;
 }
 
@@ -164,6 +169,8 @@ interface CodexTurnState {
   startedAt: number;
   completedAt?: number;
   completed?: boolean;
+  outputTokens?: number;
+  durationMs?: number;
   lastEventAt: number;
   userTimestamp?: number;
   userChunks: string[];
@@ -178,7 +185,6 @@ type PersistedPayload =
   | PersistedToolCallPayload
   | PersistedToolCallOutputPayload
   | PersistedWebSearchCallPayload
-  | PersistedMcpToolCallPayload
   | PersistedCompactionPayload
   | PersistedEventPayload
   | undefined;
@@ -220,9 +226,14 @@ function createPersistedParseContext(): PersistedParseContext {
     toolCallToTurn: new Map(),
     suppressedToolOutputIds: new Set(),
     terminalSessionToCommandId: new Map(),
-    stdinCallToCommandId: new Map(),
+    pendingStdinCalls: new Map(),
     execCellToCommandId: new Map(),
     execEnvelopeToolCallIds: new Map(),
+    nativeCallCandidates: [],
+    withheldExecCellIds: new Set(),
+    observedNativeItemIds: new Set(),
+    withheldExecOutputCallIds: new Set(),
+    failedExecCallIds: new Set(),
     waitCallToCommand: new Map(),
     turnCounter: 0,
   };
@@ -282,7 +293,7 @@ function pushToolInvocation(bubble: CodexAssistantBubble, toolCall: ToolCallInfo
 }
 
 function appendUniqueChunk(chunks: string[], value: string): void {
-  const trimmed = value.trim();
+  const trimmed = trimCodexUserText(value);
   if (!trimmed) return;
   if (chunks[chunks.length - 1] === trimmed) return;
   chunks.push(trimmed);
@@ -355,25 +366,6 @@ function appendPersistedAssistantText(
   appendOrderedTextChunk(bubble, 'text', trimmed);
 }
 
-function replaceLatestOrderedTextChunk(
-  bubble: CodexAssistantBubble,
-  type: 'text' | 'thinking',
-  value: string,
-): void {
-  const trimmed = value.trim();
-  if (!trimmed) return;
-
-  const chunks = type === 'text' ? bubble.contentChunks : bubble.thinkingChunks;
-  const lastBlock = bubble.contentBlocks[bubble.contentBlocks.length - 1];
-  if (lastBlock?.type !== type || chunks.length === 0) {
-    appendOrderedTextChunk(bubble, type, trimmed);
-    return;
-  }
-
-  chunks[chunks.length - 1] = trimmed;
-  lastBlock.content = trimmed;
-}
-
 function appendUserChunk(turn: CodexTurnState, value: string, timestamp: number): void {
   const chunkCountBefore = turn.userChunks.length;
   appendUniqueChunk(turn.userChunks, value);
@@ -400,83 +392,6 @@ function appendUserImages(
 }
 
 // ---------------------------------------------------------------------------
-// Legacy TurnAccumulator — kept for the `event` wrapper format
-// ---------------------------------------------------------------------------
-
-interface TurnAccumulator {
-  assistantText: string;
-  thinkingText: string;
-  toolCalls: ToolCallInfo[];
-  contentBlocks: ContentBlock[];
-  interrupted: boolean;
-  timestamp: number;
-}
-
-function newTurn(timestamp = 0): TurnAccumulator {
-  return {
-    assistantText: '',
-    thinkingText: '',
-    toolCalls: [],
-    contentBlocks: [],
-    interrupted: false,
-    timestamp,
-  };
-}
-
-function flushTurn(turn: TurnAccumulator, messages: ChatMessage[], msgIndex: number): number {
-  if (
-    !turn.assistantText &&
-    !turn.thinkingText &&
-    turn.toolCalls.length === 0
-  ) {
-    return msgIndex;
-  }
-
-  const msg: ChatMessage = {
-    id: `codex-msg-${msgIndex}`,
-    role: 'assistant',
-    content: turn.assistantText,
-    timestamp: turn.timestamp || Date.now(),
-    toolCalls: turn.toolCalls.length > 0 ? turn.toolCalls : undefined,
-    contentBlocks: turn.contentBlocks.length > 0 ? turn.contentBlocks : undefined,
-  };
-
-  if (turn.interrupted) {
-    msg.isInterrupt = true;
-  }
-
-  messages.push(msg);
-  return msgIndex + 1;
-}
-
-function setTextBlock(turn: TurnAccumulator, content: string): void {
-  const index = turn.contentBlocks.findIndex(block => block.type === 'text');
-  if (index === -1) {
-    turn.contentBlocks.push({ type: 'text', content });
-    return;
-  }
-
-  turn.contentBlocks[index] = { type: 'text', content };
-}
-
-function setThinkingBlock(turn: TurnAccumulator, content: string): void {
-  const normalized = content.trim();
-  if (!normalized) {
-    return;
-  }
-
-  turn.thinkingText = normalized;
-
-  const index = turn.contentBlocks.findIndex(block => block.type === 'thinking');
-  if (index === -1) {
-    turn.contentBlocks.push({ type: 'thinking', content: normalized });
-    return;
-  }
-
-  turn.contentBlocks[index] = { type: 'thinking', content: normalized };
-}
-
-// ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
 
@@ -489,11 +404,10 @@ function parseTimestamp(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function parseSessionRecord(line: string): ParsedSessionRecord | null {
+function parseSessionRecord(line: string): CodexSessionRecord | null {
   let parsed: {
     timestamp?: string;
     type?: string;
-    event?: CodexEvent;
     payload?: PersistedPayload;
   };
 
@@ -502,11 +416,11 @@ function parseSessionRecord(line: string): ParsedSessionRecord | null {
   } catch {
     return null;
   }
+  if (!parsed || typeof parsed !== 'object') return null;
 
   return {
     timestamp: parseTimestamp(parsed.timestamp),
     type: parsed.type,
-    event: parsed.event,
     payload: parsed.payload,
   };
 }
@@ -526,8 +440,9 @@ function extractUserMessageText(content: PersistedMessagePart[] | undefined): st
     return '';
   }
 
+  // Decode replay envelopes intact; image cleanup would change their recorded length.
   return joinCodexUserTextParts(
-    content.map(part => (typeof part?.text === 'string' ? part.text : '')),
+    content.map(part => (typeof part?.text === 'string' ? unwrapRecoveryPrompt(part.text) : '')),
   );
 }
 
@@ -546,12 +461,7 @@ function extractMessageImages(
       continue;
     }
 
-    const imageUrl = typeof part.image_url === 'string'
-      ? part.image_url
-      : typeof part.image_url?.url === 'string'
-        ? part.image_url.url
-        : null;
-    const parsed = parseImageDataUri(imageUrl);
+    const parsed = parseImageDataUri(part.image_url);
     if (!parsed) {
       continue;
     }
@@ -579,12 +489,7 @@ function hasMessageImages(content: PersistedMessagePart[] | undefined): boolean 
     if (part?.type !== 'input_image') {
       return false;
     }
-    const imageUrl = typeof part.image_url === 'string'
-      ? part.image_url
-      : typeof part.image_url?.url === 'string'
-        ? part.image_url.url
-        : null;
-    return parseImageDataUri(imageUrl) !== null;
+    return parseImageDataUri(part.image_url) !== null;
   });
 }
 
@@ -613,119 +518,20 @@ function extractReasoningText(payload: PersistedReasoningPayload | PersistedEven
 }
 
 // ---------------------------------------------------------------------------
-// Legacy event wrapper processing (kept as-is)
-// ---------------------------------------------------------------------------
-
-function processLegacyItem(
-  eventType: string,
-  item: CodexItem,
-  turn: TurnAccumulator,
-): void {
-  switch (item.type) {
-    case 'agent_message':
-      if (eventType === 'item.completed' || eventType === 'item.updated') {
-        if (item.text) {
-          const visibleText = stripCodexMemoryCitationMarkup(item.text);
-          turn.assistantText = visibleText;
-          setTextBlock(turn, visibleText);
-        }
-      }
-      break;
-
-    case 'reasoning':
-      if (eventType === 'item.completed' || eventType === 'item.updated') {
-        if (item.text) {
-          setThinkingBlock(turn, item.text);
-        }
-      }
-      break;
-
-    case 'command_execution':
-      if (eventType === 'item.started') {
-        turn.toolCalls.push({
-          id: item.id,
-          name: normalizeCodexToolName(item.type),
-          input: normalizeCodexToolInput(item.type, { command: item.command ?? '' }),
-          status: 'running',
-        });
-        turn.contentBlocks.push({ type: 'tool_use', toolId: item.id });
-      } else if (eventType === 'item.completed') {
-        const tc = turn.toolCalls.find(tool => tool.id === item.id);
-        if (tc) {
-          const rawOutput = item.aggregated_output ?? '';
-          tc.result = normalizeCodexToolResult(tc.name, rawOutput);
-          tc.status = item.exit_code === 0 ? 'completed' : 'error';
-        }
-      }
-      break;
-
-    case 'file_change': {
-      const changes = item.changes ?? [];
-      if (eventType === 'item.started' || eventType === 'item.completed') {
-        const existing = turn.toolCalls.find(tool => tool.id === item.id);
-        if (!existing) {
-          const paths = changes.map(change => `${change.kind}: ${change.path}`).join(', ');
-          turn.toolCalls.push({
-            id: item.id,
-            name: normalizeCodexToolName('file_change'),
-            input: { changes },
-            status: item.status === 'completed' ? 'completed' : 'error',
-            result: paths ? `Applied: ${paths}` : 'Applied',
-          });
-          turn.contentBlocks.push({ type: 'tool_use', toolId: item.id });
-        } else if (eventType === 'item.completed') {
-          existing.status = item.status === 'completed' ? 'completed' : 'error';
-        }
-      }
-      break;
-    }
-
-    case 'web_search':
-      if (eventType === 'item.started') {
-        turn.toolCalls.push({
-          id: item.id,
-          name: normalizeCodexToolName(item.type),
-          input: normalizeCodexToolInput(item.type, { query: item.query ?? '' }),
-          status: 'running',
-        });
-        turn.contentBlocks.push({ type: 'tool_use', toolId: item.id });
-      } else if (eventType === 'item.completed') {
-        const tc = turn.toolCalls.find(tool => tool.id === item.id);
-        if (tc) {
-          tc.result = 'Search complete';
-          tc.status = 'completed';
-        }
-      }
-      break;
-
-    case 'mcp_tool_call':
-      if (eventType === 'item.started') {
-        const server = item.server ?? '';
-        const tool = item.tool ?? '';
-        turn.toolCalls.push({
-          id: item.id,
-          name: `mcp__${server}__${tool}`,
-          input: {},
-          status: 'running',
-        });
-        turn.contentBlocks.push({ type: 'tool_use', toolId: item.id });
-      } else if (eventType === 'item.completed') {
-        const tc = turn.toolCalls.find(tool => tool.id === item.id);
-        if (tc) {
-          tc.status = item.status === 'completed' ? 'completed' : 'error';
-          tc.result = item.status === 'completed' ? 'Completed' : 'Failed';
-        }
-      }
-      break;
-
-    default:
-      break;
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Persisted-format (response_item) processing — with bubble model
 // ---------------------------------------------------------------------------
+
+interface PersistedNativeCall {
+  /** Omitted when the call's own output is authoritative; it still prevents ambiguous matches. */
+  toolCallId?: string;
+  /** An opaque script may issue any request, so it blocks correlation until the turn ends. */
+  request: { name: string; input: Record<string, unknown> } | null;
+  /**
+   * The opaque script behind a null request. Once it finishes without yielding it stops
+   * blocking MCP calls, which complete before their script returns; commands can outlive it.
+   */
+  opaqueScript?: { callId: string; finished: boolean };
+}
 
 interface PersistedParseContext {
   turns: Map<string, CodexTurnState>;
@@ -734,9 +540,20 @@ interface PersistedParseContext {
   toolCallToTurn: Map<string, { turnId: string; bubbleIndex: number }>;
   suppressedToolOutputIds: Set<string>;
   terminalSessionToCommandId: Map<string, string>;
-  stdinCallToCommandId: Map<string, string>;
+  pendingStdinCalls: Map<string, { parentCallId?: string }>;
   execCellToCommandId: Map<string, string>;
   execEnvelopeToolCallIds: Map<string, string[]>;
+  /** Requests in the current turn that may own a native item, including ambiguous competitors. */
+  nativeCallCandidates: PersistedNativeCall[];
+  /** Yielded cells of scripts whose combined output is withheld. */
+  withheldExecCellIds: Set<string>;
+  /** Native items already seen; a repeated item must not complete another call. */
+  observedNativeItemIds: Set<string>;
+  /** Default working directory of the current turn. */
+  workingDirectory?: string;
+  /** Exec scripts whose unsplit output also carries hidden internal calls' values. */
+  withheldExecOutputCallIds: Set<string>;
+  failedExecCallIds: Set<string>;
   waitCallToCommand: Map<string, { commandCallId: string; cellId: string }>;
   turnCounter: number;
 }
@@ -753,26 +570,88 @@ function processPersistedToolCall(
 ): void {
   const callId = payload.call_id;
   if (!callId) return;
-
-  const rawArgs = payload.arguments ?? payload.input;
-  const parsedArgs = parseCodexArguments(rawArgs);
-  const execEnvelopeCalls = payload.name === 'exec'
-    ? decodeCodexExecEnvelope(parsedArgs)
-    : null;
-  if (execEnvelopeCalls && execEnvelopeCalls.length > 1) {
-    const toolCallIds = execEnvelopeCalls.map((call, index) => {
-      const nestedCallId = `${callId}:${index + 1}`;
-      pushPersistedNormalizedToolCall(nestedCallId, call, timestamp, ctx);
-      return nestedCallId;
-    });
-    ctx.execEnvelopeToolCallIds.set(callId, toolCallIds);
+  if (isCodexInternalToolCall(payload.name, payload.namespace)) {
+    ctx.suppressedToolOutputIds.add(callId);
     return;
   }
 
+  const rawArgs = payload.arguments ?? payload.input;
+  const parsedArgs = parseCodexArguments(rawArgs);
   const normalized = normalizeCodexToolCall(payload.name, parsedArgs);
+  const execEnvelopeCalls = payload.name === 'exec'
+    ? decodeCodexExecEnvelopeCalls(parsedArgs)
+    : null;
+  // Script output is not attributed per call, so internal values cannot be separated from it.
+  if (execEnvelopeCalls?.some(call => isCodexInternalToolCall(call.rawName))) ctx.withheldExecOutputCallIds.add(callId);
+  if (execEnvelopeCalls?.every(call => isCodexInternalToolCall(call.rawName))) {
+    ctx.suppressedToolOutputIds.add(callId);
+    return;
+  }
+  const failedScript = payload.name === 'exec' && ctx.failedExecCallIds.has(callId);
+  if (payload.name === 'exec' && !execEnvelopeCalls) {
+    ctx.nativeCallCandidates.push({ request: null, opaqueScript: { callId, finished: false } });
+  }
+  const candidates = execEnvelopeCalls ?? [{ ...normalized, rawInput: parsedArgs }];
+  candidates.forEach(({ name, input, rawInput }, index) => {
+    if (name !== 'Bash' && name !== 'WebSearch' && !name.startsWith('mcp__')) return;
+    // Direct/single command outputs own their result, but omitting them would
+    // make an identical request in another script appear uniquely correlated.
+    const toolCallId = execEnvelopeCalls && !failedScript && (name !== 'Bash' || execEnvelopeCalls.length > 1)
+      ? (execEnvelopeCalls.length > 1 ? `${callId}:${index + 1}` : callId)
+      : undefined;
+    if (name === 'Bash') {
+      const requestedDirectory = rawInput.workdir ?? rawInput.cwd ?? rawInput.workingDirectory;
+      const workingDirectory = resolvePersistedWorkingDirectory(requestedDirectory, ctx.workingDirectory);
+      if (workingDirectory === null) {
+        ctx.nativeCallCandidates.push({ request: null });
+        return;
+      }
+      ctx.nativeCallCandidates.push({ toolCallId, request: { name, input: {
+        ...input,
+        workingDirectory,
+      } } });
+    } else {
+      ctx.nativeCallCandidates.push({ toolCallId, request: { name, input } });
+    }
+  });
+  // A failed script can stop before later calls or emit partial results. Its
+  // source and output do not establish which nested tools actually executed.
+  if (failedScript) {
+    pushPersistedNormalizedToolCall(callId, { name: 'exec', input: parsedArgs }, timestamp, ctx);
+    return;
+  }
+  if (execEnvelopeCalls && execEnvelopeCalls.length > 1) {
+    const toolCallIds = execEnvelopeCalls.map((call, index) => {
+      const nestedCallId = `${callId}:${index + 1}`;
+      // A nested poll has no individual result in the script's aggregate output.
+      if (isCodexSilentWriteStdinCall(call.name, call.input)) return nestedCallId;
+      if (isCodexInternalToolCall(call.rawName)) ctx.suppressedToolOutputIds.add(nestedCallId);
+      else processPersistedNormalizedToolCall(nestedCallId, call, timestamp, ctx);
+      return nestedCallId;
+    });
+    ctx.execEnvelopeToolCallIds.set(callId, toolCallIds);
+    if (!ctx.withheldExecOutputCallIds.has(callId)) {
+      pushPersistedNormalizedToolCall(callId, { name: 'exec', input: parsedArgs }, timestamp, ctx);
+    }
+    return;
+  }
 
+  processPersistedNormalizedToolCall(callId, normalized, timestamp, ctx);
+}
+
+function processPersistedNormalizedToolCall(
+  callId: string,
+  normalized: NormalizedCodexToolCall,
+  timestamp: number,
+  ctx: PersistedParseContext,
+): void {
   if (normalized.name === 'wait') {
     const cellId = readCodexExecCellIdArgument(normalized.input);
+    if (cellId && ctx.withheldExecCellIds.delete(cellId)) {
+      ctx.withheldExecOutputCallIds.add(callId);
+      ctx.suppressedToolOutputIds.add(callId);
+      return;
+    }
     const commandCallId = cellId ? ctx.execCellToCommandId.get(cellId) : undefined;
     if (cellId && commandCallId) {
       ctx.waitCallToCommand.set(callId, { commandCallId, cellId });
@@ -780,18 +659,15 @@ function processPersistedToolCall(
     }
   }
 
-  if (normalized.name === 'write_stdin') {
-    if (isSilentWriteStdinInput(parsedArgs)) {
-      const terminalSessionId = readTerminalSessionIdArgument(parsedArgs);
-      const parentCallId = terminalSessionId
-        ? ctx.terminalSessionToCommandId.get(terminalSessionId)
-        : undefined;
-      if (parentCallId) {
-        ctx.stdinCallToCommandId.set(callId, parentCallId);
-      }
-      ctx.suppressedToolOutputIds.add(callId);
-      return;
-    }
+  if (isCodexSilentWriteStdinCall(normalized.name, normalized.input)) {
+    const terminalSessionId = readTerminalSessionIdArgument(normalized.input);
+    const parentCallId = terminalSessionId
+      ? ctx.terminalSessionToCommandId.get(terminalSessionId)
+      : undefined;
+    ctx.pendingStdinCalls.set(callId, { parentCallId });
+    if (parentCallId) return;
+    // Without a command owner, the poll's own call ID retains its output and
+    // transcript position. Only an explicit empty acknowledgement removes it.
   }
 
   pushPersistedNormalizedToolCall(callId, normalized, timestamp, ctx);
@@ -799,7 +675,7 @@ function processPersistedToolCall(
 
 function pushPersistedNormalizedToolCall(
   callId: string,
-  normalized: { name: string; input: Record<string, unknown> },
+  normalized: NormalizedCodexToolCall,
   timestamp: number,
   ctx: PersistedParseContext,
 ): void {
@@ -816,6 +692,7 @@ function pushPersistedNormalizedToolCall(
     id: callId,
     name: normalized.name,
     input: normalized.input,
+    ...(normalized.providerPayload ? { providerPayload: normalized.providerPayload } : {}),
     status: 'running',
   };
 
@@ -835,16 +712,25 @@ function processPersistedToolOutput(
   const callId = payload.call_id;
   if (!callId) return;
 
+  const withholdsOutput = ctx.withheldExecOutputCallIds.delete(callId);
   // output can be a string or an array (e.g. view_image returns image objects)
   const rawOutput = stringifyCodexToolOutput(payload.output);
+  // A yielded withheld script continues through `wait` calls that carry the same combined output.
+  const yieldedCellId = withholdsOutput ? extractCodexExecCellId(rawOutput) : undefined;
+  if (yieldedCellId) ctx.withheldExecCellIds.add(yieldedCellId);
+  const opaqueScript = ctx.nativeCallCandidates.find(({ opaqueScript: script }) => script?.callId === callId)?.opaqueScript;
+  // A yielded script continues in later `wait` calls.
+  if (opaqueScript && !extractCodexExecCellId(rawOutput)) opaqueScript.finished = true;
 
   const execEnvelopeToolCallIds = ctx.execEnvelopeToolCallIds.get(callId);
   if (execEnvelopeToolCallIds) {
     applyPersistedExecEnvelopeOutput(
+      callId,
       execEnvelopeToolCallIds,
       payload.output,
       rawOutput,
       ctx,
+      withholdsOutput,
     );
     ctx.execEnvelopeToolCallIds.delete(callId);
     return;
@@ -861,17 +747,23 @@ function processPersistedToolOutput(
     return;
   }
 
-  const parentCommandId = ctx.stdinCallToCommandId.get(callId);
-  if (parentCommandId) {
-    const parentToolCall = findPersistedToolCallById(ctx, parentCommandId);
-    if (parentToolCall) {
-      applyPersistedToolOutput(parentToolCall, payload.output, rawOutput, ctx, {
-        allowImplicitCommandCompletion: false,
-      });
+  const pendingStdinCall = ctx.pendingStdinCalls.get(callId);
+  if (pendingStdinCall) {
+    ctx.pendingStdinCalls.delete(callId);
+    if (pendingStdinCall.parentCallId) {
+      const parentToolCall = findPersistedToolCallById(ctx, pendingStdinCall.parentCallId);
+      if (parentToolCall) {
+        applyPersistedToolOutput(parentToolCall, payload.output, rawOutput, ctx, {
+          allowImplicitCommandCompletion: false,
+        });
+      }
+      return;
     }
-    ctx.stdinCallToCommandId.delete(callId);
-    ctx.suppressedToolOutputIds.delete(callId);
-    return;
+    const acknowledgement = normalizeCodexToolResult('exec', rawOutput).trim();
+    if (!extractCodexExecCellId(rawOutput) && (!acknowledgement || acknowledgement === 'Input sent.')) {
+      removePersistedToolCall(ctx, callId);
+      return;
+    }
   }
 
   if (ctx.suppressedToolOutputIds.delete(callId)) {
@@ -886,7 +778,8 @@ function processPersistedToolOutput(
       const originBubble = originTurn.assistantBubbles[origin.bubbleIndex];
       const existing = originBubble.toolCalls.find(tool => tool.id === callId);
       if (existing) {
-        applyPersistedToolOutput(existing, payload.output, rawOutput, ctx);
+        if (withholdsOutput) existing.status = isCodexToolOutputError(rawOutput) ? 'error' : 'completed';
+        else applyPersistedToolOutput(existing, payload.output, rawOutput, ctx);
         return;
       }
     }
@@ -910,6 +803,88 @@ function processPersistedToolOutput(
   });
 }
 
+function persistedRequestMatches(
+  request: NonNullable<PersistedNativeCall['request']>,
+  name: string,
+  nativeInputs: Record<string, unknown>[],
+): boolean {
+  return codexScriptToolNamesMatch(request.name, name)
+    && nativeInputs.some(input => codexToolRequestsMatch(name, request.input, input));
+}
+
+/** Claims the open script call a native item completes, when its request identifies exactly one. */
+function claimPersistedExecCall(
+  name: string,
+  nativeInputs: Record<string, unknown>[],
+  ctx: PersistedParseContext,
+): ToolCallInfo | null {
+  const matches = ctx.nativeCallCandidates.filter(({ request, opaqueScript }) => (request
+    ? persistedRequestMatches(request, name, nativeInputs)
+    : !(opaqueScript?.finished && name.startsWith('mcp__'))));
+  if (matches.length !== 1 || !matches[0].request) return null;
+  const [call] = matches;
+  const toolCall = call.toolCallId ? findPersistedToolCallById(ctx, call.toolCallId) : null;
+  // A decoded command can execute repeatedly inside a script. Retain its
+  // request so a later identical command never appears falsely unique.
+  if (name === 'Bash') call.toolCallId = undefined;
+  else ctx.nativeCallCandidates.splice(ctx.nativeCallCandidates.indexOf(call), 1);
+  return toolCall;
+}
+
+/** Undefined means absent; null means unresolvable and cannot establish native ownership. */
+function resolvePersistedWorkingDirectory(directory: unknown, baseDirectory?: string): string | null | undefined {
+  try {
+    if (typeof directory !== 'string' || !directory) return baseDirectory && path.resolve(baseDirectory);
+    const localDirectory = directory.startsWith('file:') ? fileURLToPath(directory) : directory;
+    return path.resolve(baseDirectory ?? '', localDirectory);
+  } catch {
+    return null;
+  }
+}
+
+function applyPersistedNativeExecItem(
+  item: NonNullable<PersistedEventPayload['item']>,
+  timestamp: number,
+  ctx: PersistedParseContext,
+): void {
+  if (item.id) {
+    if (ctx.observedNativeItemIds.has(item.id)) return;
+    ctx.observedNativeItemIds.add(item.id);
+  }
+  if (item.type === 'Extension' && item.kind === 'web.search') {
+    const input = normalizeCodexWebSearchInput({ query: item.query, action: item.action });
+    const toolCall = claimPersistedExecCall('WebSearch', [input], ctx);
+    const webSearchResults = normalizeWebSearchResults(item.results);
+    if (toolCall && webSearchResults) toolCall.webSearchResults = webSearchResults;
+    return;
+  }
+  if (item.type === 'McpToolCall') {
+    const name = normalizeCodexMCPToolName(item.server, item.tool);
+    const input = normalizeCodexMCPToolInput(item.arguments);
+    let toolCall = claimPersistedExecCall(name, [input], ctx);
+    if (toolCall) {
+      // A single-call script's output is the script's rendering of this result, not the result.
+      ctx.suppressedToolOutputIds.add(toolCall.id);
+    } else if (item.id) {
+      // Like live, an unclaimed call (opaque, ambiguous, or from a failed script) keeps its own card.
+      pushPersistedNormalizedToolCall(item.id, { name, input }, timestamp, ctx);
+      toolCall = findPersistedToolCallById(ctx, item.id);
+    }
+    if (!toolCall) return;
+    const { result, isError } = normalizeCodexMCPToolCompletion(item.status, item.result, item.error);
+    Object.assign(toolCall, { name, input, status: isError ? 'error' : 'completed', result });
+    return;
+  }
+  const commands = [item.parsed_cmd?.[0]?.cmd, Array.isArray(item.command) ? item.command.at(-1) : item.command]
+    .filter((command): command is string => typeof command === 'string' && command.length > 0);
+  const workingDirectory = resolvePersistedWorkingDirectory(item.cwd);
+  if (workingDirectory === null) return;
+  const toolCall = claimPersistedExecCall('Bash', commands.map(command => ({ command, workingDirectory })), ctx);
+  if (!toolCall || typeof item.aggregated_output !== 'string') return;
+  toolCall.result = item.aggregated_output;
+  if (typeof item.exit_code === 'number') toolCall.status = item.exit_code === 0 ? 'completed' : 'error';
+}
+
 function findPersistedToolCallById(ctx: PersistedParseContext, callId: string): ToolCallInfo | null {
   const origin = ctx.toolCallToTurn.get(callId);
   if (!origin) {
@@ -924,72 +899,41 @@ function findPersistedToolCallById(ctx: PersistedParseContext, callId: string): 
   return turn.assistantBubbles[origin.bubbleIndex].toolCalls.find(tool => tool.id === callId) ?? null;
 }
 
+function removePersistedToolCall(ctx: PersistedParseContext, callId: string): void {
+  const origin = ctx.toolCallToTurn.get(callId);
+  if (!origin) return;
+  const bubble = ctx.turns.get(origin.turnId)?.assistantBubbles[origin.bubbleIndex];
+  if (!bubble) return;
+  bubble.toolCalls = bubble.toolCalls.filter(tool => tool.id !== callId);
+  bubble.contentBlocks = bubble.contentBlocks.filter(block => block.type !== 'tool_use' || block.toolId !== callId);
+  bubble.toolIndexesById.clear();
+  bubble.toolCalls.forEach((tool, index) => bubble.toolIndexesById.set(tool.id, index));
+  ctx.toolCallToTurn.delete(callId);
+}
+
 function applyPersistedExecEnvelopeOutput(
+  envelopeCallId: string,
   toolCallIds: string[],
   rawOutputValue: string | unknown[] | undefined,
   rawOutputText: string,
   ctx: PersistedParseContext,
+  withholdsOutput: boolean,
 ): void {
   const toolCalls = toolCallIds
     .map(toolCallId => findPersistedToolCallById(ctx, toolCallId))
     .filter((toolCall): toolCall is ToolCallInfo => toolCall !== null);
-  if (toolCalls.length === 0) return;
 
-  const outputParts = splitPersistedExecEnvelopeOutput(rawOutputValue, toolCalls.length);
-  if (outputParts) {
-    for (const [index, toolCall] of toolCalls.entries()) {
-      const outputPart = outputParts[index] ?? '';
-      applyPersistedToolOutput(
-        toolCall,
-        outputPart,
-        stringifyCodexToolOutput(outputPart),
-        ctx,
-      );
-    }
-    return;
-  }
-
-  // Without one output item per nested call, preserve the aggregate result on
-  // the final card instead of inventing a per-command split.
+  // Output parts follow emission order, not call order. Keep them on the script.
   const isError = isCodexToolOutputError(rawOutputText);
   for (const toolCall of toolCalls) {
-    toolCall.status = isError ? 'error' : 'completed';
+    // Calls completed by their native item keep its status.
+    if (toolCall.status === 'running') toolCall.status = isError ? 'error' : 'completed';
   }
 
-  const lastToolCall = toolCalls[toolCalls.length - 1];
-  if (lastToolCall) {
-    lastToolCall.result = normalizeCodexToolResult(lastToolCall.name, rawOutputText);
+  const envelope = findPersistedToolCallById(ctx, envelopeCallId);
+  if (envelope && !withholdsOutput) {
+    applyPersistedToolOutput(envelope, rawOutputValue, rawOutputText, ctx);
   }
-}
-
-function splitPersistedExecEnvelopeOutput(
-  rawOutputValue: string | unknown[] | undefined,
-  toolCallCount: number,
-): Array<string | unknown[]> | null {
-  if (!Array.isArray(rawOutputValue)) return null;
-
-  const outputParts: Array<string | unknown[]> = [];
-  for (const part of rawOutputValue) {
-    if (!part || typeof part !== 'object' || Array.isArray(part)) return null;
-    const text = (part as Record<string, unknown>).text;
-    outputParts.push(typeof text === 'string' ? text : [part]);
-  }
-
-  // The outer exec transport prepends its own completion header before values
-  // emitted by each text(...) call in the envelope.
-  if (
-    outputParts.length === toolCallCount + 1
-    && typeof outputParts[0] === 'string'
-    && isPersistedExecEnvelopeHeader(outputParts[0])
-  ) {
-    return outputParts.slice(1);
-  }
-
-  return outputParts.length === toolCallCount ? outputParts : null;
-}
-
-function isPersistedExecEnvelopeHeader(value: string): boolean {
-  return value.startsWith('Script ') && value.endsWith('Output:\n');
 }
 
 function readTerminalSessionIdArgument(input: Record<string, unknown>): string | undefined {
@@ -999,10 +943,6 @@ function readTerminalSessionIdArgument(input: Record<string, unknown>): string |
   return undefined;
 }
 
-function isSilentWriteStdinInput(input: Record<string, unknown>): boolean {
-  return typeof input.chars !== 'string' || input.chars.length === 0;
-}
-
 function readPersistedCommandToolResult(rawOutputText: string): {
   output: string;
   status: 'running' | 'completed' | 'unknown';
@@ -1010,16 +950,32 @@ function readPersistedCommandToolResult(rawOutputText: string): {
   terminalSessionId?: string;
   execCellId?: string;
 } {
-  const output = normalizeCodexToolResult('Bash', rawOutputText);
-  const exitCodeMatch = rawOutputText.match(/(?:Exit code:|Process exited with code)\s*(-?\d+)/i);
-  const runningMatch = rawOutputText.match(/Process running with session ID\s*([^\n]+)/i);
+  // Code-mode adds a script header before the command's JSON result.
+  const outputMarker = 'Output:\n';
+  const markerIndex = rawOutputText.startsWith('Script ') ? rawOutputText.indexOf(outputMarker) : -1;
+  let commandResultText = markerIndex >= 0
+    ? rawOutputText.slice(markerIndex + outputMarker.length)
+    : rawOutputText;
+  let metadata = parseCodexArguments(commandResultText);
+  // Promise.allSettled results retain the command metadata under value.
+  if (metadata.status === 'fulfilled' && metadata.value && typeof metadata.value === 'object'
+    && !Array.isArray(metadata.value) && typeof (metadata.value as Record<string, unknown>).output === 'string') {
+    metadata = metadata.value as Record<string, unknown>;
+    commandResultText = JSON.stringify(metadata);
+  }
+  const exitCodeMatch = commandResultText.match(/(?:Exit code:|Process exited with code) (-?\d+)/i);
+  const exitCode = typeof metadata.exit_code === 'number' && Number.isInteger(metadata.exit_code)
+    ? metadata.exit_code
+    : exitCodeMatch ? Number(exitCodeMatch[1]) : undefined;
+  const runningMatch = commandResultText.match(/Process running with session ID\s*([^\n]+)/i);
+  const terminalSessionId = readTerminalSessionIdArgument(metadata) || runningMatch?.[1]?.trim();
   const execCellId = extractCodexExecCellId(rawOutputText);
 
   return {
-    output,
-    status: exitCodeMatch ? 'completed' : runningMatch || execCellId ? 'running' : 'unknown',
-    ...(exitCodeMatch ? { exitCode: Number(exitCodeMatch[1] ?? 0) } : {}),
-    ...(runningMatch ? { terminalSessionId: (runningMatch[1] ?? '').trim() } : {}),
+    output: normalizeCodexToolResult('Bash', commandResultText),
+    status: exitCode !== undefined ? 'completed' : terminalSessionId || execCellId ? 'running' : 'unknown',
+    ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(terminalSessionId ? { terminalSessionId } : {}),
     ...(execCellId ? { execCellId } : {}),
   };
 }
@@ -1031,16 +987,33 @@ function applyPersistedToolOutput(
   ctx: PersistedParseContext,
   options: { allowImplicitCommandCompletion?: boolean } = {},
 ): void {
-  if (toolCall.name === 'Bash') {
+  if (toolCall.name === 'exec') {
+    toolCall.result = appendCodexCommandOutput(toolCall.result, normalizeCodexToolResult('exec', rawOutputText));
+    if (Array.isArray(rawOutputValue)) {
+      const images = extractMessageImages(rawOutputValue as PersistedMessagePart[], toolCall.id)
+        .map(({ data, mediaType }) => ({ kind: 'data' as const, data, mediaType }));
+      if (images.length > 0) toolCall.resultImages = [...(toolCall.resultImages ?? []), ...images];
+    }
+    const cellId = extractCodexExecCellId(rawOutputText);
+    if (cellId) {
+      ctx.execCellToCommandId.set(cellId, toolCall.id);
+      toolCall.status = 'running';
+    } else {
+      toolCall.status = isCodexToolOutputError(rawOutputText) ? 'error' : 'completed';
+    }
+    return;
+  }
+
+  if (toolCall.name === 'Bash' || toolCall.name === 'write_stdin') {
     const commandResult = readPersistedCommandToolResult(rawOutputText);
     toolCall.result = appendCodexCommandOutput(toolCall.result, commandResult.output);
-    if (commandResult.terminalSessionId) {
+    if (commandResult.terminalSessionId && toolCall.name === 'Bash') {
       ctx.terminalSessionToCommandId.set(commandResult.terminalSessionId, toolCall.id);
     }
     if (commandResult.execCellId) {
       ctx.execCellToCommandId.set(commandResult.execCellId, toolCall.id);
     }
-    if (commandResult.status === 'running') {
+    if (commandResult.execCellId || (commandResult.status === 'running' && toolCall.name === 'Bash')) {
       toolCall.status = 'running';
       return;
     }
@@ -1049,7 +1022,7 @@ function applyPersistedToolOutput(
     }
     toolCall.status = commandResult.exitCode !== undefined
       ? commandResult.exitCode === 0 ? 'completed' : 'error'
-      : isCodexToolOutputError(rawOutputText) ? 'error' : 'completed';
+      : isCodexToolOutputError(rawOutputText) || isCodexToolOutputError(commandResult.output) ? 'error' : 'completed';
     return;
   }
 
@@ -1081,65 +1054,35 @@ function processPersistedWebSearchCall(
   const turn = ensureTurn(ctx.turns, ctx.turnOrder, nextTurnId(ctx), ctx.currentTurnId, timestamp);
   const bubble = ensureAssistantBubble(turn, timestamp);
 
-  // Persisted web_search_call entries commonly omit call_id. Use transcript line index
-  // so live tailing and history reload reconstruct the same visible tool sequence.
-  const callId = payload.call_id || `tail-ws-${lineIndex}`;
+  // Native web_search_call entries have no call_id. Use transcript line index
+  // for stable, distinct IDs across repeated history loads.
+  const callId = `tail-ws-${lineIndex}`;
 
-  if (bubble.toolIndexesById.has(callId)) return;
-
-  const input = normalizeCodexToolInput('web_search_call', {
-    action: payload.action ?? {},
-  });
-
-  const isTerminal = payload.status === 'completed' || payload.status === 'failed'
-    || payload.status === 'error' || payload.status === 'cancelled';
+  const input = normalizeCodexWebSearchInput({ action: payload.action });
+  const isError = isCodexFailedToolStatus(payload.status);
+  const isTerminal = isError || payload.status === 'completed';
 
   const toolCall: ToolCallInfo = {
     id: callId,
     name: 'WebSearch',
     input,
-    status: isTerminal ? (payload.status === 'completed' ? 'completed' : 'error') : 'running',
-    ...(isTerminal ? { result: 'Search complete' } : {}),
+    status: isTerminal ? (isError ? 'error' : 'completed') : 'running',
+    ...(isTerminal ? { result: CODEX_WEB_SEARCH_RESULT } : {}),
   };
 
   pushToolInvocation(bubble, toolCall);
-
-  ctx.toolCallToTurn.set(callId, {
-    turnId: turn.id,
-    bubbleIndex: turn.assistantBubbles.indexOf(bubble),
-  });
 }
 
-function processPersistedMcpToolCall(
-  payload: PersistedMcpToolCallPayload,
-  timestamp: number,
-  ctx: PersistedParseContext,
-): void {
-  const callId = payload.call_id;
-  if (!callId) return;
-
-  const turn = ensureTurn(ctx.turns, ctx.turnOrder, nextTurnId(ctx), ctx.currentTurnId, timestamp);
-  const bubble = ensureAssistantBubble(turn, timestamp);
-
-  if (bubble.toolIndexesById.has(callId)) return;
-
-  const normalizedInput = normalizeCodexMcpToolInput(payload.arguments);
-  const normalizedState = normalizeCodexMcpToolState(payload.status, payload.result, payload.error);
-
-  const toolCall: ToolCallInfo = {
-    id: callId,
-    name: normalizeCodexMcpToolName(payload.server, payload.tool),
-    input: normalizedInput,
-    status: normalizedState.status,
-    ...(normalizedState.result ? { result: normalizedState.result } : {}),
-  };
-
-  pushToolInvocation(bubble, toolCall);
-
-  ctx.toolCallToTurn.set(callId, {
-    turnId: turn.id,
-    bubbleIndex: turn.activeBubbleIndex!,
-  });
+function applyQuestionReplies(text: string, ctx: PersistedParseContext): boolean {
+  const replies = parseCodexQuestionReply(text);
+  for (const reply of replies) {
+    const tool = findPersistedToolCallById(ctx, reply.callId);
+    const question: unknown = Array.isArray(tool?.input.questions) ? tool.input.questions[reply.index] : undefined;
+    if (tool?.input.replyMode === 'user-message' && question && typeof question === 'object' && 'question' in question && question.question === reply.question) {
+      tool.resolvedAnswers = { ...tool.resolvedAnswers, [getCodexQuestionAnswerKey('id' in question ? question.id : undefined, reply.index)]: reply.answer };
+    }
+  }
+  return replies.length > 0;
 }
 
 function processPersistedPayload(
@@ -1158,9 +1101,10 @@ function processPersistedPayload(
 
       if (messagePayload.role === 'user') {
         const text = extractUserMessageText(messagePayload.content);
+        const isQuestionReply = applyQuestionReplies(text, ctx);
         const visibleText = extractCodexUserVisibleText(text);
         const hasImages = hasMessageImages(messagePayload.content);
-        if (visibleText === null && !hasImages) break;
+        if (visibleText === null && !hasImages && !isQuestionReply) break;
 
         // Close any active bubble in the current turn before starting user content
         if (ctx.currentTurnId) {
@@ -1172,8 +1116,8 @@ function processPersistedPayload(
         ctx.currentTurnId = null;
         const turn = ensureTurn(ctx.turns, ctx.turnOrder, nextTurnId(ctx), null, timestamp);
         ctx.currentTurnId = turn.id;
-        if (visibleText !== null) {
-          appendUserChunk(turn, visibleText, timestamp);
+        if (isQuestionReply || visibleText !== null) {
+          appendUserChunk(turn, isQuestionReply ? text : visibleText!, timestamp);
         }
         appendUserImages(turn, messagePayload.content, timestamp);
       } else if (messagePayload.role === 'assistant') {
@@ -1214,10 +1158,6 @@ function processPersistedPayload(
       processPersistedWebSearchCall(payload as PersistedWebSearchCallPayload, timestamp, lineIndex, ctx);
       break;
 
-    case 'mcp_tool_call':
-      processPersistedMcpToolCall(payload as PersistedMcpToolCallPayload, timestamp, ctx);
-      break;
-
     case 'compaction':
       break;
 
@@ -1229,6 +1169,17 @@ function processPersistedPayload(
 // ---------------------------------------------------------------------------
 // event_msg processing
 // ---------------------------------------------------------------------------
+
+/** A blocking Stop hook continues the running turn: the reply before it and the work after it share one response. */
+function appendPersistedStopHook(fragments: unknown, timestamp: number, ctx: PersistedParseContext): void {
+  const feedback = getCodexStopHookFeedback(fragments);
+  if (feedback === null || !ctx.currentTurnId) return;
+  const turn = ctx.turns.get(ctx.currentTurnId);
+  if (!turn) return;
+  const elapsedMs = timestamp - turn.startedAt;
+  ensureAssistantBubble(turn, timestamp).contentBlocks.push({ type: 'stop_hook', content: feedback,
+    ...(turn.startedAt > 0 && elapsedMs >= 0 ? { elapsedSeconds: Math.floor(elapsedMs / 1_000) } : {}) });
+}
 
 function extractServerTurnId(payload: PersistedEventPayload): string | undefined {
   const turnId = (payload as Record<string, unknown>).turn_id;
@@ -1243,7 +1194,36 @@ function processEventMsg(
   if (!payload?.type) return;
 
   switch (payload.type) {
+    case 'item_completed': {
+      const activity = normalizeCodexSubagentActivity((payload as Record<string, unknown>).item);
+      if (activity?.kind === 'started' && !ctx.toolCallToTurn.has(activity.id)) {
+        pushPersistedNormalizedToolCall(activity.id, { name: 'spawn_agent', input: { task_name: activity.agentPath } }, timestamp, ctx);
+      }
+      const item = payload.item;
+      if (item?.type === 'HookPrompt') {
+        appendPersistedStopHook(item.fragments, timestamp, ctx);
+        break;
+      }
+      if ((item?.type === 'Extension' && item.kind === 'web.search') || item?.type === 'CommandExecution' || item?.type === 'McpToolCall') {
+        applyPersistedNativeExecItem(item, timestamp, ctx);
+        break;
+      }
+      if ((item?.type !== 'AgentMessage' && item?.type !== 'agentMessage')
+        || item.delivery !== 'async' || !item.id || !Array.isArray(item.questions)) break;
+      if (!findPersistedToolCallById(ctx, item.id)) {
+        processPersistedToolCall({ type: 'function_call', call_id: item.id, name: 'request_user_input_async', arguments: JSON.stringify({ questions: item.questions }) }, timestamp, ctx);
+      }
+      const tool = findPersistedToolCallById(ctx, item.id);
+      if (tool && tool.status === 'running') {
+        tool.status = 'completed';
+        tool.result = CODEX_ASYNC_QUESTION_RESULT;
+      }
+      break;
+    }
+
     case 'task_started': {
+      // Native items complete their calls within the same turn.
+      ctx.nativeCallCandidates.length = 0;
       const serverTurnId = extractServerTurnId(payload);
       const id = nextTurnId(ctx);
       const turn = ensureTurn(ctx.turns, ctx.turnOrder, id, null, timestamp);
@@ -1259,6 +1239,8 @@ function processEventMsg(
         if (turn) {
           turn.completedAt = timestamp;
           turn.completed = true;
+          const duration = (payload as Record<string, unknown>).duration_ms;
+          if (typeof duration === 'number') turn.durationMs = duration;
           closeAssistantBubble(turn);
           const serverTurnId = extractServerTurnId(payload);
           if (serverTurnId && !turn.serverTurnId) turn.serverTurnId = serverTurnId;
@@ -1284,11 +1266,14 @@ function processEventMsg(
 
     case 'user_message': {
       const turn = ensureTurn(ctx.turns, ctx.turnOrder, nextTurnId(ctx), ctx.currentTurnId, timestamp);
-      const msg = payload.message;
+      const msg = typeof payload.message === 'string'
+        ? unwrapRecoveryPrompt(payload.message)
+        : payload.message;
       if (typeof msg === 'string') {
+        const isQuestionReply = applyQuestionReplies(msg, ctx);
         const visibleText = extractCodexUserVisibleText(msg);
-        if (visibleText !== null) {
-          appendUserChunk(turn, visibleText, timestamp);
+        if (isQuestionReply || visibleText !== null) {
+          appendUserChunk(turn, isQuestionReply ? msg : visibleText!, timestamp);
         }
       }
       break;
@@ -1358,14 +1343,19 @@ function flushBubbleTurnMessages(
 ): { messages: ChatMessage[]; nextMsgIndex: number } {
   const messages: ChatMessage[] = [];
 
-  const visibleUserText = extractCodexUserVisibleText(turn.userChunks.join('\n'));
+  const rawUserText = turn.userChunks.join('\n');
+  const isQuestionReply = parseCodexQuestionReply(rawUserText).length > 0;
+  const visibleUserText = extractCodexUserVisibleText(rawUserText);
   const userImages = turn.userImages.length > 0 ? turn.userImages : undefined;
-  if (visibleUserText || userImages) {
-    const displayContent = visibleUserText ? extractUserDisplayContent(visibleUserText) : undefined;
+  if (visibleUserText || userImages || isQuestionReply) {
+    const sessionMessage = decodeSessionMessage(rawUserText);
+    const extractedDisplay = visibleUserText ? extractUserDisplayContent(visibleUserText) : undefined;
+    const displayContent = extractedDisplay ?? (isQuestionReply ? visibleUserText ?? '' : undefined);
     messages.push({
       id: `codex-msg-${msgIndex}`,
       role: 'user',
-      content: visibleUserText ?? '',
+      ...(sessionMessage ? { sessionMessage: { from: sessionMessage.from, sessionId: sessionMessage.sessionId } } : {}),
+      content: isQuestionReply ? rawUserText : visibleUserText ?? '',
       ...(displayContent !== undefined ? { displayContent } : {}),
       ...(userImages ? { images: userImages } : {}),
       ...(turn.serverTurnId ? { userMessageId: turn.serverTurnId } : {}),
@@ -1429,11 +1419,16 @@ function flushBubbleTurnMessages(
     const lastMsg = assistantMessages[assistantMessages.length - 1];
     lastMsg.durationSeconds = Math.round(durationMs / 1000);
   }
+  // A turn's bubbles share its native turn ID; an interrupted one has no completion.
+  for (const message of messages) if (message.role === 'assistant') message.turnId = turn.id;
+  if (turn.assistantBubbles.some(bubble => bubble.interrupted)) settleInterruptedTurn(assistantMessages);
 
-  if (turn.serverTurnId && turn.completed && assistantMessages.length > 0) {
+  if (turn.completed && assistantMessages.length > 0) {
     const lastNonInterrupt = [...assistantMessages].reverse().find(m => !m.isInterrupt);
     if (lastNonInterrupt) {
-      lastNonInterrupt.assistantMessageId = turn.serverTurnId;
+      lastNonInterrupt.completedAt = turn.completedAt || undefined;
+      lastNonInterrupt.turnStats = createTurnStats(turn.outputTokens, turn.durationMs);
+      if (turn.serverTurnId) lastNonInterrupt.assistantMessageId = turn.serverTurnId;
     }
   }
 
@@ -1447,7 +1442,8 @@ function flushBubbleTurnMessages(
 const SAFE_SESSION_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 function getPathModuleForSessionPath(sessionPath: string): typeof path.posix {
-  return sessionPath.includes('\\') || /^[A-Za-z]:/.test(sessionPath)
+  return (!path.posix.isAbsolute(sessionPath) || sessionPath.startsWith('//'))
+    && (sessionPath.includes('\\') || /^[A-Za-z]:/.test(sessionPath))
     ? path.win32
     : path.posix;
 }
@@ -1474,60 +1470,6 @@ export function deriveCodexSessionsRootFromSessionPath(
   return null;
 }
 
-export function deriveCodexMemoriesDirFromSessionsRoot(
-  sessionsDir: string | null | undefined,
-): string | null {
-  if (!sessionsDir) {
-    return null;
-  }
-
-  const pathModule = getPathModuleForSessionPath(sessionsDir);
-  return pathModule.join(pathModule.dirname(sessionsDir), 'memories');
-}
-
-export function findCodexSessionFile(
-  threadId: string,
-  root: string = path.join(os.homedir(), '.codex', 'sessions'),
-): string | null {
-  if (!threadId || !SAFE_SESSION_ID_PATTERN.test(threadId) || !fs.existsSync(root)) {
-    return null;
-  }
-
-  const directPath = path.join(root, `${threadId}.jsonl`);
-  if (fs.existsSync(directPath)) {
-    return directPath;
-  }
-
-  const stack = [root];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (!current) {
-      continue;
-    }
-
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(current, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    for (const entry of entries) {
-      const fullPath = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        stack.push(fullPath);
-        continue;
-      }
-
-      if (entry.isFile() && entry.name.endsWith(`-${threadId}.jsonl`)) {
-        return fullPath;
-      }
-    }
-  }
-
-  return null;
-}
-
 export async function findCodexSessionFileAsync(
   threadId: string,
   root: string = path.join(os.homedir(), '.codex', 'sessions'),
@@ -1538,6 +1480,8 @@ export async function findCodexSessionFileAsync(
     return null;
   }
 
+  // Codex compresses older rollouts in place.
+  const rolloutNames = [`-${threadId}.jsonl`, `-${threadId}.jsonl.zst`];
   const deadline = Date.now() + Math.max(0, timeoutMs);
   const pathExists = dependencies.pathExists ?? defaultPathExists;
   const readDirectory = dependencies.readDirectory
@@ -1562,8 +1506,8 @@ export async function findCodexSessionFileAsync(
     let entries: fs.Dirent[];
     try {
       entries = await runBeforeDeadline(() => readDirectory(current), deadline);
-    } catch {
-      if (Date.now() >= deadline) {
+    } catch (error) {
+      if (error instanceof CodexHistoryDeadlineError) {
         return null;
       }
       continue;
@@ -1572,7 +1516,7 @@ export async function findCodexSessionFileAsync(
       const fullPath = path.join(current, entry.name);
       if (entry.isDirectory()) {
         stack.push(fullPath);
-      } else if (entry.isFile() && entry.name.endsWith(`-${threadId}.jsonl`)) {
+      } else if (entry.isFile() && rolloutNames.some(name => entry.name.endsWith(name))) {
         return fullPath;
       }
     }
@@ -1585,18 +1529,30 @@ export interface CodexSessionFileLookupDependencies {
   readDirectory?: (value: string) => Promise<fs.Dirent[]>;
 }
 
-async function runBeforeDeadline<T>(
+/**
+ * The bounded lookup's deadline passed. Callers branch on this error rather than the clock, because
+ * the deadline timer can fire slightly before `Date.now()` reaches the deadline.
+ */
+export class CodexHistoryDeadlineError extends Error {
+  constructor() {
+    super('Codex history lookup deadline exceeded.');
+    this.name = 'CodexHistoryDeadlineError';
+  }
+}
+
+/** Rejects once the deadline passes, so a stalled filesystem cannot hold a bounded lookup open. */
+export async function runBeforeDeadline<T>(
   operation: () => Promise<T>,
   deadline: number,
 ): Promise<T> {
   const remainingMs = deadline - Date.now();
   if (remainingMs <= 0) {
-    throw new Error('Codex history lookup deadline exceeded.');
+    throw new CodexHistoryDeadlineError();
   }
 
   return new Promise<T>((resolve, reject) => {
     const timer = window.setTimeout(() => {
-      reject(new Error('Codex history lookup deadline exceeded.'));
+      reject(new CodexHistoryDeadlineError());
     }, remainingMs);
     operation().then(
       (value) => {
@@ -1605,7 +1561,8 @@ async function runBeforeDeadline<T>(
       },
       (error) => {
         window.clearTimeout(timer);
-        reject(error instanceof Error ? error : new Error(String(error)));
+        // Keep error objects intact; callers branch on codes such as ENOENT.
+        reject(typeof error === 'object' && error !== null ? error as Error : new Error(String(error)));
       },
     );
   });
@@ -1620,31 +1577,29 @@ async function defaultPathExists(value: string): Promise<boolean> {
   }
 }
 
-export function parseCodexSessionFile(filePath: string): ChatMessage[] {
-  let content: string;
+/**
+ * Streams a native transcript into records without materializing the whole file as one string.
+ * Returns null when the file is missing; every other read failure rejects so callers never mistake
+ * an unreadable transcript for an empty one. Malformed lines are skipped.
+ */
+export async function readCodexSessionRecords(filePath: string): Promise<CodexSessionRecord[] | null> {
+  const records: CodexSessionRecord[] = [];
   try {
-    content = fs.readFileSync(filePath, 'utf-8');
-  } catch {
-    return [];
+    await forEachJSONLLine(filePath, (line) => {
+      const record = parseSessionRecord(line);
+      if (record) records.push(record);
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return null;
+    throw error;
   }
-
-  return parseCodexSessionContent(content);
+  return records;
 }
 
-export async function parseCodexSessionFileAsync(
-  filePath: string,
-  timeoutMs = 10_000,
-): Promise<ChatMessage[]> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const content = await fsp.readFile(filePath, { encoding: 'utf-8', signal: controller.signal });
-    return parseCodexSessionContent(content);
-  } catch {
-    return [];
-  } finally {
-    window.clearTimeout(timer);
-  }
+/** Missing transcripts have no history; other read failures reject. */
+export async function parseCodexSessionFileAsync(filePath: string): Promise<ChatMessage[]> {
+  const records = await readCodexSessionRecords(filePath);
+  return records ? parseModernSessionTurns(records).flatMap(turn => turn.messages) : [];
 }
 
 export interface CodexParsedTurn {
@@ -1652,141 +1607,134 @@ export interface CodexParsedTurn {
   messages: ChatMessage[];
 }
 
-export function parseCodexSessionContent(content: string): ChatMessage[] {
-  const turns = parseCodexSessionTurns(content);
-  return turns.flatMap(t => t.messages);
-}
+/** Shared checkpoint rules for in-memory and streaming model recovery. */
+const MODEL_RECOVERY_CHUNK_BYTES = 64 * 1024;
 
-export function parseCodexSessionModel(
-  content: string,
-  resumeAtTurnId?: string,
-): string | null {
-  let model: string | null = null;
-  for (const line of content.split(/\r?\n/)) {
-    if (!line.trim()) continue;
+class SessionModelReader {
+  model: string | null = null;
+  reached = false;
+  constructor(private readonly checkpoint?: string) {}
+
+  accept(line: string): void {
     try {
-      const record = JSON.parse(line) as {
-        type?: unknown;
-        payload?: { model?: unknown; turn_id?: unknown };
-      };
-      if (record.type !== 'turn_context') continue;
-      const candidate = typeof record.payload?.model === 'string'
-        ? record.payload.model.trim()
-        : '';
-      if (candidate) model = candidate;
-      if (
-        resumeAtTurnId
-        && record.payload?.turn_id === resumeAtTurnId
-      ) {
-        return model;
-      }
-    } catch {
-      // Ignore malformed provider-native transcript records.
-    }
+      const record = JSON.parse(line) as { type?: unknown; payload?: { model?: unknown; turn_id?: unknown } } | null;
+      if (record?.type !== 'turn_context') return;
+      const candidate = typeof record.payload?.model === 'string' ? record.payload.model.trim() : '';
+      if (candidate) this.model = candidate;
+      if (this.checkpoint && record.payload?.turn_id === this.checkpoint) this.reached = true;
+    } catch { /* Ignore malformed provider-native transcript records. */ }
   }
-  return resumeAtTurnId ? null : model;
+
+  result(): string | null { return this.checkpoint && !this.reached ? null : this.model; }
 }
 
-export function parseCodexSessionTurns(content: string): CodexParsedTurn[] {
-  const records = content
-    .split('\n')
-    .filter(line => line.trim())
+/** Stream model metadata; checkpoint recovery does not read the remainder of the file. */
+export async function readCodexSessionModel(file: string, resumeAtTurnId?: string): Promise<string | null> {
+  const reader = new SessionModelReader(resumeAtTurnId);
+  await forEachJSONLLine(file, (line) => {
+    reader.accept(line);
+    return !reader.reached;
+  }, { chunkBytes: MODEL_RECOVERY_CHUNK_BYTES });
+  return reader.result();
+}
+
+export function parseCodexSessionRecordLines(lines: readonly string[]): CodexSessionRecord[] {
+  return lines
     .map(parseSessionRecord)
-    .filter((record): record is ParsedSessionRecord => record !== null);
-
-  // Detect format: legacy uses type=event, modern uses event_msg/response_item
-  let hasLegacy = false;
-  let hasModern = false;
-  for (const record of records) {
-    if (record.type === 'event') hasLegacy = true;
-    else if (record.type === 'event_msg' || record.type === 'response_item' || record.type === 'compacted') hasModern = true;
-    if (hasLegacy && hasModern) break;
-  }
-
-  // Pure legacy sessions use the old flat accumulator (no turn-level structure)
-  if (hasLegacy && !hasModern) {
-    const messages = parseLegacySession(records);
-    return messages.length > 0 ? [{ turnId: null, messages }] : [];
-  }
-
-  // Modern or mixed sessions use the bubble model with turn-level grouping
-  return parseModernSessionTurns(records);
+    .filter((record): record is CodexSessionRecord => record !== null);
 }
 
-// ---------------------------------------------------------------------------
-// Legacy (event wrapper) parser — preserved for backward compat
-// ---------------------------------------------------------------------------
-
-function parseLegacySession(records: ParsedSessionRecord[]): ChatMessage[] {
-  const messages: ChatMessage[] = [];
-  let turn = newTurn();
-  let msgIndex = 0;
-
-  for (const parsed of records) {
-    if (parsed.type === 'event' && parsed.event) {
-      const event = parsed.event;
-
-      switch (event.type) {
-        case 'turn.started':
-          if (turn.assistantText || turn.thinkingText || turn.toolCalls.length > 0) {
-            msgIndex = flushTurn(turn, messages, msgIndex);
-          }
-          turn = newTurn();
-          break;
-
-        case 'item.started':
-        case 'item.updated':
-        case 'item.completed':
-          if (event.item) {
-            processLegacyItem(event.type, event.item, turn);
-          }
-          break;
-
-        case 'turn.completed':
-          msgIndex = flushTurn(turn, messages, msgIndex);
-          turn = newTurn();
-          break;
-
-        case 'turn.failed':
-          turn.interrupted = true;
-          msgIndex = flushTurn(turn, messages, msgIndex);
-          turn = newTurn();
-          break;
-
-        default:
-          break;
-      }
-    }
+export function parseCodexSessionTurns(content: string | CodexSessionRecord[], throughTurnId?: string): CodexParsedTurn[] {
+  const records = typeof content === 'string' ? parseCodexSessionRecordLines(content.split('\n')) : content;
+  if (throughTurnId) {
+    let reached = false;
+    const nextTurn = records.findIndex(record => {
+      const payload = record.payload as Record<string, unknown> | undefined;
+      if (record.type !== 'event_msg' || payload?.type !== 'task_started') return false;
+      if (reached && payload.turn_id !== throughTurnId) return true;
+      if (payload.turn_id === throughTurnId) reached = true;
+      return false;
+    });
+    if (nextTurn >= 0) return parseModernSessionTurns(records.slice(0, nextTurn));
   }
-
-  flushTurn(turn, messages, msgIndex);
-  return messages;
+  return parseModernSessionTurns(records);
 }
 
 // ---------------------------------------------------------------------------
 // Modern (response_item + event_msg) parser — bubble model
 // ---------------------------------------------------------------------------
 
-function parseModernSessionTurns(records: ParsedSessionRecord[]): CodexParsedTurn[] {
+function parseModernSessionTurns(records: CodexSessionRecord[]): CodexParsedTurn[] {
   const ctx = createPersistedParseContext();
+  let threadId: string | undefined;
+  const turnOutputTokens = new Map<string, number | undefined>();
+  const rawCallIds = new Set<string>();
+  const compactedRecordsWithEvent = new Set<CodexSessionRecord>();
+  let pendingCompactionRecord: CodexSessionRecord | undefined;
+
+  // Index completed script failures before projecting their calls. Also pair
+  // older compaction records with their explicit marker without replaying context.
+  for (const record of records) {
+    const payload = record.payload;
+    if (record.type === 'response_item'
+      && (payload?.type === 'function_call' || payload?.type === 'custom_tool_call')) {
+      const call = payload as PersistedToolCallPayload;
+      if (call.call_id) rawCallIds.add(call.call_id);
+    }
+    if (record.type === 'response_item'
+      && (payload?.type === 'custom_tool_call_output' || payload?.type === 'function_call_output')) {
+      const output = payload as PersistedToolCallOutputPayload;
+      if (output.call_id && /^Script failed(?:\r?\n|$)/.test(stringifyCodexToolOutput(output.output))) {
+        ctx.failedExecCallIds.add(output.call_id);
+      }
+    }
+    if (record.type === 'compacted') {
+      pendingCompactionRecord = record;
+    } else if (record.type === 'event_msg' && payload?.type === 'context_compacted') {
+      if (pendingCompactionRecord) compactedRecordsWithEvent.add(pendingCompactionRecord);
+      pendingCompactionRecord = undefined;
+    } else if (record.type === 'response_item' || record.type === 'event_msg') {
+      // A later visible turn must not consume an earlier record-only boundary.
+      pendingCompactionRecord = undefined;
+    }
+  }
 
   for (const [lineIndex, parsed] of records.entries()) {
     const timestamp = parsed.timestamp;
 
-    // Legacy event records can appear in mixed sessions
-    if (parsed.type === 'event' && parsed.event) {
-      processLegacyEventInModernContext(parsed.event, timestamp, ctx);
+    const payload = parsed.payload as Record<string, unknown> | undefined;
+    if (parsed.type === 'session_meta') {
+      // A fork's own header precedes inherited parent metadata.
+      threadId ??= typeof payload?.id === 'string' ? payload.id : undefined;
+    }
+    if (parsed.type === 'turn_context' && typeof payload?.cwd === 'string') {
+      ctx.workingDirectory = payload.cwd;
+    }
+    if (parsed.type === 'token_usage_record' && threadId && payload?.thread_id === threadId) {
+      if (typeof payload.turn_id === 'string') {
+        const usage = payload.turn_token_usage as { output_tokens?: unknown } | undefined;
+        turnOutputTokens.set(payload.turn_id, isTokenCount(usage?.output_tokens) ? usage.output_tokens : undefined);
+      }
       continue;
     }
 
     if (parsed.type === 'event_msg') {
+      const activity = payload?.type === 'item_completed' ? normalizeCodexSubagentActivity(payload.item) : undefined;
+      if (activity?.kind === 'interacted' && !rawCallIds.has(activity.id) && !ctx.toolCallToTurn.has(activity.id)) {
+        // Keep the interaction in its parent turn even when raw calls are missing.
+        pushPersistedNormalizedToolCall(activity.id, { name: 'send_input', input: { id: activity.agentThreadId } }, timestamp, ctx);
+        processPersistedToolOutput({ type: 'function_call_output', call_id: activity.id, output: '' }, timestamp, ctx);
+      }
       processEventMsg(parsed.payload as PersistedEventPayload, timestamp, ctx);
       continue;
     }
 
     if (parsed.type === 'compacted') {
-      // Codex replacement_history is compacted provider context, not a role-complete
-      // UI transcript. The durable visible marker is event_msg:context_compacted.
+      // Newer transcripts can omit the companion context_compacted event.
+      // Restore only the boundary, never replacement_history or its summary.
+      if (!compactedRecordsWithEvent.has(parsed)) {
+        processEventMsg({ type: 'context_compacted' }, timestamp, ctx);
+      }
       continue;
     }
 
@@ -1795,7 +1743,47 @@ function parseModernSessionTurns(records: ParsedSessionRecord[]): CodexParsedTur
     }
   }
 
-  return flushBubbleTurnsGrouped(ctx.turns, ctx.turnOrder);
+  for (const turn of ctx.turns.values()) {
+    if (turn.serverTurnId) turn.outputTokens = turnOutputTokens.get(turn.serverTurnId);
+  }
+  const turns = flushBubbleTurnsGrouped(ctx.turns, ctx.turnOrder);
+  const tools = turns.flatMap(turn => turn.messages.flatMap(message => message.toolCalls ?? []));
+  const agents = new Map<string, ToolCallInfo>();
+  const pendingInteractions = new Map<string, { tool: ToolCallInfo; info: SubagentInfo }>();
+  for (const record of records) {
+    if (record.type !== 'event_msg') continue;
+    const payload = record.payload as Record<string, unknown>;
+    if (payload.type !== 'item_completed') continue;
+    const activity = normalizeCodexSubagentActivity(payload.item);
+    if (!activity) continue;
+    const interaction = tools.find(candidate => candidate.id === activity.id);
+    // Completion may arrive during a later parent turn that only messaged the child.
+    const interactionKey = JSON.stringify([activity.agentThreadId, payload.turn_id]);
+    const canonicalInteraction = activity.kind === 'interacted' && !rawCallIds.has(activity.id);
+    const startsWork = activity.kind === 'started' || (activity.kind === 'interacted'
+      && !canonicalInteraction && ['followup_task', 'resume_agent', 'send_input'].includes(interaction?.name ?? ''));
+    const previous = agents.get(activity.agentThreadId);
+    if (canonicalInteraction && interaction) {
+      // Idle messages do not start runs, and messages to a running child belong
+      // to that run. A later terminal activity confirms an idle child's follow-up.
+      if (previous?.subagent?.status !== 'running' && !pendingInteractions.has(interactionKey)) {
+        const info = applyCodexSubagentActivity(activity, buildCodexSubagentInfo(interaction), record.timestamp, true);
+        if (previous?.subagent) info.description = previous.subagent.description;
+        pendingInteractions.set(interactionKey, { tool: interaction, info });
+      }
+      continue;
+    }
+    const pending = pendingInteractions.get(interactionKey);
+    const completesPending = pending && (activity.kind === 'completed' || activity.kind === 'interrupted');
+    const tool = startsWork ? interaction : completesPending ? pending.tool : previous;
+    if (!tool) continue;
+    const initial = completesPending ? pending.info : tool.subagent ?? buildCodexSubagentInfo(tool);
+    if (startsWork && previous?.subagent) initial.description = previous.subagent.description;
+    tool.subagent = applyCodexSubagentActivity(activity, initial, record.timestamp, startsWork);
+    if (startsWork || completesPending) pendingInteractions.delete(interactionKey);
+    agents.set(activity.agentThreadId, tool);
+  }
+  return turns;
 }
 
 function flushBubbleTurnsGrouped(
@@ -1819,233 +1807,4 @@ function flushBubbleTurnsGrouped(
   }
 
   return result;
-}
-
-function findToolCallOrigin(
-  ctx: PersistedParseContext,
-  callId: string,
-): ToolCallInfo | null {
-  const origin = ctx.toolCallToTurn.get(callId);
-  if (!origin) {
-    return null;
-  }
-
-  const turn = ctx.turns.get(origin.turnId);
-  if (!turn || origin.bubbleIndex >= turn.assistantBubbles.length) {
-    return null;
-  }
-
-  return turn.assistantBubbles[origin.bubbleIndex].toolCalls.find(tool => tool.id === callId) ?? null;
-}
-
-function trackToolCallOrigin(
-  ctx: PersistedParseContext,
-  callId: string,
-  turn: CodexTurnState,
-): void {
-  ctx.toolCallToTurn.set(callId, {
-    turnId: turn.id,
-    bubbleIndex: turn.activeBubbleIndex!,
-  });
-}
-
-function ensureModernLegacyToolCall(
-  ctx: PersistedParseContext,
-  timestamp: number,
-  item: CodexItem,
-  build: () => ToolCallInfo,
-): ToolCallInfo {
-  const existing = findToolCallOrigin(ctx, item.id);
-  if (existing) {
-    return existing;
-  }
-
-  const turn = ensureTurn(ctx.turns, ctx.turnOrder, nextTurnId(ctx), ctx.currentTurnId, timestamp);
-  const bubble = ensureAssistantBubble(turn, timestamp);
-  const toolCall = build();
-  pushToolInvocation(bubble, toolCall);
-  trackToolCallOrigin(ctx, item.id, turn);
-  return toolCall;
-}
-
-function processLegacyItemInModernContext(
-  eventType: string,
-  item: CodexItem,
-  timestamp: number,
-  ctx: PersistedParseContext,
-): void {
-  switch (item.type) {
-    case 'agent_message': {
-      if ((eventType === 'item.updated' || eventType === 'item.completed') && item.text) {
-        const turn = ensureTurn(ctx.turns, ctx.turnOrder, nextTurnId(ctx), ctx.currentTurnId, timestamp);
-        const bubble = ensureAssistantBubble(turn, timestamp);
-        replaceLatestOrderedTextChunk(
-          bubble,
-          'text',
-          stripCodexMemoryCitationMarkup(item.text),
-        );
-      }
-      break;
-    }
-
-    case 'reasoning': {
-      if ((eventType === 'item.updated' || eventType === 'item.completed') && item.text) {
-        const turn = ensureTurn(ctx.turns, ctx.turnOrder, nextTurnId(ctx), ctx.currentTurnId, timestamp);
-        const bubble = ensureAssistantBubble(turn, timestamp);
-        replaceLatestOrderedTextChunk(bubble, 'thinking', item.text);
-      }
-      break;
-    }
-
-    case 'command_execution': {
-      if (eventType === 'item.started') {
-        ensureModernLegacyToolCall(ctx, timestamp, item, () => ({
-          id: item.id,
-          name: normalizeCodexToolName(item.type),
-          input: normalizeCodexToolInput(item.type, { command: item.command ?? '' }),
-          status: 'running',
-        }));
-        break;
-      }
-
-      if (eventType === 'item.completed') {
-        const toolCall = ensureModernLegacyToolCall(ctx, timestamp, item, () => ({
-          id: item.id,
-          name: normalizeCodexToolName(item.type),
-          input: normalizeCodexToolInput(item.type, { command: item.command ?? '' }),
-          status: 'running',
-        }));
-        const rawOutput = item.aggregated_output ?? '';
-        toolCall.result = normalizeCodexToolResult(toolCall.name, rawOutput);
-        toolCall.status = item.exit_code === 0 ? 'completed' : 'error';
-      }
-      break;
-    }
-
-    case 'file_change': {
-      if (eventType !== 'item.started' && eventType !== 'item.completed') {
-        break;
-      }
-
-      const changes = item.changes ?? [];
-      const toolCall = ensureModernLegacyToolCall(ctx, timestamp, item, () => ({
-        id: item.id,
-        name: normalizeCodexToolName('file_change'),
-        input: { changes },
-        status: 'running',
-      }));
-
-      if (eventType === 'item.completed') {
-        const paths = changes.map(change => `${change.kind}: ${change.path}`).join(', ');
-        toolCall.result = paths ? `Applied: ${paths}` : 'Applied';
-        toolCall.status = item.status === 'completed' ? 'completed' : 'error';
-      }
-      break;
-    }
-
-    case 'web_search': {
-      if (eventType === 'item.started') {
-        ensureModernLegacyToolCall(ctx, timestamp, item, () => ({
-          id: item.id,
-          name: normalizeCodexToolName(item.type),
-          input: normalizeCodexToolInput(item.type, { query: item.query ?? '' }),
-          status: 'running',
-        }));
-        break;
-      }
-
-      if (eventType === 'item.completed') {
-        const toolCall = ensureModernLegacyToolCall(ctx, timestamp, item, () => ({
-          id: item.id,
-          name: normalizeCodexToolName(item.type),
-          input: normalizeCodexToolInput(item.type, { query: item.query ?? '' }),
-          status: 'running',
-        }));
-        toolCall.result = 'Search complete';
-        toolCall.status = 'completed';
-      }
-      break;
-    }
-
-    case 'mcp_tool_call': {
-      if (eventType === 'item.started') {
-        ensureModernLegacyToolCall(ctx, timestamp, item, () => ({
-          id: item.id,
-          name: `mcp__${item.server ?? ''}__${item.tool ?? ''}`,
-          input: {},
-          status: 'running',
-        }));
-        break;
-      }
-
-      if (eventType === 'item.completed') {
-        const toolCall = ensureModernLegacyToolCall(ctx, timestamp, item, () => ({
-          id: item.id,
-          name: `mcp__${item.server ?? ''}__${item.tool ?? ''}`,
-          input: {},
-          status: 'running',
-        }));
-        toolCall.status = item.status === 'completed' ? 'completed' : 'error';
-        toolCall.result = item.status === 'completed' ? 'Completed' : 'Failed';
-      }
-      break;
-    }
-
-    default:
-      break;
-  }
-}
-
-function processLegacyEventInModernContext(
-  event: CodexEvent,
-  timestamp: number,
-  ctx: PersistedParseContext,
-): void {
-  switch (event.type) {
-    case 'turn.started': {
-      if (ctx.currentTurnId) {
-        const previousTurn = ctx.turns.get(ctx.currentTurnId);
-        if (previousTurn) {
-          closeAssistantBubble(previousTurn);
-        }
-      }
-      const id = nextTurnId(ctx);
-      ensureTurn(ctx.turns, ctx.turnOrder, id, null, timestamp);
-      ctx.currentTurnId = id;
-      break;
-    }
-
-    case 'turn.completed': {
-      if (ctx.currentTurnId) {
-        const turn = ctx.turns.get(ctx.currentTurnId);
-        if (turn) closeAssistantBubble(turn);
-      }
-      ctx.currentTurnId = null;
-      break;
-    }
-
-    case 'turn.failed': {
-      if (ctx.currentTurnId) {
-        const turn = ctx.turns.get(ctx.currentTurnId);
-        if (turn) {
-          const bubble = ensureAssistantBubble(turn, timestamp);
-          bubble.interrupted = true;
-          closeAssistantBubble(turn);
-        }
-      }
-      ctx.currentTurnId = null;
-      break;
-    }
-
-    case 'item.started':
-    case 'item.updated':
-    case 'item.completed':
-      if (event.item) {
-        processLegacyItemInModernContext(event.type, event.item, timestamp, ctx);
-      }
-      break;
-
-    default:
-      break;
-  }
 }

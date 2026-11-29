@@ -1,6 +1,8 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
+import { decodeSessionMessage } from '@/core/session-tools/sessionMessageEnvelope';
+
 import type { ChatMessage, ContentBlock, ToolCallInfo } from '../../../core/types';
 import { isCopilotPathWithinRoot } from '../runtime/CopilotAbsolutePath';
 import { resolveCopilotHomeDirectory } from '../runtime/CopilotRuntimeEnvironment';
@@ -16,14 +18,8 @@ export class CopilotHistoryError extends Error {
 
 export class CopilotHistoryStore {
   async load(sessionId: string, vaultPath: string): Promise<ChatMessage[]> {
-    if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
-      throw new CopilotHistoryError('Invalid Copilot session reference.');
-    }
-
-    const home = resolveCopilotHomeDirectory(vaultPath);
     try {
-      // Resolve host aliases, but do not let the vault key or session directory alias another owner.
-      const session = path.join(await fs.realpath(path.dirname(home)), path.basename(home), 'session-state', sessionId);
+      const session = await sessionDirectory(sessionId, vaultPath);
       return await projectHistory(readJournals(session, sessionId));
     } catch (error) {
       if (error instanceof CopilotHistoryError) throw error;
@@ -33,6 +29,32 @@ export class CopilotHistoryStore {
       );
     }
   }
+
+  async revision(sessionId: string, vaultPath: string): Promise<string | null> {
+    try {
+      const session = await sessionDirectory(sessionId, vaultPath);
+      const parts: string[] = [];
+      let segment: bigint | undefined;
+      do {
+        const { previous, revision } = await readJournalHeader(session, sessionId, segment);
+        parts.push(`${segment ?? 'head'}:${revision}`);
+        segment = previous;
+      } while (segment !== undefined);
+      return parts.join('/');
+    } catch {
+      // An unreadable chain is not evidence that the binding or its history is gone.
+      return null;
+    }
+  }
+}
+
+async function sessionDirectory(sessionId: string, vaultPath: string): Promise<string> {
+  if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+    throw new CopilotHistoryError('Invalid Copilot session reference.');
+  }
+  const home = resolveCopilotHomeDirectory(vaultPath);
+  // Resolve host aliases, but do not let the vault key or session directory alias another owner.
+  return path.join(await fs.realpath(path.dirname(home)), path.basename(home), 'session-state', sessionId);
 }
 
 async function journalPath(session: string, segment?: bigint): Promise<string> {
@@ -51,7 +73,7 @@ async function* readJournals(session: string, sessionId: string): AsyncGenerator
   let segment = head.previous;
   while (segment !== undefined) {
     chain.push(segment);
-    segment = await readPredecessor(session, sessionId, segment);
+    segment = (await readJournalHeader(session, sessionId, segment)).previous;
   }
   for (let index = chain.length - 1; index >= 0; index--) {
     const journal = await readJournal(session, sessionId, chain[index]);
@@ -63,13 +85,16 @@ async function* readJournals(session: string, sessionId: string): AsyncGenerator
   yield head.events;
 }
 
-async function readPredecessor(session: string, sessionId: string, segment: bigint) {
+async function readJournalHeader(session: string, sessionId: string, segment?: bigint) {
   const file = await fs.open(await journalPath(session, segment));
   try {
+    const stat = await file.stat({ bigint: true });
     let lineNumber = 0;
     for await (const line of file.readLines()) {
       lineNumber++;
-      if (line.trim()) return journalPredecessor(parseEvent(line, lineNumber), sessionId, segment);
+      if (!line.trim()) continue;
+      const previous = journalPredecessor(parseEvent(line, lineNumber), sessionId, segment);
+      return { previous, revision: `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}` };
     }
     throw new CopilotHistoryError('Copilot history has no session header.');
   } finally {
@@ -199,10 +224,13 @@ async function projectHistory(journals: AsyncIterable<Iterable<HistoryEvent>>): 
         if (source.startsWith('skill-') || source.startsWith('agent-') || data.isAutopilotContinuation) break;
         flushReasoning(event);
         assistant = null;
+        const content = requireString(data, 'content');
+        const sender = decodeSessionMessage(content);
         messages.push({
           id: event.id,
           role: 'user',
-          content: requireString(data, 'content'),
+          content,
+          ...(sender ? { sessionMessage: { from: sender.from, sessionId: sender.sessionId } } : {}),
           timestamp: event.timestamp,
           userMessageId: typeof data.messageId === 'string' ? data.messageId : event.id,
         });

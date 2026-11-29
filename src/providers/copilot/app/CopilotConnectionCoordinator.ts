@@ -1,14 +1,13 @@
 import type { ProviderHost } from '@/core/providers/ProviderHost';
 import { ProviderSettingsCoordinator } from '@/core/providers/ProviderSettingsCoordinator';
-import { getVaultPath } from '@/utils/path';
 
 import { computeCopilotEnvironmentHash } from '../env/CopilotSettingsReconciler';
 import { type CopilotDiscoveredModel, encodeCopilotModelId } from '../models';
 import { CopilotModelDiscoveryService } from '../runtime/CopilotModelDiscoveryService';
 import { CopilotClientFactory, type CopilotClientIdentity } from '../sdk/CopilotClientFactory';
 import { copilotConfigurationError, describeError } from '../sdk/CopilotRuntimeError';
-import type { CopilotSdkRuntime } from '../sdk/CopilotSdkPort';
-import { getCopilotProviderSettings, updateCopilotProviderSettings } from '../settings';
+import type { CopilotSDKRuntime } from '../sdk/CopilotSDKPort';
+import { getCopilotProviderSettings, getEnabledCopilotModels, updateCopilotProviderSettings } from '../settings';
 
 export type CopilotConnectionState =
   | { readonly phase: 'idle' }
@@ -30,7 +29,7 @@ export interface CopilotConnectionOptions {
       onAuthorizationUrl?: (url: string) => void,
     ): Promise<void>;
   };
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 export class CopilotConnectionCoordinator {
@@ -40,7 +39,7 @@ export class CopilotConnectionCoordinator {
   private current: CopilotConnectionState = { phase: 'idle' };
   private controller: AbortController | null = null;
   private flight: Promise<void> | null = null;
-  private selectionEnvironment: string | null = null;
+  private selectionEnvironment: { fingerprint: string; generation: number } | null = null;
   private cancellationRevision = 0;
   private disposed = false;
 
@@ -49,8 +48,9 @@ export class CopilotConnectionCoordinator {
     private readonly options: CopilotConnectionOptions,
   ) {
     const runtimeOptions = options.runtime ? { runtime: options.runtime } : {};
-    this.factory = new CopilotClientFactory(host, runtimeOptions);
-    this.discovery = new CopilotModelDiscoveryService(host, runtimeOptions);
+    const scoped = host.getRuntimeHost('copilot');
+    this.factory = new CopilotClientFactory(scoped, runtimeOptions);
+    this.discovery = new CopilotModelDiscoveryService(scoped, runtimeOptions);
   }
 
   get state(): CopilotConnectionState {
@@ -75,8 +75,11 @@ export class CopilotConnectionCoordinator {
     return this.run(async signal => {
       this.selectionEnvironment = null;
       this.publish({ phase: 'checking' });
-      const environment = computeCopilotEnvironmentHash(this.host.settings);
-      const workingDirectory = getVaultPath(this.host.app);
+      const environment = {
+        fingerprint: computeCopilotEnvironmentHash(this.host.settings),
+        generation: this.host.executionLifecycleRegistry.getProviderGeneration('copilot'),
+      };
+      const workingDirectory = this.host.workingDirectory;
       if (!workingDirectory) {
         throw copilotConfigurationError('Open a local vault before connecting Copilot.');
       }
@@ -111,61 +114,50 @@ export class CopilotConnectionCoordinator {
         throw new Error('This account offers no Copilot models. Check your subscription and organization policy.');
       }
       this.selectionEnvironment = environment;
-      this.publish({
+      return {
         models,
         phase: 'choose-model',
         recommendedModel: recommended.rawId,
-      });
+      };
     });
   }
 
   async confirmModel(rawId: string): Promise<boolean> {
-    const selection = this.current;
+    const models = this.current.phase === 'choose-model' ? this.current.models : [];
     const environment = this.selectionEnvironment;
+    // Order the user's gesture before any asynchronous work can admit another model choice.
+    const commitSelection = !this.flight && models.some(model => model.rawId === rawId)
+      ? this.host.beginFutureChatModelSelection({ providerId: 'copilot', model: encodeCopilotModelId(rawId) })
+      : null;
     let committed = false;
     await this.run(async signal => {
-      if (
-        selection.phase !== 'choose-model'
-        || !selection.models.some(model => model.rawId === rawId)
-        || environment === null
-      ) {
+      if (!commitSelection || environment === null) {
         throw copilotConfigurationError('Choose one of the discovered Copilot models.');
       }
-      const intent = this.host.chatModelSelection.beginIntent();
       this.publish({ phase: 'saving' });
       await this.host.mutateSettings(settings => {
         signal.throwIfAborted();
         this.assertEnvironment(environment);
         const current = getCopilotProviderSettings(settings);
         updateCopilotProviderSettings(settings, {
-          discoveredModels: [...selection.models],
-          environmentHash: environment,
+          discoveredModels: [...models],
+          environmentHash: environment.fingerprint,
           visibleModels: [rawId, ...current.visibleModels.filter(id => id !== rawId)],
         });
         ProviderSettingsCoordinator.applyProviderEnablement(settings, 'copilot', true);
-        const snapshot = ProviderSettingsCoordinator.getProviderSettingsSnapshot(settings, 'copilot');
-        ProviderSettingsCoordinator.applyModelSelection(snapshot, 'copilot', encodeCopilotModelId(rawId));
-        ProviderSettingsCoordinator.commitProviderSettingsSnapshot(settings, 'copilot', snapshot);
       });
       committed = true;
       this.host.notifyProviderChatOptionsChanged('copilot');
-      const selected = await this.host.chatModelSelection.commitIntent(
-        intent,
-        { model: encodeCopilotModelId(rawId), providerId: 'copilot' },
-        () => {
-          const settings = getCopilotProviderSettings(this.host.settings);
-          return !this.disposed
-            && computeCopilotEnvironmentHash(this.host.settings) === environment
-            && settings.enabled
-            && settings.visibleModels.includes(rawId);
-        },
-      );
+      const selected = await commitSelection(() => {
+        const settings = getCopilotProviderSettings(this.host.settings);
+        return !signal.aborted && !this.disposed
+          && this.isCurrentEnvironment(environment) && settings.enabled
+          && getEnabledCopilotModels(settings).some(model => model.rawId === rawId);
+      });
       if (!selected) {
         throw new Error('Copilot was enabled, but the chat model changed while saving. Choose your model again.');
       }
-      if (!signal.aborted) {
-        this.publish({ model: rawId, phase: 'connected' });
-      }
+      return { model: rawId, phase: 'connected' };
     });
     return committed;
   }
@@ -186,7 +178,7 @@ export class CopilotConnectionCoordinator {
     this.listeners.clear();
   }
 
-  private run(operation: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  private run(operation: (signal: AbortSignal) => Promise<CopilotConnectionState>): Promise<void> {
     if (this.disposed) {
       return Promise.reject(new Error('Copilot connection is disposed.'));
     }
@@ -195,21 +187,28 @@ export class CopilotConnectionCoordinator {
     }
     const controller = new AbortController();
     this.controller = controller;
-    this.flight = operation(controller.signal)
-      .catch(error => {
-        if (!controller.signal.aborted) {
-          this.publish({ message: describeError(error), phase: 'error' });
-        }
+    this.flight = Promise.resolve()
+      .then(() => {
+        controller.signal.throwIfAborted();
+        return operation(controller.signal);
       })
-      .finally(() => {
+      .catch((error): CopilotConnectionState => ({ message: describeError(error), phase: 'error' }))
+      .then(state => {
+        // A subscriber may immediately confirm or retry when it sees the terminal state.
         this.controller = null;
         this.flight = null;
+        if (!controller.signal.aborted) this.publish(state);
       });
     return this.flight;
   }
 
-  private assertEnvironment(expected: string): void {
-    if (computeCopilotEnvironmentHash(this.host.settings) !== expected) {
+  private isCurrentEnvironment(expected: { fingerprint: string; generation: number }): boolean {
+    return computeCopilotEnvironmentHash(this.host.settings) === expected.fingerprint
+      && this.host.executionLifecycleRegistry.getProviderGeneration('copilot') === expected.generation;
+  }
+
+  private assertEnvironment(expected: { fingerprint: string; generation: number }): void {
+    if (!this.isCurrentEnvironment(expected)) {
       throw new Error('Copilot settings changed during connection. Select Connect Copilot to try again.');
     }
   }

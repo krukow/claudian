@@ -1,13 +1,9 @@
-import { setIcon } from 'obsidian';
-
-export interface CopyableCodeFenceOptions {
-  readonly copiedLabel?: string;
-  readonly copyLabel: string;
-}
+import { t } from '@/i18n/i18n';
 
 const COPY_FEEDBACK_DURATION_MS = 1_500;
 
-function bindCopyFeedback(
+/** Copies `text()` on click and shows copied feedback until the shared timeout elapses. */
+export function bindCopyFeedback(
   target: HTMLElement,
   text: () => string,
   renderCopied: () => void,
@@ -15,8 +11,9 @@ function bindCopyFeedback(
 ): void {
   let feedbackTimeout: number | null = null;
   target.addEventListener('click', () => {
-    if (!navigator.clipboard?.writeText) return;
-    void navigator.clipboard.writeText(text()).then(() => {
+    const clipboard = (target.ownerDocument?.defaultView ?? window).navigator.clipboard;
+    if (!clipboard?.writeText) return;
+    void clipboard.writeText(text()).then(() => {
       if (feedbackTimeout !== null) {
         window.clearTimeout(feedbackTimeout);
       }
@@ -27,42 +24,6 @@ function bindCopyFeedback(
       }, COPY_FEEDBACK_DURATION_MS);
     }).catch(() => undefined);
   });
-}
-
-/** Builds the same plain code-fence surface used by rendered chat messages. */
-export function renderCopyableCodeFence(
-  container: HTMLElement,
-  text: string,
-  options: CopyableCodeFenceOptions,
-): HTMLElement {
-  const wrapper = container.createDiv({ cls: 'claudian-code-wrapper' });
-  const pre = wrapper.createEl('pre');
-  pre.createEl('code', { text });
-
-  const copyButton = wrapper.createEl('button', {
-    attr: { type: 'button' },
-    cls: 'copy-code-button',
-  });
-  copyButton.setAttribute('aria-label', options.copyLabel);
-  copyButton.title = options.copyLabel;
-
-  const renderIdle = (): void => {
-    copyButton.empty();
-    setIcon(copyButton, 'copy');
-    copyButton.classList.remove('copied');
-  };
-  renderIdle();
-  bindCopyFeedback(
-    copyButton,
-    () => text,
-    () => {
-      copyButton.empty();
-      copyButton.setText(options.copiedLabel ?? 'Copied!');
-      copyButton.classList.add('copied');
-    },
-    renderIdle,
-  );
-  return wrapper;
 }
 
 /** Adopts an Obsidian-rendered `pre` and preserves its native copy button. */
@@ -76,19 +37,33 @@ export function enhanceRenderedCodeFence(pre: HTMLPreElement): HTMLElement {
   wrapper.appendChild(pre);
 
   const code = pre.querySelector<HTMLElement>('code[class*="language-"]');
-  const language = code?.className.match(/language-(\w+)/)?.[1];
+  const language = Array.from(code?.classList ?? [])
+    .find(token => token.startsWith('language-') && token.length > 'language-'.length)
+    ?.slice('language-'.length);
   if (code && language) {
     wrapper.classList.add('has-language');
-    const label = createSpan({
+    const copyLabel = t('chat.codeBlock.copyAriaLabel', { language });
+    const copied = t('chat.codeBlock.copied');
+    // The accessible name keeps the visible language (label-in-name); the status announces feedback.
+    const label = wrapper.createEl('button', {
       cls: 'claudian-code-lang-label',
       text: language,
+      attr: { type: 'button', 'aria-label': copyLabel },
     });
-    wrapper.appendChild(label);
+    const status = wrapper.createSpan({ cls: 'claudian-code-copy-status', attr: { role: 'status' } });
     bindCopyFeedback(
       label,
       () => code.textContent ?? '',
-      () => label.setText('Copied!'),
-      () => label.setText(language),
+      () => {
+        label.setText(copied);
+        label.setAttribute('aria-label', copied);
+        status.setText(copied);
+      },
+      () => {
+        label.setText(language);
+        label.setAttribute('aria-label', copyLabel);
+        status.setText('');
+      },
     );
   }
 

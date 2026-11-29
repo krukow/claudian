@@ -1,120 +1,77 @@
 import type { TFile } from 'obsidian';
 
-import type { AgentMentionProvider } from '@/core/providers/types';
-import { buildExternalContextDisplayEntries } from '@/utils/externalContext';
-import { externalContextScanner } from '@/utils/externalContextScanner';
-
 import { formatVaultFileMention } from '../mention/formatMention';
 import type { FolderMentionItem } from '../mention/types';
 import type {
-  ComposerDropdownFolderItem,
-  ComposerDropdownItem,
   ComposerDropdownSource,
   ComposerDropdownValueItem,
   ComposerSelectionAction,
   ComposerTriggerMatch,
 } from './types';
 
-type MentionValue =
-  | { readonly kind: 'agent'; readonly agentId: string }
-  | { readonly kind: 'context-file'; readonly absolutePath: string }
-  | { readonly kind: 'vault-file'; readonly path: string };
-
 export interface MentionSourceCallbacks {
   readonly getCachedVaultFiles: () => readonly TFile[];
-  readonly getCachedVaultFolders: () => readonly Pick<FolderMentionItem, 'name' | 'path'>[];
-  readonly getExternalContexts: () => readonly string[];
-  readonly normalizePathForVault: (path: string | undefined | null) => string | null;
-  readonly onAgentMentionSelect?: (agentId: string) => void;
-  readonly onAttachFile: (path: string) => void;
+  readonly getCachedVaultFolders: () => readonly FolderMentionItem[];
 }
 
 export interface MentionSourceOptions {
-  readonly getExtensionFolders?: (
-    signal: AbortSignal,
-  ) => Promise<readonly ComposerDropdownFolderItem[]> | readonly ComposerDropdownFolderItem[];
+  readonly getSessionItems?: () => readonly SessionMentionItem[];
+  readonly formatVaultFileMention?: (path: string) => string;
+}
+
+type SessionMentionItem = ComposerDropdownValueItem & { readonly mtime: number };
+
+/** Case-insensitive containment shared by the open-trigger check and result filtering. */
+function containsQuery(query: string, ...fields: readonly string[]): boolean {
+  return fields.some(field => field.toLocaleLowerCase().includes(query));
+}
+
+function normalizeFolderPath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/\/+$/, '');
 }
 
 export class MentionSource implements ComposerDropdownSource {
   readonly id = 'mentions';
-  readonly inputLoadPolicy = 'debounced';
 
-  private agentLoadPromise: Promise<void> | null = null;
-  private agentService: AgentMentionProvider | null = null;
-  private destroyed = false;
   private readonly listeners = new Set<() => void>();
-  private readonly loadedAgentServices = new WeakSet<object>();
+  /** Last spaced query that matched no name; kept only while each match extends it. */
+  #unmatchedQuery: string | null = null;
 
   constructor(
     private readonly callbacks: MentionSourceCallbacks,
     private readonly options: MentionSourceOptions = {},
   ) {}
 
-  private extensionFoldersLoader = this.options.getExtensionFolders;
-
   destroy(): void {
-    this.destroyed = true;
-    this.agentService = null;
-    this.agentLoadPromise = null;
     this.listeners.clear();
   }
 
   load(
     match: ComposerTriggerMatch,
     signal: AbortSignal,
-  ): Promise<readonly ComposerDropdownItem[]> | readonly ComposerDropdownItem[] {
-    this.ensureAgentsLoaded();
-    const query = match.query.toLocaleLowerCase();
-    const items: ComposerDropdownItem[] = [];
-
-    if (query.startsWith('agents/')) {
-      return this.agentFolder().load(match.query.slice('agents/'.length), signal);
-    }
-
-    const contextEntries = buildExternalContextDisplayEntries([
-      ...this.callbacks.getExternalContexts(),
-    ]);
-    const matchingContext = contextEntries
-      .filter(entry => query.startsWith(`${entry.displayNameLower}/`))
-      .sort((left, right) => right.displayNameLower.length - left.displayNameLower.length)[0];
-    if (matchingContext) {
-      return this.externalContextFolder(
-        matchingContext.displayName,
-        matchingContext.contextRoot,
-      ).load(match.query.slice(matchingContext.displayName.length + 1), signal);
-    }
-
-    if (this.agentService?.searchAgents('').length && 'agents'.includes(query)) {
-      items.push(this.agentFolder());
-    }
-
-    const seenContextNames = new Set<string>();
-    for (const entry of contextEntries) {
-      if (seenContextNames.has(entry.displayName)) continue;
-      if (!entry.displayNameLower.includes(query)) continue;
-      seenContextNames.add(entry.displayName);
-      items.push(this.externalContextFolder(entry.displayName, entry.contextRoot));
-    }
-
-    const extensionFolders = this.extensionFoldersLoader?.(signal);
-    if (extensionFolders instanceof Promise) {
-      return extensionFolders
-        .then(folders => this.finishRootItems(items, folders, query, signal))
-        .catch(error => {
-          if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
-            throw error;
-          }
-          return this.finishRootItems(items, [], query, signal);
-        });
-    }
-    return this.finishRootItems(items, extensionFolders ?? [], query, signal);
+  ): readonly ComposerDropdownValueItem[] {
+    if (signal.aborted) throw new DOMException('Mention lookup was cancelled.', 'AbortError');
+    return this.#vaultItems(match.query.toLocaleLowerCase(), this.options.getSessionItems?.() ?? []);
   }
 
   match(input: string, cursor: number): ComposerTriggerMatch | null {
+    const unmatchedQuery = this.#unmatchedQuery;
+    this.#unmatchedQuery = null;
     const before = input.slice(0, cursor);
     const index = before.lastIndexOf('@');
     if (index < 0 || (index > 0 && !/\s/.test(before[index - 1]))) return null;
     const query = before.slice(index + 1);
+    // A completed `@[label](target)` mention token is not an open trigger.
+    if (/^\[(?:\\[\\\]]|[^\]\\\r\n])*\]\([^\s)]+\)/.test(query)) return null;
+    // Once a spaced query matches no name, further typing cannot match again; close for the rest of the line.
+    if (/\s/.test(query)) {
+      const lowerQuery = query.toLocaleLowerCase();
+      // Substring search is monotonic, so extending a rejected query skips the vault scan.
+      if ((unmatchedQuery !== null && lowerQuery.startsWith(unmatchedQuery)) || !this.#hasAnyMatch(lowerQuery)) {
+        this.#unmatchedQuery = lowerQuery;
+        return null;
+      }
+    }
     return {
       atInputStart: index === 0,
       end: cursor,
@@ -124,50 +81,18 @@ export class MentionSource implements ComposerDropdownSource {
     };
   }
 
-  preScanExternalContexts(): void {
-    const paths = this.callbacks.getExternalContexts();
-    if (paths.length === 0) return;
-    window.setTimeout(() => {
-      try {
-        externalContextScanner.scanPaths([...paths]);
-      } catch {
-        // Best-effort warmup only.
-      }
-    }, 0);
-  }
-
   select(
     item: ComposerDropdownValueItem,
     _match: ComposerTriggerMatch,
   ): ComposerSelectionAction {
-    const value = item.value as MentionValue | undefined;
     return {
       kind: 'replace',
       text: item.replacement,
-      onApplied: () => {
-        if (!value) return;
-        if (value.kind === 'agent') this.callbacks.onAgentMentionSelect?.(value.agentId);
-        if (value.kind === 'context-file') this.callbacks.onAttachFile(value.absolutePath);
-        if (value.kind === 'vault-file') this.callbacks.onAttachFile(value.path);
-      },
     };
   }
 
-  setAgentService(service: AgentMentionProvider | null): void {
-    if (this.agentService === service) return;
-    this.agentService = service;
-    this.agentLoadPromise = null;
-    this.notify();
-  }
-
-  setExtensionFoldersLoader(
-    loader: MentionSourceOptions['getExtensionFolders'],
-  ): void {
-    this.extensionFoldersLoader = loader;
-    this.notify();
-  }
-
   invalidate(): void {
+    this.#unmatchedQuery = null;
     this.notify();
   }
 
@@ -176,177 +101,117 @@ export class MentionSource implements ComposerDropdownSource {
     return () => this.listeners.delete(listener);
   }
 
-  private agentFolder(): ComposerDropdownFolderItem {
-    return {
-      className: 'is-agent-folder',
-      icon: 'bot',
-      id: 'agents',
-      inputPrefix: 'Agents/',
-      kind: 'folder',
-      label: 'Agents',
-      load: query => (this.agentService?.searchAgents(query) ?? []).map(agent => ({
-        className: 'is-agent',
-        detail: agent.description,
-        icon: 'bot',
-        id: `agent:${agent.id}`,
-        kind: 'value',
-        label: `@${agent.id}`,
-        replacement: `@${agent.id} (agent) `,
-        value: { agentId: agent.id, kind: 'agent' } satisfies MentionValue,
-      })),
-    };
+  #hasAnyMatch(query: string): boolean {
+    return this.callbacks.getCachedVaultFolders().some(folder => {
+      const path = normalizeFolderPath(folder.path);
+      return path !== '' && containsQuery(query, folder.name, path);
+    })
+      || this.callbacks.getCachedVaultFiles().some(file => containsQuery(query, file.name, file.path))
+      || (this.options.getSessionItems?.() ?? []).some(item => containsQuery(query, item.label));
   }
 
-  private finishRootItems(
-    items: ComposerDropdownItem[],
-    extensionFolders: readonly ComposerDropdownFolderItem[],
-    query: string,
-    signal: AbortSignal,
-  ): readonly ComposerDropdownItem[] {
-    if (signal.aborted) throw new DOMException('Mention lookup was cancelled.', 'AbortError');
-    for (const folder of extensionFolders) {
-      if (folder.label.toLocaleLowerCase().includes(query)) items.push(folder);
-    }
-    items.push(...this.vaultItems(query));
-    return items;
-  }
-
-  private ensureAgentsLoaded(): void {
-    const service = this.agentService;
-    if (
-      !service?.ensureLoaded
-      || service.isLoaded?.()
-      || this.loadedAgentServices.has(service)
-      || this.agentLoadPromise
-    ) return;
-
-    const pending = service.ensureLoaded();
-    this.agentLoadPromise = pending;
-    void pending.then(() => {
-      this.loadedAgentServices.add(service);
-      if (!this.destroyed && this.agentService === service) this.notify();
-    }).catch(() => {
-      // Cached Agent entries remain usable after a failed refresh.
-    }).finally(() => {
-      if (this.agentLoadPromise === pending) this.agentLoadPromise = null;
-    });
-  }
-
-  private externalContextFolder(
-    displayName: string,
-    contextRoot: string,
-  ): ComposerDropdownFolderItem {
-    return {
-      className: 'is-context-folder',
-      icon: 'folder',
-      id: `context:${contextRoot}`,
-      inputPrefix: `${displayName}/`,
-      kind: 'folder',
-      label: displayName,
-      load: query => externalContextScanner.scanPaths([contextRoot])
-        .filter(file => {
-          const normalized = file.relativePath.replace(/\\/g, '/');
-          return normalized.toLocaleLowerCase().includes(query.toLocaleLowerCase())
-            || file.name.toLocaleLowerCase().includes(query.toLocaleLowerCase());
-        })
-        .sort((left, right) => {
-          const normalizedQuery = query.toLocaleLowerCase();
-          const leftStarts = left.name.toLocaleLowerCase().startsWith(normalizedQuery);
-          const rightStarts = right.name.toLocaleLowerCase().startsWith(normalizedQuery);
-          if (leftStarts !== rightStarts) return leftStarts ? -1 : 1;
-          return right.mtime - left.mtime;
-        })
-        .map(file => ({
-          className: 'is-context-file',
-          icon: 'folder-open',
-          id: `context-file:${file.path}`,
-          kind: 'value',
-          label: file.relativePath.replace(/\\/g, '/'),
-          replacement: `@${displayName}/${file.relativePath.replace(/\\/g, '/')} `,
-          value: { absolutePath: file.path, kind: 'context-file' } satisfies MentionValue,
-        })),
-    };
-  }
-
-  private vaultItems(query: string): readonly ComposerDropdownValueItem[] {
+  #vaultItems(query: string, sessions: readonly SessionMentionItem[]): readonly ComposerDropdownValueItem[] {
     type Scored = {
-      readonly item: ComposerDropdownValueItem;
+      readonly path: string;
       readonly mtime: number;
       readonly name: string;
       readonly starts: boolean;
-      readonly type: 'file' | 'folder';
+      readonly type: 'file' | 'folder' | 'session';
+      readonly item?: ComposerDropdownValueItem;
     };
     const compare = (left: Scored, right: Scored): number => {
       if (left.starts !== right.starts) return left.starts ? -1 : 1;
       if (left.mtime !== right.mtime) return right.mtime - left.mtime;
-      if (left.type !== right.type) return left.type === 'file' ? -1 : 1;
+      if (left.type !== right.type) return ['file', 'folder', 'session'].indexOf(left.type) - ['file', 'folder', 'session'].indexOf(right.type);
       return left.name.localeCompare(right.name);
     };
-    const files = this.callbacks.getCachedVaultFiles();
-    const folderMtimes = new Map<string, number>();
-    for (const file of files) {
-      const parts = file.path.split('/');
-      for (let index = 1; index < parts.length; index++) {
-        const path = parts.slice(0, index).join('/');
-        folderMtimes.set(path, Math.max(folderMtimes.get(path) ?? 0, file.stat.mtime));
+    // Keep a small sorted result set instead of sorting every matching vault entry.
+    // Insert after equal entries to preserve the vault's stable tie order.
+    const retain = (items: Scored[], item: Scored, limit: number): void => {
+      if (items.length === limit && compare(item, items[limit - 1]) >= 0) return;
+      let low = 0;
+      let high = items.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (compare(item, items[middle]) < 0) high = middle;
+        else low = middle + 1;
       }
+      items.splice(low, 0, item);
+      if (items.length > limit) items.pop();
+    };
+    const matchingFolders: Scored[] = [];
+    for (const folder of this.callbacks.getCachedVaultFolders()) {
+      const path = normalizeFolderPath(folder.path);
+      if (!path) continue;
+      if (query && !containsQuery(query, folder.name, path)) continue;
+      const name = query ? folder.name.toLocaleLowerCase() : '';
+      matchingFolders.push({
+        path, name: folder.name, mtime: 0, starts: name.startsWith(query), type: 'folder',
+      });
     }
 
-    const folders: Scored[] = this.callbacks.getCachedVaultFolders()
-      .map(folder => ({
-        name: folder.name,
-        path: folder.path.replace(/\\/g, '/').replace(/\/+$/, ''),
-      }))
-      .filter(folder => folder.path.length > 0 && (
-        folder.path.toLocaleLowerCase().includes(query)
-        || folder.name.toLocaleLowerCase().includes(query)
-      ))
-      .map((folder): Scored => {
-        const normalized = this.callbacks.normalizePathForVault(folder.path) ?? folder.path;
-        return {
-          item: {
+    const directoryMtimes = new Map<string, number>();
+    const fileItems: Scored[] = [];
+    for (const file of this.callbacks.getCachedVaultFiles()) {
+      if (matchingFolders.length > 0) {
+        const separator = file.path.lastIndexOf('/');
+        if (separator >= 0) {
+          const directory = file.path.slice(0, separator);
+          directoryMtimes.set(directory, Math.max(directoryMtimes.get(directory) ?? 0, file.stat.mtime));
+        }
+      }
+      if (query && !containsQuery(query, file.name, file.path)) continue;
+      const name = query ? file.name.toLocaleLowerCase() : '';
+      retain(fileItems, {
+        path: file.path,
+        mtime: file.stat.mtime,
+        name: file.name,
+        starts: name.startsWith(query),
+        type: 'file',
+      }, 100);
+    }
+
+    // Each distinct directory contributes its newest file to all of its ancestors.
+    const folderMtimes = new Map<string, number>();
+    for (const [directory, mtime] of directoryMtimes) {
+      let path = directory;
+      while (path) {
+        folderMtimes.set(path, Math.max(folderMtimes.get(path) ?? 0, mtime));
+        const separator = path.lastIndexOf('/');
+        if (separator < 0) break;
+        path = path.slice(0, separator);
+      }
+    }
+    const folders: Scored[] = [];
+    for (const folder of matchingFolders) {
+      retain(folders, { ...folder, mtime: folderMtimes.get(folder.path) ?? 0 }, 50);
+    }
+
+    const sessionItems: Scored[] = sessions.filter(item => containsQuery(query, item.label))
+      .map(item => ({ path: item.id, name: item.label, mtime: item.mtime,
+        starts: item.label.toLocaleLowerCase().startsWith(query), type: 'session', item }));
+    return [...folders, ...fileItems, ...sessionItems]
+      .sort(compare)
+      .map((scored): ComposerDropdownValueItem => {
+        if (scored.item) return scored.item;
+        if (scored.type === 'folder') {
+          return {
             className: 'is-vault-folder',
             icon: 'folder',
-            id: `vault-folder:${folder.path}`,
+            id: `vault-folder:${scored.path}`,
             kind: 'value',
-            label: `@${folder.path}/`,
-            replacement: `@${normalized}/ `,
-          },
-          mtime: folderMtimes.get(folder.path) ?? 0,
-          name: folder.name,
-          starts: folder.name.toLocaleLowerCase().startsWith(query),
-          type: 'folder' as const,
-        };
-      })
-      .sort(compare)
-      .slice(0, 50);
-
-    const fileItems: Scored[] = files
-      .filter(file => file.path.toLocaleLowerCase().includes(query)
-        || file.name.toLocaleLowerCase().includes(query))
-      .map((file): Scored => {
-        const normalized = this.callbacks.normalizePathForVault(file.path) ?? file.path;
+            label: `@${scored.path}/`,
+            replacement: `@${scored.path}/ `,
+          };
+        }
         return {
-          item: {
-            icon: 'file-text',
-            id: `vault-file:${file.path}`,
-            kind: 'value',
-            label: file.path,
-            replacement: formatVaultFileMention(normalized),
-            value: { kind: 'vault-file', path: normalized } satisfies MentionValue,
-          },
-          mtime: file.stat.mtime,
-          name: file.name,
-          starts: file.name.toLocaleLowerCase().startsWith(query),
-          type: 'file' as const,
+          icon: 'file-text',
+          id: `vault-file:${scored.path}`,
+          kind: 'value',
+          label: scored.path,
+          replacement: (this.options.formatVaultFileMention ?? formatVaultFileMention)(scored.path),
         };
-      })
-      .sort(compare)
-      .slice(0, 100);
-
-    return [...folders, ...fileItems]
-      .sort(compare)
-      .map(scored => scored.item);
+      });
   }
 
   private notify(): void {

@@ -15,49 +15,54 @@
 
 ![Preview](assets/Preview.png)
 
-An Obsidian plugin that embeds AI coding agents (Claude Code, Codex, Grok, Opencode, Pi, and more to come) in your vault. Your vault becomes the agent's working directory — file read/write, search, bash, and multi-step workflows all work out of the box. Visit [claudian.md](https://claudian.md/) to learn more.
+An Obsidian plugin that embeds AI coding agents (Claude Code, Codex, Grok Build, Antigravity CLI, OpenCode, Pi, DeepSeek Harness, and more to come) in your vault. Your vault becomes the agent's working directory — file read/write, search, bash, and multi-step workflows all work out of the box.
+
+This fork also supports the [GitHub Copilot CLI](docs/copilot-provider.md). Copilot is off by default. Obsidian Community Plugins installs the upstream version without Copilot.
 
 ## Features & Usage
 
-Open the chat sidebar from the ribbon icon or command palette. Select text and use the hotkey for inline edit. Everything works like your familiar coding agent, Claude Code, Codex, Grok, Opencode, and Pi — talk to the agent, and it reads, writes, edits, and searches files in your vault.
+Open Claudian interface from the ribbon icon or command palette. Everything works like your familiar coding agent, Claude Code, Codex, Grok Build, Antigravity CLI, OpenCode, Pi, and DeepSeek Harness — talk to the agent, and it reads, writes, edits, searches and run commands in your vault.
 
 **Inline Edit** — Select text or start at the cursor position + hotkey to edit directly in notes with word-level diff preview.
 
+**Projects** — Group sessions that work toward a shared goal. Every member shares the project's instructions and a memory file that the agents keep current, and the agents can cooperate by finding, reading and messaging each other. See the [Projects guide](docs/projects.md).
+
+**Zen Mode** — Collapse the sidebar holding Claudian and the chat moves to a [compact composer](assets/zen-mode-collapsed.png) at the bottom of your notes, with a one-line activity preview and [the conversation one click away](assets/zen-mode-expanded.png).
+
 **Slash Commands & Skills** — Type `/` or `$` for reusable prompt templates or Skills from user- and vault-level scopes.
 
-**`@mention`** - Type `@` to mention anything you want the agent to work with, including vault files, subagents, and files in external directories.
+**@mention** — Type `@` to reference vault files, folders and other Claudian sessions.
 
-**Plan Mode** — Toggle via `Shift+Tab`. The agent explores and designs before implementing, then presents a plan for approval.
+**Cross-Session Messaging** — Providers with [session tools](docs/cross-session-messaging.md) can read, message, steer or interrupt other Claudian sessions. Copilot sessions can receive messages but do not have outbound session tools.
 
-**Instruction Mode (`/instruction`)** — Refined custom instructions added from the chat input.
+**Side Chat (`/side` or `/btw`)** — Explore a separate, temporary conversation with follow-ups and tools while keeping the main chat unchanged.
 
 **MCP Servers** — Connect external tools through each coding agent's native CLI-managed MCP configuration.
 
-**Tabs & Session Management** — Use multiple tabs in single-panel mode or a persistent session manager beside the chat in dual-pane mode.
+**Tabs & Session Management** — Use multiple tabs in [single-pane mode](assets/main-chat-single-pane.png) or a persistent session manager beside the chat in [dual-pane mode](assets/main-chat-dual-pane.png).
 
-**Stop a Response** — Select **Stop** in the running chat's composer or press **Esc**. Only that tab's response is cancelled; the conversation and queued or draft input are preserved. **Stopping...** stays disabled until cancellation settles. Rewind is not interrupted by this control.
+**Plugin API (experimental)** — Let other Obsidian plugins send prompts to sessions, stop them and read their replies. See the [Plugin API guide](docs/plugin-api.md).
 
-**Collab Mode** (Experimental) — Collaborate on shared projects with other Claudian users. [Learn more](https://claudian.md/docs/collab-mode/).
+**Collaboration** — Collab is now a standalone plugin. See [Claudian Collab](https://github.com/YishenTu/claudian-collab).
 
 ## Requirements
 
 - At least one of the following harnesses:
-  - [Claude Code CLI](https://code.claude.com/docs/en/overview)
-  - [Codex CLI](https://github.com/openai/codex)
+  - [Antigravity CLI](https://antigravity.google/product/antigravity-cli)
+  - [Claude Code](https://code.claude.com/docs/en/overview)
+  - [Codex](https://github.com/openai/codex)
+  - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
+  - [GitHub Copilot CLI](docs/copilot-provider.md#requirements) (this fork)
   - [Grok Build](https://github.com/xai-org/grok-build)
-  - [OpenCode](https://github.com/anomalyco/opencode)
+  - [OpenCode V2](https://github.com/anomalyco/opencode)
   - [Pi](https://github.com/earendil-works/pi)
-  - [GitHub Copilot CLI](https://docs.github.com/copilot) — see [Copilot provider](docs/copilot-provider.md) for the supported CLI versions, sign-in, and capabilities
-- A compatible subscription or API provider, such as [OpenRouter](https://openrouter.ai/docs/guides/guides/claude-code-integration), [Kimi](https://platform.kimi.ai/docs/guide/claude-code-kimi), [GLM](https://docs.z.ai/devpack/tool/claude), or [DeepSeek](https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code) etc.
+- A compatible subscription or API provider
 - Obsidian v1.13.0+
 - Desktop only (macOS, Linux, Windows)
-- Collab Mode requires [Git](https://git-scm.com/install/)
 
 ## Installation
 
 ### From Obsidian Community Plugins (upstream)
-
-Community Plugins installs upstream Claudian, not this fork's Copilot integration. To install this fork, use the [from-source guide](docs/copilot-provider.md#install-this-fork-from-source-on-a-new-computer).
 
 1. Open Obsidian → Settings → Community plugins → Browse
 2. Search for "Claudian" and click Install
@@ -67,7 +72,7 @@ Or install directly from the [community plugin page](https://community.obsidian.
 
 ### From source (this fork)
 
-Follow [Install this fork from source on a new computer](docs/copilot-provider.md#install-this-fork-from-source-on-a-new-computer) for [krukow/claudian](https://github.com/krukow/claudian) on `main`. Use Node.js 24.16.0 and `npm ci`, build outside the vault with auto-copy disabled, and copy only `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/realclaudian`. The Copilot CLI is a separate user-installed prerequisite.
+Follow [Install this fork from source](docs/copilot-provider.md#install-this-fork-from-source-on-a-new-computer). Build outside the vault with Node 24.16.0 and copy only `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/realclaudian/`. A Community Plugins update can replace this build with upstream.
 
 ### Development
 
@@ -81,89 +86,46 @@ npm run build
 
 ## Privacy & Data Use
 
-- **Model requests**: The selected provider receives your prompt and relevant context, such as note excerpts, supported attachments, and tool results. Requests go to Anthropic (Claude), OpenAI (Codex), xAI (Grok), GitHub (Copilot), or the service configured for OpenCode or Pi. Some providers let you change the destination.
-- **Plugin telemetry**: Claudian does not send analytics of its own. Editor selection polling stays on your device. Provider CLIs and MCP servers you connect can make network requests under their own policies.
-- **Collab LAN traffic**: When you explicitly Host or synchronize a Collab Project, Project Git data and authenticated coordination metadata travel directly between invited teammates' devices on the local network. Collab Mode itself does not send Project data to a Claudian cloud service or any third party.
+- **Sent to API**: Your input, attached files, images, and tool call outputs. Depending on the selected provider, data is sent to Anthropic (Claude), OpenAI (Codex), xAI (Grok), Google (Antigravity), or the providers configured in OpenCode, Pi, or DeepSeek Harness. The destination can be configured through provider settings and environment variables.
+- **No telemetry or unsolicited background activity**: Claudian does not run telemetry beacons. UI polling timers read local Obsidian/editor selection state only. Network activity is limited to explicit provider runtime work, configured MCP endpoints, a 127.0.0.1-only listener that OpenCode, DeepSeek and Grok sessions use for Claudian's session tools, provider SDK/CLI calls needed to answer your requests, and their configured services.
 
-### GitHub Copilot
-
-**Claudian turns off cloud transcript sync, not model requests.** These settings apply to Copilot sessions opened by Claudian, not to your standalone CLI or other providers.
-
-- **Local history:** The CLI stores the transcript outside your vault in a directory specific to that vault. Claudian reads it when you reopen a chat. Claudian also saves conversation metadata and can save prompt text in `.claudian/sessions/` inside the vault; your vault sync and backup settings apply to those files.
-- **GitHub session history:** Every time Claudian creates or resumes a session, it waits for the CLI to disable transcript export and remote control before sending a prompt. If the CLI cannot confirm that, Claudian does not send the prompt. This does not delete a copy already synced or shared elsewhere.
-- **Telemetry and usage:** Claudian disables the CLI's per-session telemetry. That setting does not cover CLI startup or sign-in diagnostics. GitHub still processes your model requests and can record the request ID, model, token counts, and timing. A usage record is not a synced conversation, and turning off sync does not set the service's data retention policy.
-
-See [where Copilot stores transcripts and how to check for a synced copy](docs/copilot-provider.md#data-storage-and-network).
+**GitHub Copilot:** Claudian disables cloud transcript sync and per-session CLI telemetry for the sessions it opens. GitHub still receives model requests and can record service usage. Selected MCP servers can receive background readiness checks. See [Copilot data storage and network use](docs/copilot-provider.md#data-storage-and-network).
 
 ## Troubleshooting
 
-The following sections use Claude Code as an example.
-
-### Provider CLI not found
-
-If Claudian cannot auto-detect a provider CLI, verify that the CLI is installed and available to GUI applications through PATH. Typical errors include `spawn claude ENOENT` and `Claude CLI not found`. This issue is common with Node version managers (nvm, fnm, volta).
-
-Leave the CLI path setting empty first so Claudian can auto-detect the CLI. If auto-detection fails, find the executable path and set it in Settings → Advanced → Claude CLI path.
-
-| Platform | Command | Example Path |
-|----------|---------|--------------|
-| macOS/Linux | `which claude` | `/Users/you/.volta/bin/claude` |
-| Windows (native) | `where.exe claude` | `C:\Users\you\AppData\Local\Claude\claude.exe` |
-| Windows (npm) | `npm root -g` | `{root}\@anthropic-ai\claude-code\cli-wrapper.cjs` |
-
-> **Note**: On Windows, avoid `.cmd` and `.ps1` wrappers. Use `claude.exe` for native installs, or `cli-wrapper.cjs` for package-manager installs. `cli.js` is only a legacy fallback for older Claude Code npm packages.
-
-**Alternative**: Add your Node.js bin directory to PATH in Settings → Environment → Custom variables.
-
-### npm CLI and Node.js not in the same directory
-
-When using an npm-installed provider CLI, make sure its executable and Node.js are available from the same environment. Check their paths:
-
-```bash
-dirname $(which claude)
-dirname $(which node)
-```
-
-If the paths differ, GUI apps like Obsidian may not find Node.js.
-
-Either:
-
-1. Install the native binary (recommended).
-2. Add the Node.js path in Settings → Environment: `PATH=/path/to/node/bin`.
-
-### More help
-
-For provider-specific installation and configuration guidance, refer to the provider documentation linked in the [Requirements](#requirements) section. Copilot has its own page: [Copilot provider](docs/copilot-provider.md). If you have a feature request or run into a bug, please [submit a GitHub issue](https://github.com/YishenTu/claudian/issues).
+See the [Troubleshooting guide](docs/troubleshooting.md) for a provider CLI or Node.js that isn't found, a newly released model that is missing, and authentication that fails while the CLI subscription works. If you have a feature request or run into a bug, please [submit a GitHub issue](https://github.com/YishenTu/claudian/issues).
 
 ## Architecture
 
 ```
 src/
-├── main.ts                      # Plugin entry point
-├── app/                         # Application services, storage, and lazy Collab infrastructure
-├── core/                        # Provider-neutral runtime, registry, and type contracts
-│   ├── runtime/                 # ChatRuntime interface and approval types
+├── main.ts                      # Plugin entry point and sole composition root
+├── composition/                 # Host objects and view wiring shared by app and features
+├── app/                         # Startup, conversations, settings, and storage
+├── core/                        # Provider-neutral execution, registry, and type contracts
+│   ├── execution/               # Run, session snapshot, and interaction primitives
 │   ├── providers/               # Provider registry and workspace services
+│   ├── process/                 # CLI discovery and managed child processes
+│   ├── prompt/                  # Prompt and context encoding
 │   ├── auxiliary/               # Shared provider auxiliary services
-│   ├── bootstrap/               # Plugin bootstrap wiring
-│   ├── security/                # Approval utilities
-│   └── ...                      # commands, prompt, storage, tools, types
+│   └── ...                      # bootstrap, commands, rpc, security, storage, tools, types
 ├── providers/
-│   ├── claude/                  # Claude SDK adaptor, prompt encoding, storage, MCP, plugins
-│   ├── codex/                   # Codex app-server adaptor, JSON-RPC transport, JSONL history
+│   ├── antigravity/             # Antigravity CLI ACP adaptor, transcript history, models
+│   ├── claude/                  # Claude Agent SDK adaptor, native history, plugins
+│   ├── codex/                   # Codex shared app-server adaptor, JSON-RPC, JSONL history
+│   ├── deepseek/                # DeepSeek Harness native Remote adaptor, presets, and history
 │   ├── grok/                    # Grok Build ACP adaptor, native history, models, and tools
-│   ├── opencode/                # Opencode adaptor
+│   ├── opencode/                # OpenCode HTTP adaptor, shared server
 │   ├── pi/                      # Pi RPC adaptor, model discovery, JSONL history
-│   └── acp/                     # Agent Client Protocol shared transport
+│   └── acp/                     # Agent Client Protocol shared mechanics
 ├── features/
-│   ├── chat/                    # Sidebar chat: tabs, controllers, renderers
-│   ├── collab/                  # Collab sidebar, review, conflict, and access UI
+│   ├── agent-skills/            # Vault skill and Claude command management
+│   ├── chat/                    # Sidebar chat: tabs, workspace lifecycle, controllers, renderers
 │   ├── inline-edit/             # Inline edit modal and provider-backed edit services
-│   └── settings/                # Settings shell with provider tabs
-├── shared/                      # Reusable UI components and modals
+│   └── settings/                # Settings shell and provider tabs
+├── shared/                      # Reusable UI components, settings controls, mention/dropdown
 ├── i18n/                        # Internationalization (10 locales)
-├── types/                       # Shared ambient types
-├── utils/                       # Cross-cutting utilities
+├── utils/                       # Domain-free leaf helpers
 └── style/                       # Modular CSS
 ```
 
@@ -189,14 +151,7 @@ Before opening a pull request, please read the [contribution guide](CONTRIBUTING
 
 <img src="https://gcdn.moonshot.cn/growth-cdn/sponsor/kimi-en.png" alt="Kimi (Moonshot AI)" width="90%">
 
-Thanks to Kimi (Moonshot AI), our Open Source Friend, for supporting Claudian! With 2.8T parameters, native vision, and a
-1-million-token context window, Kimi K3 delivers frontier performance across long-horizon coding, knowledge work, and
-reasoning.
-
-New users receive bonus API credits equal to 10% of their first successful top-up. Use the discount link for the
-[CN](https://platform.kimi.com?track_id=track-1f391886e67141d4866ff9d261767ee7&aff=claudian) or
-[Global](https://platform.kimi.ai?track_id=track-9800ef0cb7f444b1b33371617443c186&aff=claudian) platform. This offer
-ends September 30, 2026. Claudian receives no affiliate commission from these links.
+Thanks Kimi (Moonshot AI) for supporting Claudian! Try a **Kimi Code plan** ([CN](https://www.kimi.com/code?aff=claudian) | [Global](https://www.kimi.ai/code?aff=claudian)), or use the **API** through the Kimi Open Platform ([CN](https://platform.kimi.com?track_id=track-8415973bd2f5424dadf3cee1cdbacaca&aff=claudian) | [Global](https://platform.kimi.ai?track_id=track-39fcfe097e114d8b8ca8fbcd1abf7266&aff=claudian)). New users receive bonus API credits equal to 10% of their first successful top-up. This offer ends December 31, 2026. Claudian receives no affiliate commission from these links.
 
 ### Ke Holdings Inc. (BEIKE)
 

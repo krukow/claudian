@@ -7,6 +7,8 @@ export interface DiffLine {
   text: string;
   oldLineNum?: number;
   newLineNum?: number;
+  /** Marks the first line of a new source hunk when directly adjacent to a prior hunk's changes. */
+  hunkBreak?: true;
 }
 
 export interface DiffStats {
@@ -14,18 +16,11 @@ export interface DiffStats {
   removed: number;
 }
 
-/** A single hunk from the SDK's structuredPatch format. */
+/** One unified-diff hunk: `lines` carry their ` `, `-`, or `+` prefix. */
 export interface StructuredPatchHunk {
   oldStart: number;
   oldLines: number;
   newStart: number;
   newLines: number;
   lines: string[];
-}
-
-/** Shape of the SDK's toolUseResult object for Write/Edit tools. */
-export interface SDKToolUseResult {
-  structuredPatch?: StructuredPatchHunk[];
-  filePath?: string;
-  [key: string]: unknown;
 }

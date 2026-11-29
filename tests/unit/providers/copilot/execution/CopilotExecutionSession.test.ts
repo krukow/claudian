@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
+
 import { AuxiliarySessionController } from '@/core/auxiliary/AuxiliarySessionController';
 import type {
   ProviderApprovalInteractionRequest,
@@ -14,7 +16,7 @@ import type {
   ProviderToolPolicy,
 } from '@/core/execution';
 import { ProviderExecutionLifecycleRegistry } from '@/core/execution';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 import { CopilotExecutionBackend } from '@/providers/copilot/execution/CopilotExecutionBackend';
 import {
   CopilotRuntimeError,
@@ -25,32 +27,38 @@ import type {
   CopilotSdkPermissionRequest,
   CopilotSdkPermissionResult,
   CopilotSdkUserInputRequest,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
+} from '@/providers/copilot/sdk/CopilotSDKPort';
 import {
   type CopilotPermissionMode,
   setCopilotPermissionMode,
   updateCopilotProviderSettings,
 } from '@/providers/copilot/settings';
-import { getHostnameKey } from '@/utils/env';
 
 import {
   createDeferred,
   type Deferred,
   FakeCopilotSdkClient,
-  FakeCopilotSdkRuntime,
+  FakeCopilotSDKRuntime,
   type FakeCopilotSdkSession,
-} from '../sdk/FakeCopilotSdkRuntime';
+} from '../sdk/FakeCopilotSDKRuntime';
 
 const VAULT_PATH = '/vault';
 let mockHomeDirectory = '/synthetic-copilot-home';
 
-jest.mock('node:os', () => ({
-  ...jest.requireActual<typeof os>('node:os'),
+vi.mock('node:os', async importOriginal => ({
+  ...await importOriginal<typeof os>(),
   homedir: () => mockHomeDirectory,
 }));
 
-function createHost(overrides: Partial<Record<string, unknown>> = {}): ProviderHost {
-  const settings: Record<string, unknown> = { ...overrides };
+let testHost: ProviderRuntimeHost;
+let settings: Record<string, unknown>;
+
+beforeEach(async () => {
+  const fixture = await createProviderHostFixture({
+    overrides: { getResolvedProviderCliPath: async () => '/usr/local/bin/copilot', workingDirectory: VAULT_PATH },
+  });
+  testHost = fixture.host.getRuntimeHost('copilot');
+  settings = fixture.settings;
   updateCopilotProviderSettings(settings, {
     discoveredModels: [{
       contextWindow: 200_000,
@@ -63,13 +71,7 @@ function createHost(overrides: Partial<Record<string, unknown>> = {}): ProviderH
     enabled: true,
     visibleModels: ['gpt-5'],
   });
-
-  return {
-    app: { vault: { adapter: { basePath: VAULT_PATH } } },
-    getResolvedProviderCliPath: async () => '/usr/local/bin/copilot',
-    settings,
-  } as unknown as ProviderHost;
-}
+});
 
 function createSessionConfig(
   overrides: Partial<ProviderSessionConfig> = {},
@@ -78,11 +80,7 @@ function createSessionConfig(
     askUserQuestion: async request => ({ answers: {}, interactionId: request.interactionId }),
     dismissInteraction: () => {},
     requestApproval: async request => ({
-      decision: 'allow',
-      interactionId: request.interactionId,
-    }),
-    requestPlanDecision: async request => ({
-      decision: null,
+      value: 'approve-once',
       interactionId: request.interactionId,
     }),
   };
@@ -91,7 +89,7 @@ function createSessionConfig(
     interactionPort,
     lifecycle: 'persistent',
     nativePersistence: 'provider-default',
-    vaultWorkingDirectory: VAULT_PATH,
+    workingDirectory: VAULT_PATH,
     ...overrides,
   };
 }
@@ -102,13 +100,13 @@ function createRequest(
   return {
     configuration: {
       model: 'copilot/gpt-5',
-      systemInstructions: { kind: 'provider-default' },
+      systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' },
     },
     input: [{ text: 'Summarize the vault.', type: 'text' }],
     signal: new AbortController().signal,
     toolPolicy: { kind: 'provider-default' },
     ...overrides,
-  } as ProviderExecutionRequest;
+  };
 }
 
 async function collect(
@@ -139,8 +137,8 @@ function turnFlow(events: readonly ProviderExecutionEvent[]): ProviderExecutionE
 function createRuntime(
   onSessionCreated?: (session: FakeCopilotSdkSession) => void,
   authStatus?: { isAuthenticated: boolean; statusMessage?: string },
-): FakeCopilotSdkRuntime {
-  return new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+): FakeCopilotSDKRuntime {
+  return new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
     ...(authStatus ? { authStatus } : {}),
     ...(onSessionCreated ? { onSessionCreated } : {}),
   }));
@@ -150,8 +148,7 @@ describe('CopilotExecutionSession permission profiles', () => {
   it.each(['persistent', 'ephemeral'] as const)(
     'only accepts the native judge recommendation for %s when that turn is eligible',
     async lifecycle => {
-      const host = createHost();
-      setCopilotPermissionMode(host.settings, 'judge');
+      setCopilotPermissionMode(settings, 'judge');
       const approvals: ProviderApprovalInteractionRequest[] = [];
       const results: CopilotSdkPermissionResult[] = [];
       const config = createSessionConfig({ lifecycle });
@@ -162,13 +159,13 @@ describe('CopilotExecutionSession permission profiles', () => {
           }, { autoApproval: { recommendation: 'approve' } }));
         };
       });
-      const session = new CopilotExecutionBackend(host, { runtime }).createSession({
+      const session = new CopilotExecutionBackend(testHost, { runtime }).createSession({
         ...config,
         interactionPort: {
           ...config.interactionPort,
           requestApproval: async request => {
             approvals.push(request);
-            return { decision: 'deny', interactionId: request.interactionId };
+            return { value: 'reject', interactionId: request.interactionId };
           },
         },
       });
@@ -189,10 +186,9 @@ describe('CopilotExecutionSession permission profiles', () => {
   it.each<CopilotPermissionMode>(['ask', 'allow-all', 'judge'])(
     'applies the explicit %s chat profile without widening tool selection',
     async (mode) => {
-      const host = createHost();
-      setCopilotPermissionMode(host.settings, mode);
+      setCopilotPermissionMode(settings, mode);
       const runtime = createRuntime();
-      const session = new CopilotExecutionBackend(host, { runtime }).createSession(createSessionConfig());
+      const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
       try {
         const events = await collect(session.execute(createRequest()).events);
 
@@ -216,16 +212,13 @@ describe('CopilotExecutionSession permission profiles', () => {
   describe.each<CopilotPermissionMode>(['allow-all', 'judge'])('with %s stored', (mode) => {
     it.each<{ lifecycle: ProviderSessionConfig['lifecycle']; toolPolicy: ProviderToolPolicy }>([
       { lifecycle: 'ephemeral', toolPolicy: { kind: 'provider-default' } },
-      { lifecycle: 'ephemeral', toolPolicy: { kind: 'unrestricted' } },
       { lifecycle: 'ephemeral', toolPolicy: { kind: 'read-only' } },
       { lifecycle: 'persistent', toolPolicy: { kind: 'passive' } },
       { lifecycle: 'persistent', toolPolicy: { kind: 'read-only' } },
-      { lifecycle: 'persistent', toolPolicy: { kind: 'allow-list', names: ['view'] } },
     ])('forces Ask for $lifecycle / $toolPolicy.kind', async ({ lifecycle, toolPolicy }) => {
-      const host = createHost();
-      setCopilotPermissionMode(host.settings, mode);
+      setCopilotPermissionMode(settings, mode);
       const runtime = createRuntime();
-      const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+      const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
         createSessionConfig({ lifecycle }),
       );
       try {
@@ -240,13 +233,12 @@ describe('CopilotExecutionSession permission profiles', () => {
   });
 
   it('reopens the same native conversation when the permission mode changes', async () => {
-    const host = createHost();
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(createSessionConfig());
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
     const nativeSessions: FakeCopilotSdkSession[] = [];
     try {
       for (const mode of ['allow-all', 'ask', 'judge', 'ask'] as const) {
-        setCopilotPermissionMode(host.settings, mode);
+        setCopilotPermissionMode(settings, mode);
         await collect(session.execute(createRequest()).events);
         const current = runtime.lastClient?.lastSession;
         expect(current?.config.permissionMode).toBe(mode);
@@ -266,18 +258,17 @@ describe('CopilotExecutionSession permission profiles', () => {
   it('captures the profile before asynchronous acquisition and uses a new choice next turn', async () => {
     const entered = createDeferred();
     const release = createDeferred();
-    const host = createHost();
-    setCopilotPermissionMode(host.settings, 'allow-all');
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    setCopilotPermissionMode(settings, 'allow-all');
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       entered.resolve();
       await release.promise;
       return new FakeCopilotSdkClient();
     });
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(createSessionConfig());
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
     try {
       const first = collect(session.execute(createRequest()).events);
       await entered.promise;
-      setCopilotPermissionMode(host.settings, 'judge');
+      setCopilotPermissionMode(settings, 'judge');
       release.resolve();
       await first;
 
@@ -296,7 +287,7 @@ describe('CopilotExecutionSession permission profiles', () => {
 describe('CopilotExecutionBackend', () => {
   it('creates sessions bound to the vault working directory', () => {
     const runtime = createRuntime();
-    const backend = new CopilotExecutionBackend(createHost(), { runtime });
+    const backend = new CopilotExecutionBackend(testHost, { runtime });
 
     const session = backend.createSession(createSessionConfig());
 
@@ -340,8 +331,8 @@ describe('CopilotExecutionSession turn lifecycle', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({ resumeSeed: { providerSessionId: 'shared-native-session' } }),
     );
     try {
@@ -369,11 +360,10 @@ describe('CopilotExecutionSession turn lifecycle', () => {
     }
   });
 
-  it.each(['inline-edit', 'instruction'] as const)(
+  it.each(['inline-edit', 'title'] as const)(
     'uses the first enabled model for %s without a model override',
     async (owner) => {
-      const host = createHost();
-      updateCopilotProviderSettings(host.settings, {
+      updateCopilotProviderSettings(settings, {
         discoveredModels: ['gpt-5', 'gpt-5-mini'].map(rawId => ({
           displayName: rawId,
           rawId,
@@ -392,10 +382,11 @@ describe('CopilotExecutionSession turn lifecycle', () => {
         };
       });
       const controller = new AuxiliarySessionController({
-        backend: new CopilotExecutionBackend(host, { runtime }),
+        backend: new CopilotExecutionBackend(testHost, { runtime }),
         interactionPort: createSessionConfig().interactionPort,
         lifecycleRegistry: new ProviderExecutionLifecycleRegistry(),
-        vaultWorkingDirectory: VAULT_PATH,
+        nativePersistence: 'disabled-if-supported',
+        workingDirectory: VAULT_PATH,
       }, owner, { kind: 'read-only' });
       await controller.startRoot();
 
@@ -423,12 +414,12 @@ describe('CopilotExecutionSession turn lifecycle', () => {
         }));
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     try {
       const events = await collect(session.execute(createRequest({
-        configuration: { systemInstructions: { kind: 'provider-default' } },
+        configuration: { systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' } },
       })).events);
 
       expect(events.find(event => event.type === 'usage_updated')).toMatchObject({
@@ -441,18 +432,23 @@ describe('CopilotExecutionSession turn lifecycle', () => {
 
   it('streams a turn from start to completion', async () => {
     const runtime = createRuntime((sdkSession) => {
-      sdkSession.sendBehavior = async () => {
+      sdkSession.sendBehavior = async prompt => {
         sdkSession.emit(sdkEvent('assistant.message_delta', {
           deltaContent: 'Done.',
           messageId: 'message-1',
         }));
+        sdkSession.emit(sdkEvent('user.message', { content: prompt, messageId: 'late-user-id' }));
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
-    const events = turnFlow(await collect(session.execute(createRequest()).events));
-
+    const run = session.execute(createRequest({ inputId: 'original-input' }));
+    const allEvents = await collect(run.events);
+    expect(allEvents.every((event, index) => event.scope.sequence === index + 1
+      && event.scope.turnId === run.turnId && Object.isFrozen(event.scope))).toBe(true);
+    const events = turnFlow(allEvents);
+    expect(events.find(event => event.type === 'user_message_started')).toMatchObject({ inputId: 'original-input' });
     expect(events.map(event => event.type)).toEqual([
       'turn_started',
       'user_message_started',
@@ -460,14 +456,47 @@ describe('CopilotExecutionSession turn lifecycle', () => {
       'text_delta',
       'turn_completed',
     ]);
-    expect(events.at(-1)).toMatchObject({ reason: 'completed' });
+    expect(events.at(-1)).toMatchObject({ reason: 'completed', nativeUserMessageId: 'late-user-id' });
     expect(runtime.lastClient?.lastSession?.prompts).toEqual(['Summarize the vault.']);
+    await session.dispose();
+  });
+
+  it('does not report delivery when the native send is refused before admission', async () => {
+    const runtime = createRuntime(native => {
+      native.sendBehavior = async prompt => {
+        native.emit(sdkEvent('user.message', { content: prompt, source: 'skill-injected' }));
+        native.emit(sdkEvent('user.message', { content: 'Another input.' }));
+        native.emit(sdkEvent('session.warning', { warningType: 'policy_blocked', message: 'Fixture refusal' }));
+        throw new CopilotRuntimeError('provider', 'Fixture refusal');
+      };
+    });
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
+    const events = turnFlow(await collect(session.execute(createRequest()).events));
+    expect(events.map(event => event.type)).toEqual(['execution_error']);
+    expect(events[0]).toMatchObject({ message: 'Fixture refusal' });
+    await session.dispose();
+  });
+
+  it('records the matching native user echo once even if the send subsequently fails', async () => {
+    const runtime = createRuntime(native => {
+      native.sendBehavior = async prompt => {
+        const echo = sdkEvent('user.message', { content: prompt, messageId: 'native-user' });
+        native.emit(echo);
+        native.emit(echo);
+        throw new CopilotRuntimeError('provider', 'Model failed after admission.');
+      };
+    });
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
+    const events = turnFlow(await collect(session.execute(createRequest({ inputId: 'original' })).events));
+    expect(events.map(event => event.type)).toEqual(['turn_started', 'user_message_started', 'execution_error']);
+    expect(events[0]).toMatchObject({ accepted: true, nativeUserMessageId: 'native-user' });
+    expect(events[1]).toMatchObject({ inputId: 'original', content: 'Summarize the vault.', nativeUserMessageId: 'native-user' });
     await session.dispose();
   });
 
   it('carries an empty allow-list into the native session for a passive turn', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest({
@@ -481,7 +510,7 @@ describe('CopilotExecutionSession turn lifecycle', () => {
 
   it('carries the read-only allow-list into the native session', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest({
@@ -501,7 +530,7 @@ describe('CopilotExecutionSession turn lifecycle', () => {
    */
   it('excludes the task and factory families from a default-policy session', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -523,7 +552,7 @@ describe('CopilotExecutionSession turn lifecycle', () => {
 
   it('starts the CLI with an isolated COPILOT_HOME outside the vault', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -537,14 +566,14 @@ describe('CopilotExecutionSession turn lifecycle', () => {
 
   it('applies the model and reasoning effort for the turn', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest({
       configuration: {
         model: 'copilot/gpt-5',
         reasoning: 'high',
-        systemInstructions: { kind: 'provider-default' },
+        systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' },
       },
     })).events);
 
@@ -561,7 +590,7 @@ describe('CopilotExecutionSession turn lifecycle', () => {
    */
   it('warns that an attached image was not sent, and still runs the turn', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const events = turnFlow(await collect(session.execute(createRequest({
@@ -582,12 +611,12 @@ describe('CopilotExecutionSession turn lifecycle', () => {
     })).events));
 
     expect(events.map(event => event.type)).toEqual([
+      'notice',
       'turn_started',
       'user_message_started',
-      'notice',
       'turn_completed',
     ]);
-    expect(events[2]).toMatchObject({
+    expect(events[0]).toMatchObject({
       level: 'warning',
       message: expect.stringContaining('chart.png'),
     });
@@ -596,14 +625,13 @@ describe('CopilotExecutionSession turn lifecycle', () => {
   });
 
   it('fails closed when no enabled Copilot model is selected', async () => {
-    const host = createHost();
-    updateCopilotProviderSettings(host.settings, { visibleModels: [] });
+    updateCopilotProviderSettings(settings, { visibleModels: [] });
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const events = turnFlow(await collect(session.execute(createRequest({
-      configuration: { model: '', systemInstructions: { kind: 'provider-default' } },
+      configuration: { model: '', systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' } },
     })).events));
 
     expect(events).toHaveLength(1);
@@ -612,6 +640,28 @@ describe('CopilotExecutionSession turn lifecycle', () => {
       recoverable: false,
       type: 'execution_error',
     });
+
+    await session.dispose();
+  });
+
+  it('refuses an explicit hidden model rather than starting the CLI or substituting a model', async () => {
+    const runtime = createRuntime();
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
+    const events = await collect(session.execute(createRequest({
+      configuration: { model: 'copilot/hidden', systemInstructions: { kind: 'main-agent', instructions: 'Fixture.' } },
+    })).events);
+    expect(events.at(-1)).toMatchObject({ type: 'execution_error', category: 'configuration' });
+    expect(runtime.clients).toHaveLength(0);
+    await session.dispose();
+  });
+
+  it('does not start a disabled provider even if the requested model is still selected', async () => {
+    updateCopilotProviderSettings(settings, { enabled: false });
+    const runtime = createRuntime();
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
+    const events = await collect(session.execute(createRequest()).events);
+    expect(events.at(-1)).toMatchObject({ type: 'execution_error', category: 'configuration' });
+    expect(runtime.clients).toHaveLength(0);
     await session.dispose();
   });
 
@@ -620,7 +670,7 @@ describe('CopilotExecutionSession turn lifecycle', () => {
       isAuthenticated: false,
       statusMessage: 'Sign in with `copilot`.',
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const events = turnFlow(await collect(session.execute(createRequest()).events));
@@ -635,13 +685,13 @@ describe('CopilotExecutionSession turn lifecycle', () => {
   });
 
   it('reports the authentication failure when the gated client cannot be stopped', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatus: { isAuthenticated: false, statusMessage: 'Sign in with `copilot`.' },
       stopBehavior: async () => {
         throw new Error('the CLI process would not shut down');
       },
     }));
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const events = turnFlow(await collect(session.execute(createRequest()).events));
@@ -661,7 +711,7 @@ describe('CopilotExecutionSession turn lifecycle', () => {
         throw new Error('read ECONNRESET');
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const events = turnFlow(await collect(session.execute(createRequest()).events));
@@ -673,13 +723,13 @@ describe('CopilotExecutionSession turn lifecycle', () => {
     await session.dispose();
   });
 
-  it('invalidates the session reference when the runtime lost the native session', async () => {
+  it('invalidates the runtime without losing the native history binding', async () => {
     const runtime = createRuntime((sdkSession) => {
       sdkSession.sendBehavior = async () => {
         throw new Error('Session copilot-session-lost does not exist');
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({ resumeSeed: { providerSessionId: 'copilot-session-lost' } }),
     );
 
@@ -689,7 +739,9 @@ describe('CopilotExecutionSession turn lifecycle', () => {
       category: 'provider-session-missing',
       type: 'execution_error',
     });
-    expect(session.getSnapshot()).toMatchObject({ status: 'invalidated' });
+    expect(session.getSnapshot()).toMatchObject({
+      status: 'invalidated', providerSessionId: 'copilot-session-lost',
+    });
     await session.dispose();
   });
 });
@@ -709,7 +761,7 @@ describe('CopilotExecutionSession cancellation', () => {
         });
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const run = session.execute(createRequest());
@@ -738,7 +790,7 @@ describe('CopilotExecutionSession cancellation', () => {
         });
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
     const controller = new AbortController();
 
@@ -757,7 +809,7 @@ describe('CopilotExecutionSession cancellation', () => {
 describe('CopilotExecutionSession session reuse and resume', () => {
   it('reuses the live session across turns with the same bound inputs', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -770,7 +822,7 @@ describe('CopilotExecutionSession session reuse and resume', () => {
 
   it('recreates the session when a bound input changes', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -784,7 +836,7 @@ describe('CopilotExecutionSession session reuse and resume', () => {
 
   it('resumes a native session from the seed instead of creating a new one', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({ resumeSeed: { providerSessionId: 'copilot-session-existing' } }),
     );
 
@@ -799,7 +851,7 @@ describe('CopilotExecutionSession session reuse and resume', () => {
 
   it('publishes the native session id on the snapshot for a new session', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -815,7 +867,7 @@ describe('CopilotExecutionSession session reuse and resume', () => {
 describe('CopilotExecutionSession disposal', () => {
   it('releases the client and leaves persistent native session data intact', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -829,7 +881,7 @@ describe('CopilotExecutionSession disposal', () => {
 
   it('deletes native data for an ephemeral session it created', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
         nativePersistence: 'disabled-if-supported',
@@ -844,7 +896,7 @@ describe('CopilotExecutionSession disposal', () => {
 
   it('keeps native data for an ephemeral session that opted into persistence', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({ lifecycle: 'ephemeral', nativePersistence: 'enabled' }),
     );
 
@@ -856,7 +908,7 @@ describe('CopilotExecutionSession disposal', () => {
 
   it('releases the runtime once however often it is disposed', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -869,12 +921,12 @@ describe('CopilotExecutionSession disposal', () => {
   });
 
   it('reports the same cleanup failure however often it is disposed', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       stopBehavior: async () => {
         throw new Error('the CLI process would not shut down');
       },
     }));
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -888,7 +940,7 @@ describe('CopilotExecutionSession disposal', () => {
 
   it('is idempotent and refuses further turns', async () => {
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await session.dispose();
@@ -906,6 +958,37 @@ describe('CopilotExecutionSession disposal', () => {
  * is left to report it, so the caller has to dispose a second time to hear about it.
  */
 describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
+  it('joins a failed send and its pending CLI shutdown even when Stop races disposal', async () => {
+    const stopping = createDeferred();
+    const release = createDeferred();
+    const client = new FakeCopilotSdkClient({
+      onSessionCreated: native => {
+        native.sendBehavior = async () => { throw new Error('read ECONNRESET'); };
+      },
+      stopBehavior: async () => {
+        stopping.resolve();
+        await release.promise;
+        throw new Error('fixture CLI failed to stop');
+      },
+    });
+    const session = new CopilotExecutionBackend(testHost, { runtime: new FakeCopilotSDKRuntime(() => client) })
+      .createSession(createSessionConfig());
+    const run = session.execute(createRequest());
+    const streamed = collect(run.events);
+    await stopping.promise;
+    run.cancel();
+    let settled = false;
+    const disposal = session.dispose().then(() => null, (error: Error) => error).finally(() => { settled = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    const settledBeforeRelease = settled;
+    release.resolve();
+
+    expect(settledBeforeRelease).toBe(false);
+    expect((await disposal)?.message).toContain('fixture CLI failed to stop');
+    await expect(session.dispose()).rejects.toThrow('fixture CLI failed to stop');
+    expect(terminalEvents(await streamed)).toHaveLength(1);
+  });
+
   it('waits for a cancel already in flight and reports after the run ends', async () => {
     const sending = createDeferred();
     const blocked = createDeferred();
@@ -923,8 +1006,8 @@ describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const order: string[] = [];
@@ -977,8 +1060,8 @@ describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const run = session.execute(createRequest());
@@ -1016,7 +1099,7 @@ describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
         throw new Error('the runtime refused to disconnect');
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const order: string[] = [];
@@ -1058,7 +1141,7 @@ describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
         throw new Error('the runtime refused to disconnect');
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const collected = collect(session.execute(createRequest()).events);
@@ -1076,9 +1159,9 @@ describe('CopilotExecutionSession disposal during a lifecycle flight', () => {
 
 describe('CopilotExecutionSession failure recovery', () => {
   /** Rejects the first turn the way the SDK adapter maps that failure onto the port. */
-  function failingSendRuntime(message: string): FakeCopilotSdkRuntime {
+  function failingSendRuntime(message: string): FakeCopilotSDKRuntime {
     let sends = 0;
-    return new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    return new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.sendBehavior = async () => {
           sends += 1;
@@ -1090,7 +1173,7 @@ describe('CopilotExecutionSession failure recovery', () => {
 
   it.each(['session.idle', 'response completion'])('aborts and restarts the runtime on a %s timeout', async wait => {
     const runtime = failingSendRuntime(`Timeout after 600000ms waiting for ${wait}`);
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const events = turnFlow(await collect(session.execute(createRequest()).events));
@@ -1112,7 +1195,7 @@ describe('CopilotExecutionSession failure recovery', () => {
   it('resumes the native session on a fresh client after a transport failure',
     async () => {
       const runtime = failingSendRuntime('read ECONNRESET');
-      const session = new CopilotExecutionBackend(createHost(), { runtime })
+      const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
       await collect(session.execute(createRequest()).events);
@@ -1126,7 +1209,7 @@ describe('CopilotExecutionSession failure recovery', () => {
 
   it('keeps the live session and the client after a plain provider failure', async () => {
     const runtime = failingSendRuntime('the model refused the request');
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -1140,7 +1223,7 @@ describe('CopilotExecutionSession failure recovery', () => {
 
   it('ignores events from a session a failed turn dropped', async () => {
     let dropped: FakeCopilotSdkSession | undefined;
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.sendBehavior = async () => {
           if (created.prompts.length === 1 && !dropped) {
@@ -1150,7 +1233,7 @@ describe('CopilotExecutionSession failure recovery', () => {
         };
       },
     }));
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -1172,7 +1255,7 @@ describe('CopilotExecutionSession failure recovery', () => {
         }));
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -1189,12 +1272,12 @@ describe('CopilotExecutionSession failure recovery', () => {
 
 describe('CopilotExecutionSession cleanup outcomes', () => {
   it('reports what disposal could not release, after releasing the rest', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       stopBehavior: async () => {
         throw new Error('the CLI process would not shut down');
       },
     }));
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -1205,7 +1288,7 @@ describe('CopilotExecutionSession cleanup outcomes', () => {
   });
 
   it('reports every failed cleanup step in one disposal failure', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.disconnectBehavior = async () => {
           throw new Error('disconnect refused');
@@ -1215,7 +1298,7 @@ describe('CopilotExecutionSession cleanup outcomes', () => {
         throw new Error('stop refused');
       },
     }));
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     await collect(session.execute(createRequest()).events);
@@ -1229,10 +1312,10 @@ describe('CopilotExecutionSession cleanup outcomes', () => {
   });
 
   it('treats an already-deleted ephemeral session as clean', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       deleteSessionBehavior: async () => 'missing',
     }));
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
         nativePersistence: 'disabled-if-supported',
@@ -1247,16 +1330,15 @@ describe('CopilotExecutionSession cleanup outcomes', () => {
   it('retries a failed ephemeral deletion through the next client', async () => {
     let deletions = 0;
     let cliPath = '/usr/local/bin/copilot';
-    const host = createHost();
-    Object.assign(host, { getResolvedProviderCliPath: async () => cliPath });
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    Object.assign(testHost, { resolveCliPath: async () => cliPath });
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       deleteSessionBehavior: async () => {
         deletions += 1;
         if (deletions === 1) throw new Error('the session store was busy');
         return 'deleted';
       },
     }));
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
         nativePersistence: 'disabled-if-supported',
@@ -1273,12 +1355,12 @@ describe('CopilotExecutionSession cleanup outcomes', () => {
   });
 
   it('reports an ephemeral deletion that never succeeds', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       deleteSessionBehavior: async () => {
         throw new Error('the session store was busy');
       },
     }));
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
         nativePersistence: 'disabled-if-supported',
@@ -1296,12 +1378,12 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
     const starting = createDeferred();
     const release = createDeferred();
     const client = new FakeCopilotSdkClient();
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       starting.resolve();
       await release.promise;
       return client;
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const run = session.execute(createRequest());
@@ -1326,8 +1408,8 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
         await release.promise;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const run = session.execute(createRequest());
@@ -1353,8 +1435,8 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
         await release.promise;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
         nativePersistence: 'disabled-if-supported',
@@ -1377,12 +1459,12 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
     const starting = createDeferred();
     const release = createDeferred();
     const client = new FakeCopilotSdkClient();
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       starting.resolve();
       await release.promise;
       return client;
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
     const statuses: string[] = [];
     session.onEvent(event => {
@@ -1405,12 +1487,12 @@ describe('CopilotExecutionSession lifecycle fencing', () => {
     const release = createDeferred();
     const stopped = createDeferred();
     const client = new FakeCopilotSdkClient({ stopBehavior: async () => stopped.resolve() });
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       starting.resolve();
       await release.promise;
       return client;
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const run = session.execute(createRequest());
@@ -1454,7 +1536,7 @@ describe('CopilotExecutionSession failure recovery cleanup', () => {
         throw new Error('the runtime refused to disconnect');
       };
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const events = turnFlow(await collect(session.execute(createRequest()).events));
@@ -1470,7 +1552,7 @@ describe('CopilotExecutionSession failure recovery cleanup', () => {
   });
 
   it('reports an ephemeral deletion left unresolved with no client to retry it', async () => {
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       deleteSessionBehavior: async () => {
         throw new Error('the session store was busy');
       },
@@ -1480,7 +1562,7 @@ describe('CopilotExecutionSession failure recovery cleanup', () => {
         };
       },
     }));
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
         nativePersistence: 'disabled-if-supported',
@@ -1509,8 +1591,8 @@ describe('CopilotExecutionSession late native cleanup', () => {
         await release.promise;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
         nativePersistence: 'disabled-if-supported',
@@ -1541,8 +1623,8 @@ describe('CopilotExecutionSession late native cleanup', () => {
         await release.promise;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({
         lifecycle: 'ephemeral',
         nativePersistence: 'disabled-if-supported',
@@ -1565,16 +1647,15 @@ describe('CopilotExecutionSession late native cleanup', () => {
     const release = [createDeferred(), createDeferred()];
     const clients = [new FakeCopilotSdkClient(), new FakeCopilotSdkClient()];
     let creations = 0;
-    const runtime = new FakeCopilotSdkRuntime(async () => {
+    const runtime = new FakeCopilotSDKRuntime(async () => {
       const index = creations++;
       started[index]?.resolve();
       await release[index]?.promise;
       return clients[index] as FakeCopilotSdkClient;
     });
-    const host = createHost();
     let cliPath = '/usr/local/bin/copilot';
-    Object.assign(host, { getResolvedProviderCliPath: async () => cliPath });
-    const session = new CopilotExecutionBackend(host, { runtime })
+    Object.assign(testHost, { resolveCliPath: async () => cliPath });
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const first = session.execute(createRequest());
@@ -1639,8 +1720,8 @@ describe('CopilotExecutionSession terminal events', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const run = session.execute(createRequest());
@@ -1669,7 +1750,7 @@ describe('CopilotExecutionSession cancellation outcomes', () => {
       created.sendBehavior = blockFirstSend(started, finishSend);
       created.abortBehavior = () => acknowledge.promise;
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
     const run = session.execute(createRequest());
     const events = collect(run.events);
@@ -1700,8 +1781,8 @@ describe('CopilotExecutionSession cancellation outcomes', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const run = session.execute(createRequest());
@@ -1721,7 +1802,7 @@ describe('CopilotExecutionSession cancellation outcomes', () => {
   });
 
   it('drops a live session whose abort never answered instead of reusing it', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
       const sending = createDeferred();
       const blocked = createDeferred();
@@ -1733,15 +1814,15 @@ describe('CopilotExecutionSession cancellation outcomes', () => {
           created.abortBehavior = () => new Promise<void>(() => {});
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
-      const session = new CopilotExecutionBackend(createHost(), { runtime })
+      const runtime = new FakeCopilotSDKRuntime(() => client);
+      const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
       const run = session.execute(createRequest());
       const cancelled = collect(run.events);
       await sending.promise;
       run.cancel();
-      await jest.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(5_000);
 
       expect(turnFlow(await cancelled).at(-1)).toMatchObject({ type: 'cancelled' });
 
@@ -1752,7 +1833,7 @@ describe('CopilotExecutionSession cancellation outcomes', () => {
       blocked.resolve();
       await session.dispose();
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 
@@ -1765,8 +1846,8 @@ describe('CopilotExecutionSession cancellation outcomes', () => {
         created.sendBehavior = holdFirstTurn;
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const run = session.execute(createRequest());
@@ -1801,11 +1882,11 @@ function wedgeFirstSessionShutdown(options: { readonly abort?: boolean } = {}): 
 
 /** Runs the body with fake timers, restoring real ones however it ends. */
 async function withFakeTimers(body: () => Promise<void>): Promise<void> {
-  jest.useFakeTimers();
+  vi.useFakeTimers();
   try {
     await body();
   } finally {
-    jest.useRealTimers();
+    vi.useRealTimers();
   }
 }
 
@@ -1827,15 +1908,15 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
           wedgeShutdown(created);
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client.stopped ? new FakeCopilotSdkClient() : client);
-      const session = new CopilotExecutionBackend(createHost(), { runtime })
+      const runtime = new FakeCopilotSDKRuntime(() => client.stopped ? new FakeCopilotSdkClient() : client);
+      const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
       const run = session.execute(createRequest());
       const cancelled = collect(run.events);
       await sending.promise;
       run.cancel();
-      await jest.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
 
       expect(turnFlow(await cancelled).filter(event => event.type === 'cancelled'))
         .toHaveLength(1);
@@ -1849,7 +1930,7 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
       expect(client.resumedSessionIds).toEqual([]);
       blocked.resolve();
       const disposal = disposalFailure(session);
-      await jest.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
 
       expect((await disposal).message).toMatch(/did not answer/);
     });
@@ -1867,12 +1948,12 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
           return neverAnswers();
         };
       });
-      const session = new CopilotExecutionBackend(createHost(), { runtime })
+      const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
       const collected = collect(session.execute(createRequest()).events);
       await disconnecting.promise;
-      await jest.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
       const events = turnFlow(await collected);
 
       expect(events.filter(event => event.type === 'execution_error')).toHaveLength(1);
@@ -1881,7 +1962,7 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
         type: 'execution_error',
       });
       const disposal = disposalFailure(session);
-      await jest.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
 
       expect((await disposal).message).toMatch(/did not answer/);
     });
@@ -1898,8 +1979,8 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
           await release.promise;
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
-      const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+      const runtime = new FakeCopilotSDKRuntime(() => client);
+      const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
         createSessionConfig({
           lifecycle: 'ephemeral',
           nativePersistence: 'disabled-if-supported',
@@ -1911,7 +1992,7 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
       await creating.promise;
       const disposal = disposalFailure(session);
       release.resolve();
-      await jest.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
 
       expect((await disposal).message).toMatch(/did not answer/);
       expect(client.deletedSessions).toEqual(['copilot-session-1']);
@@ -1925,12 +2006,12 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
       const runtime = createRuntime((created) => {
         created.disconnectBehavior = () => new Promise<void>(() => {});
       });
-      const session = new CopilotExecutionBackend(createHost(), { runtime })
+      const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
       await collect(session.execute(createRequest()).events);
       const disposal = disposalFailure(session);
-      await jest.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
 
       expect((await disposal).message).toMatch(/did not answer/);
       expect(runtime.lastClient?.stopped).toBe(1);
@@ -1945,6 +2026,12 @@ describe('CopilotExecutionSession bounded native shutdown', () => {
  * session's terms and never attaches to the turn that replaced it.
  */
 describe('CopilotExecutionSession session-scoped interactions', () => {
+  const listFiles: CopilotSdkPermissionRequest = {
+    kind: 'shell', fullCommandText: 'ls', intention: 'List files',
+    commands: [{ identifier: 'ls', readOnly: true }], canOfferSessionApproval: false,
+    hasWriteFileRedirection: false, possiblePaths: [], possibleUrls: [],
+  };
+
   it('refuses an approval from a session a failed disconnect dropped', async () => {
     const sending = createDeferred();
     const blocked = createDeferred();
@@ -1961,11 +2048,11 @@ describe('CopilotExecutionSession session-scoped interactions', () => {
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const approvals: ProviderApprovalInteractionRequest[] = [];
     const questions: ProviderQuestionInteractionRequest[] = [];
     const config = createSessionConfig();
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession({
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession({
       ...config,
       interactionPort: {
         ...config.interactionPort,
@@ -1975,7 +2062,7 @@ describe('CopilotExecutionSession session-scoped interactions', () => {
         },
         requestApproval: async (request) => {
           approvals.push(request);
-          return { decision: 'allow', interactionId: request.interactionId };
+          return { value: 'approve-once', interactionId: request.interactionId };
         },
       },
     });
@@ -2011,21 +2098,19 @@ describe('CopilotExecutionSession session-scoped interactions', () => {
     const client = new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.sendBehavior = async () => {
-          await created.requestPermission(
-            { command: 'ls', kind: 'shell' } as unknown as CopilotSdkPermissionRequest,
-          );
+          await created.requestPermission(listFiles);
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const config = createSessionConfig();
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession({
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession({
       ...config,
       interactionPort: {
         ...config.interactionPort,
         requestApproval: async (request) => {
           approvals.push(request);
-          return { decision: 'allow', interactionId: request.interactionId };
+          return { value: 'approve-once', interactionId: request.interactionId };
         },
       },
     });
@@ -2051,15 +2136,13 @@ describe('CopilotExecutionSession session-scoped interactions', () => {
     const client = new FakeCopilotSdkClient({
       onSessionCreated: (created) => {
         created.sendBehavior = async () => {
-          await created.requestPermission(
-            { command: 'ls', kind: 'shell' } as unknown as CopilotSdkPermissionRequest,
-          );
+          await created.requestPermission(listFiles);
         };
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
+    const runtime = new FakeCopilotSDKRuntime(() => client);
     const config = createSessionConfig();
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession({
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession({
       ...config,
       interactionPort: {
         ...config.interactionPort,
@@ -2139,20 +2222,20 @@ describe('CopilotExecutionSession late native answers', () => {
             });
           },
         });
-        const runtime = new FakeCopilotSdkRuntime(() => client);
-        const session = new CopilotExecutionBackend(createHost(), { runtime })
+        const runtime = new FakeCopilotSDKRuntime(() => client);
+        const session = new CopilotExecutionBackend(testHost, { runtime })
           .createSession(createSessionConfig());
 
         const run = session.execute(createRequest());
         const events = collect(run.events);
         await sending.promise;
         run.cancel();
-        await jest.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         collected = turnFlow(await events);
 
         blocked.resolve();
         const disposal = disposalFailure(session);
-        await jest.advanceTimersByTimeAsync(120_000);
+        await vi.advanceTimersByTimeAsync(120_000);
         failure = await disposal;
       });
 
@@ -2178,16 +2261,16 @@ describe('CopilotExecutionSession late native answers', () => {
             window.setTimeout(() => reject(new Error('too late')), 60_000);
           });
         });
-        const session = new CopilotExecutionBackend(createHost(), { runtime })
+        const session = new CopilotExecutionBackend(testHost, { runtime })
           .createSession(createSessionConfig());
 
         const events = collect(session.execute(createRequest()).events);
         await disconnecting.promise;
-        await jest.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         collected = turnFlow(await events);
 
         const disposal = disposalFailure(session);
-        await jest.advanceTimersByTimeAsync(120_000);
+        await vi.advanceTimersByTimeAsync(120_000);
         await disposal;
       });
 
@@ -2220,13 +2303,13 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
             return neverAnswers();
           },
         });
-        const runtime = new FakeCopilotSdkRuntime(() => client);
-        const session = new CopilotExecutionBackend(createHost(), { runtime })
+        const runtime = new FakeCopilotSDKRuntime(() => client);
+        const session = new CopilotExecutionBackend(testHost, { runtime })
           .createSession(createSessionConfig());
 
         const collected = collect(session.execute(createRequest()).events);
         await authenticating.promise;
-        await jest.advanceTimersByTimeAsync(30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
         const events = turnFlow(await collected);
 
         expect(terminalEvents(events)).toHaveLength(1);
@@ -2254,15 +2337,15 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
           return new Promise<void>(() => {});
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
-      const session = new CopilotExecutionBackend(createHost(), { runtime })
+      const runtime = new FakeCopilotSDKRuntime(() => client);
+      const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
       const run = session.execute(createRequest());
       const collected = collect(run.events);
       await gated.promise;
       run.cancel();
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       const events = turnFlow(await collected);
 
       expect(terminalEvents(events)).toHaveLength(1);
@@ -2279,11 +2362,11 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
   it('cancels and disposes a turn after the SDK completes failed-start cleanup', async () => {
     const starting = createDeferred();
     const failedStartup = createDeferred<FakeCopilotSdkClient>();
-    const runtime = new FakeCopilotSdkRuntime(() => {
+    const runtime = new FakeCopilotSDKRuntime(() => {
       starting.resolve();
       return failedStartup.promise;
     });
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
     const run = session.execute(createRequest());
     let ended = false;
@@ -2316,8 +2399,8 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
         );
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime })
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime })
       .createSession(createSessionConfig());
 
     const events = turnFlow(await collect(session.execute(createRequest()).events));
@@ -2346,8 +2429,8 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
         );
       },
     });
-    const runtime = new FakeCopilotSdkRuntime(() => client);
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const runtime = new FakeCopilotSDKRuntime(() => client);
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({ resumeSeed: { providerSessionId: 'copilot-session-kept' } }),
     );
 
@@ -2379,8 +2462,8 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
       },
     });
     const fresh = new FakeCopilotSdkClient();
-    const runtime = new FakeCopilotSdkRuntime(() => stalled.stopped ? fresh : stalled);
-    const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+    const runtime = new FakeCopilotSDKRuntime(() => stalled.stopped ? fresh : stalled);
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig({ resumeSeed: { providerSessionId: 'saved-session' } }),
     );
 
@@ -2420,8 +2503,8 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
             return arriving.promise;
           },
         });
-        const runtime = new FakeCopilotSdkRuntime(() => client);
-        const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+        const runtime = new FakeCopilotSDKRuntime(() => client);
+        const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
           createSessionConfig({
             lifecycle: 'ephemeral',
             nativePersistence: 'disabled-if-supported',
@@ -2462,14 +2545,14 @@ describe('CopilotExecutionSession bounded native acquisition', () => {
           };
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
-      const session = new CopilotExecutionBackend(createHost(), { runtime })
+      const runtime = new FakeCopilotSDKRuntime(() => client);
+      const session = new CopilotExecutionBackend(testHost, { runtime })
         .createSession(createSessionConfig());
 
       await collect(session.execute(createRequest()).events);
       const collected = collect(session.execute(createRequest()).events);
       await changingModel.promise;
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       const events = turnFlow(await collected);
 
       expect(terminalEvents(events)).toHaveLength(1);
@@ -2498,8 +2581,8 @@ describe('CopilotExecutionSession bounded ephemeral deletion', () => {
   it('stops the CLI and reports the lease when the deletion never answers', async () => {
     await withFakeTimers(async () => {
       const client = new FakeCopilotSdkClient({ deleteSessionBehavior: neverAnswers });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
-      const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+      const runtime = new FakeCopilotSDKRuntime(() => client);
+      const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
         createSessionConfig({
           lifecycle: 'ephemeral',
           nativePersistence: 'disabled-if-supported',
@@ -2508,7 +2591,7 @@ describe('CopilotExecutionSession bounded ephemeral deletion', () => {
 
       await collect(session.execute(createRequest()).events);
       const disposal = disposalFailure(session);
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
 
       expect((await disposal).message)
         .toMatch(/deleting the ephemeral session copilot-session-1.*did not answer/);
@@ -2521,16 +2604,15 @@ describe('CopilotExecutionSession bounded ephemeral deletion', () => {
   it('carries a deletion that never answers to the next client', async () => {
     await withFakeTimers(async () => {
       let cliPath = '/usr/local/bin/copilot';
-      const host = createHost();
-      Object.assign(host, { getResolvedProviderCliPath: async () => cliPath });
+      Object.assign(testHost, { resolveCliPath: async () => cliPath });
       let clients = 0;
-      const runtime = new FakeCopilotSdkRuntime(() => {
+      const runtime = new FakeCopilotSDKRuntime(() => {
         clients += 1;
         return new FakeCopilotSdkClient(
           clients === 1 ? { deleteSessionBehavior: neverAnswers } : {},
         );
       });
-      const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+      const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
         createSessionConfig({
           lifecycle: 'ephemeral',
           nativePersistence: 'disabled-if-supported',
@@ -2540,7 +2622,7 @@ describe('CopilotExecutionSession bounded ephemeral deletion', () => {
       await collect(session.execute(createRequest()).events);
       cliPath = '/opt/homebrew/bin/copilot';
       const retried = collect(session.execute(createRequest()).events);
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
 
       expect(turnFlow(await retried).at(-1))
         .toMatchObject({ reason: 'completed', type: 'turn_completed' });
@@ -2567,8 +2649,8 @@ describe('CopilotExecutionSession bounded ephemeral deletion', () => {
           await release.promise;
         },
       });
-      const runtime = new FakeCopilotSdkRuntime(() => client);
-      const session = new CopilotExecutionBackend(createHost(), { runtime }).createSession(
+      const runtime = new FakeCopilotSDKRuntime(() => client);
+      const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
         createSessionConfig({
           lifecycle: 'ephemeral',
           nativePersistence: 'disabled-if-supported',
@@ -2580,7 +2662,7 @@ describe('CopilotExecutionSession bounded ephemeral deletion', () => {
       await creating.promise;
       const disposal = disposalFailure(session);
       release.resolve();
-      await jest.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       const published = await collected;
 
       expect((await disposal).message).toMatch(/did not answer/);
@@ -2614,14 +2696,14 @@ describe('Copilot session resources', () => {
     mockHomeDirectory = '/synthetic-copilot-home';
   });
 
-  async function writeSelection(host: ProviderHost, overrides: {
+  async function writeSelection(overrides: {
     rememberMcpSignIns?: boolean;
     selectedMcpServers?: Array<{ configPath: string; name: string }>;
     selectedSkillPaths?: string[];
   }): Promise<void> {
-    updateCopilotProviderSettings(host.settings as unknown as Record<string, unknown>, {
+    updateCopilotProviderSettings(settings, {
       resourcesByHost: {
-        [getHostnameKey()]: {
+        [testHost.storage.installationKey]: {
           additionalMcpConfigPaths: [],
           additionalSkillRoots: [],
           rememberMcpSignIns: overrides.rememberMcpSignIns ?? true,
@@ -2652,13 +2734,12 @@ describe('Copilot session resources', () => {
   it('gives a persistent chat turn the servers and skills it selected', async () => {
     const configPath = await writeMcpConfig('notes', '/usr/bin/notes-mcp');
     const skillPath = await writeSkill('review');
-    const host = createHost();
-    await writeSelection(host, {
+    await writeSelection({
       selectedMcpServers: [{ configPath, name: 'notes' }],
       selectedSkillPaths: [skillPath],
     });
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig(),
     );
 
@@ -2679,19 +2760,18 @@ describe('Copilot session resources', () => {
     await mkdir(path.join(resourceRoot, '.git'));
     await mkdir(path.dirname(skillPath), { recursive: true });
     await writeFile(skillPath, '---\nname: repo-review\n---\nReview notes.\n');
-    const host = createHost();
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
-      createSessionConfig({ vaultWorkingDirectory: vault }),
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
+      createSessionConfig({ workingDirectory: vault }),
     );
     try {
       await collect(session.execute(createRequest()).events);
       expect(runtime.lastClient?.lastSession?.config.resources).toEqual({
         mcpServers: {}, skillDirectories: [path.dirname(skillPath)],
       });
-      updateCopilotProviderSettings(host.settings, {
+      updateCopilotProviderSettings(settings, {
         resourcesByHost: {
-          [getHostnameKey()]: {
+          [testHost.storage.installationKey]: {
             additionalMcpConfigPaths: [], additionalSkillRoots: [], selectedMcpServers: [],
             rememberMcpSignIns: true, selectedSkillPaths: [], disabledRepositorySkillPaths: [skillPath],
           },
@@ -2712,12 +2792,11 @@ describe('Copilot session resources', () => {
 
   it('cold restarts the same conversation when OAuth token storage changes', async () => {
     const configPath = await writeMcpConfig('notes', '/usr/bin/notes-mcp');
-    const host = createHost();
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(createSessionConfig());
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
     try {
       for (const rememberMcpSignIns of [false, true, false]) {
-        await writeSelection(host, {
+        await writeSelection({
           rememberMcpSignIns,
           selectedMcpServers: [{ configPath, name: 'notes' }],
         });
@@ -2741,18 +2820,17 @@ describe('Copilot session resources', () => {
     await mkdir(broken, { recursive: true });
     await mkdir(path.dirname(healthy), { recursive: true });
     await writeFile(healthy, '---\nname: healthy\n---\n');
-    const host = createHost();
-    updateCopilotProviderSettings(host.settings, {
+    updateCopilotProviderSettings(settings, {
       resourcesByHost: {
-        [getHostnameKey()]: {
+        [testHost.storage.installationKey]: {
           additionalMcpConfigPaths: [], additionalSkillRoots: [], selectedMcpServers: [],
           rememberMcpSignIns: true, selectedSkillPaths: [], disabledRepositorySkillPaths: disabled ? [broken] : [],
         },
       },
     });
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
-      createSessionConfig({ vaultWorkingDirectory: resourceRoot }),
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
+      createSessionConfig({ workingDirectory: resourceRoot }),
     );
     try {
       const events = await collect(session.execute(createRequest()).events);
@@ -2771,22 +2849,16 @@ describe('Copilot session resources', () => {
     ['an ephemeral session', { lifecycle: 'ephemeral' as const }, {}],
     ['a read-only turn', {}, { toolPolicy: { kind: 'read-only' as const } }],
     ['a passive turn', {}, { toolPolicy: { kind: 'passive' as const } }],
-    [
-      'an allow-list turn',
-      {},
-      { toolPolicy: { kind: 'allow-list' as const, names: ['view'] } },
-    ],
   ])('leaves %s resource-free', async (_name, sessionOverrides, requestOverrides) => {
     const configPath = await writeMcpConfig('notes', '/usr/bin/notes-mcp');
     await mkdir(path.join(resourceRoot, '.git'));
     const repositorySkill = path.join(resourceRoot, '.github', 'skills', 'repo-review', 'SKILL.md');
     await mkdir(path.dirname(repositorySkill), { recursive: true });
     await writeFile(repositorySkill, '---\nname: repo-review\n---\n');
-    const host = createHost();
-    await writeSelection(host, { selectedMcpServers: [{ configPath, name: 'notes' }] });
+    await writeSelection({ selectedMcpServers: [{ configPath, name: 'notes' }] });
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
-      createSessionConfig({ ...sessionOverrides, vaultWorkingDirectory: resourceRoot }),
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
+      createSessionConfig({ ...sessionOverrides, workingDirectory: resourceRoot }),
     );
 
     await collect(session.execute(createRequest(requestOverrides)).events);
@@ -2796,12 +2868,11 @@ describe('Copilot session resources', () => {
   });
 
   it('reports a selection that no longer resolves instead of running without it', async () => {
-    const host = createHost();
-    await writeSelection(host, {
+    await writeSelection({
       selectedMcpServers: [{ configPath: path.join(resourceRoot, 'gone.json'), name: 'notes' }],
     });
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig(),
     );
 
@@ -2818,12 +2889,11 @@ describe('Copilot session resources', () => {
 
   it('reports what a session could not set up for its selected servers', async () => {
     const configPath = await writeMcpConfig('notes', '/usr/bin/notes-mcp');
-    const host = createHost();
-    await writeSelection(host, { selectedMcpServers: [{ configPath, name: 'notes' }] });
+    await writeSelection({ selectedMcpServers: [{ configPath, name: 'notes' }] });
     const runtime = createRuntime((created) => {
       created.resourceDiagnostics = ['The MCP server notes did not answer with its tools.'];
     });
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig(),
     );
 
@@ -2837,15 +2907,27 @@ describe('Copilot session resources', () => {
     await session.dispose();
   });
 
-  /**
-   * A skill command is not text the runtime happens to parse: invoking it returns a
-   * prompt the caller submits. The turn therefore shows what the user typed and sends
-   * what the skill produced.
-   */
+  it('does not report delivery when skill resolution fails without submitting the input', async () => {
+    const skillPath = await writeSkill('review');
+    await writeSelection({ selectedSkillPaths: [skillPath] });
+    const runtime = createRuntime(native => {
+      native.skillCommands = [{ name: 'review' }];
+      native.skillInvocation = () => {
+        native.emit(sdkEvent('assistant.turn_start', { turnId: 'unrelated' }));
+        throw new Error('Skill invocation refused.');
+      };
+    });
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(createSessionConfig());
+    const events = turnFlow(await collect(session.execute(createRequest({ input: [{ type: 'text', text: '/review' }] })).events));
+    expect(runtime.lastClient?.lastSession?.prompts).toEqual([]);
+    expect(events.map(event => event.type)).toEqual(['execution_error']);
+    expect(events[0]).toMatchObject({ message: 'Skill invocation refused.' });
+    await session.dispose();
+  });
+
   it('submits the prompt a selected skill command produced', async () => {
     const skillPath = await writeSkill('review');
-    const host = createHost();
-    await writeSelection(host, { selectedSkillPaths: [skillPath] });
+    await writeSelection({ selectedSkillPaths: [skillPath] });
     const runtime = createRuntime((created) => {
       created.skillCommands = [{ name: 'review' }];
       created.skillInvocation = (name, input) => ({
@@ -2854,7 +2936,7 @@ describe('Copilot session resources', () => {
         prompt: `Run the ${name} skill on ${input}.`,
       });
     });
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig(),
     );
 
@@ -2877,8 +2959,7 @@ describe('Copilot session resources', () => {
 
   it('invokes a no-argument skill when the prompt includes linked note context', async () => {
     const skillPath = await writeSkill('review');
-    const host = createHost();
-    await writeSelection(host, { selectedSkillPaths: [skillPath] });
+    await writeSelection({ selectedSkillPaths: [skillPath] });
     const runtime = createRuntime(created => {
       created.skillCommands = [{ name: 'review' }];
       created.skillInvocation = (_name, input) => ({
@@ -2887,20 +2968,20 @@ describe('Copilot session resources', () => {
         prompt: `Expanded review:\n${input}`,
       });
     });
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig(),
     );
     try {
       await collect(session.execute(createRequest({
-        context: { linkedContent: { content: 'A synthetic linked note.', path: 'note.md' } },
+        context: { linkedContent: { path: 'note.md' } },
         input: [{ text: '/review', type: 'text' }],
       })).events);
 
       expect(runtime.lastClient?.lastSession?.skillInvocations).toEqual([
-        { input: expect.stringContaining('A synthetic linked note.'), name: 'review' },
+        { input: expect.stringContaining('<linked_content path="note.md" />'), name: 'review' },
       ]);
       expect(runtime.lastClient?.lastSession?.prompts).toEqual([
-        expect.stringMatching(/^Expanded review:\n[\s\S]*A synthetic linked note\./),
+        expect.stringMatching(/^Expanded review:\n[\s\S]*note\.md/),
       ]);
     } finally {
       await session.dispose();
@@ -2909,12 +2990,11 @@ describe('Copilot session resources', () => {
 
   it('sends an unknown slash message as the text it is', async () => {
     const skillPath = await writeSkill('review');
-    const host = createHost();
-    await writeSelection(host, { selectedSkillPaths: [skillPath] });
+    await writeSelection({ selectedSkillPaths: [skillPath] });
     const runtime = createRuntime((created) => {
       created.skillCommands = [{ name: 'review' }];
     });
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig(),
     );
 
@@ -2958,10 +3038,10 @@ describe('Copilot resource changes on a live conversation', () => {
     return configPath;
   }
 
-  function select(host: ProviderHost, servers: Array<{ configPath: string; name: string }>): void {
-    updateCopilotProviderSettings(host.settings as unknown as Record<string, unknown>, {
+  function select(servers: Array<{ configPath: string; name: string }>): void {
+    updateCopilotProviderSettings(settings, {
       resourcesByHost: {
-        [getHostnameKey()]: {
+        [testHost.storage.installationKey]: {
           additionalMcpConfigPaths: [],
           additionalSkillRoots: [],
           rememberMcpSignIns: true,
@@ -2975,16 +3055,15 @@ describe('Copilot resource changes on a live conversation', () => {
   it('restarts the CLI and cold-resumes the same native session', async () => {
     const first = await writeServer('first');
     const replacement = await writeServer('replacement');
-    const host = createHost();
-    select(host, [{ configPath: first, name: 'first' }]);
+    select([{ configPath: first, name: 'first' }]);
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig(),
     );
 
     await collect(session.execute(createRequest()).events);
     const nativeSessionId = runtime.clients[0]?.lastSession?.sessionId;
-    select(host, [{ configPath: replacement, name: 'replacement' }]);
+    select([{ configPath: replacement, name: 'replacement' }]);
     await collect(session.execute(createRequest()).events);
 
     expect(runtime.clients).toHaveLength(2);
@@ -3000,10 +3079,9 @@ describe('Copilot resource changes on a live conversation', () => {
 
   it('keeps one CLI while the selection holds still', async () => {
     const first = await writeServer('first');
-    const host = createHost();
-    select(host, [{ configPath: first, name: 'first' }]);
+    select([{ configPath: first, name: 'first' }]);
     const runtime = createRuntime();
-    const session = new CopilotExecutionBackend(host, { runtime }).createSession(
+    const session = new CopilotExecutionBackend(testHost, { runtime }).createSession(
       createSessionConfig(),
     );
 

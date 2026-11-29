@@ -1,330 +1,66 @@
 /**
- * @jest-environment jsdom
+ * @vitest-environment jsdom
  */
 
-jest.mock('node:os', () => ({
-  ...jest.requireActual('node:os'),
+vi.mock('node:os', async importOriginal => ({
+  ...await importOriginal<typeof os>(),
   homedir: () => mockHomeDirectory,
 }));
-
-jest.mock('obsidian', () => {
-  class MockButtonComponent {
-    buttonEl = document.createElement('button');
-
-    constructor(container: HTMLElement) {
-      container.appendChild(this.buttonEl);
-    }
-
-    setButtonText(text: string): this {
-      this.buttonEl.textContent = text;
-      return this;
-    }
-
-    onClick(callback: () => void): this {
-      this.buttonEl.addEventListener('click', callback);
-      return this;
-    }
-  }
-
-  class MockToggleComponent {
-    toggleEl = document.createElement('input');
-    private callback: ((value: boolean) => Promise<void> | void) | null = null;
-
-    constructor(container: HTMLElement) {
-      this.toggleEl.type = 'checkbox';
-      container.appendChild(this.toggleEl);
-      this.toggleEl.addEventListener('click', () => {
-        void this.callback?.(this.toggleEl.checked);
-      });
-    }
-
-    onChange(callback: (value: boolean) => Promise<void> | void): this {
-      this.callback = callback;
-      return this;
-    }
-
-    setDisabled(disabled: boolean): this {
-      this.toggleEl.disabled = disabled;
-      return this;
-    }
-
-    setValue(value: boolean): this {
-      this.toggleEl.checked = value;
-      return this;
-    }
-  }
-
-  class MockTextComponent {
-    inputEl = document.createElement('input');
-    private callback: ((value: string) => Promise<void> | void) | null = null;
-
-    constructor(container: HTMLElement) {
-      this.inputEl.type = 'text';
-      container.appendChild(this.inputEl);
-      this.inputEl.addEventListener('change', () => {
-        void this.callback?.(this.inputEl.value);
-      });
-    }
-
-    onChange(callback: (value: string) => Promise<void> | void): this {
-      this.callback = callback;
-      return this;
-    }
-
-    setPlaceholder(value: string): this {
-      this.inputEl.placeholder = value;
-      return this;
-    }
-
-    setValue(value: string): this {
-      this.inputEl.value = value;
-      return this;
-    }
-  }
-
-  class MockTextAreaComponent {
-    inputEl = document.createElement('textarea');
-
-    constructor(container: HTMLElement) {
-      container.appendChild(this.inputEl);
-    }
-
-    onChange(): this {
-      return this;
-    }
-
-    setPlaceholder(value: string): this {
-      this.inputEl.placeholder = value;
-      return this;
-    }
-
-    setValue(value: string): this {
-      this.inputEl.value = value;
-      return this;
-    }
-  }
-
-  class MockDropdownComponent {
-    readonly selectEl: HTMLSelectElement;
-    constructor(container: HTMLElement) {
-      this.selectEl = container.appendChild(document.createElement('select'));
-    }
-    addOption(value: string, text: string): this {
-      const option = this.selectEl.appendChild(document.createElement('option'));
-      option.value = value;
-      option.textContent = text;
-      return this;
-    }
-    setValue(value: string): this { this.selectEl.value = value; return this; }
-    setDisabled(disabled: boolean): this { this.selectEl.disabled = disabled; return this; }
-    onChange(callback: (value: string) => void): this {
-      this.selectEl.addEventListener('change', () => callback(this.selectEl.value));
-      return this;
-    }
-  }
-
-  class MockSetting {
-    controlEl = document.createElement('div');
-    descEl = document.createElement('div');
-    nameEl = document.createElement('div');
-    settingEl = document.createElement('div');
-
-    constructor(container: HTMLElement) {
-      this.settingEl.append(this.nameEl, this.descEl, this.controlEl);
-      container.appendChild(this.settingEl);
-    }
-
-    addButton(callback: (button: MockButtonComponent) => void): this {
-      callback(new MockButtonComponent(this.controlEl));
-      return this;
-    }
-
-    addDropdown(callback: (dropdown: MockDropdownComponent) => void): this {
-      callback(new MockDropdownComponent(this.controlEl));
-      return this;
-    }
-
-    addTextArea(callback: (text: MockTextAreaComponent) => void): this {
-      callback(new MockTextAreaComponent(this.controlEl));
-      return this;
-    }
-
-    addText(callback: (text: MockTextComponent) => void): this {
-      callback(new MockTextComponent(this.controlEl));
-      return this;
-    }
-
-    addToggle(callback: (toggle: MockToggleComponent) => void): this {
-      callback(new MockToggleComponent(this.controlEl));
-      return this;
-    }
-
-    setDesc(desc: string): this {
-      this.descEl.textContent = desc;
-      return this;
-    }
-
-    setHeading(): this {
-      this.nameEl.setAttribute('role', 'heading');
-      this.nameEl.setAttribute('aria-level', '3');
-      return this;
-    }
-
-    setName(name: string): this {
-      this.nameEl.textContent = name;
-      return this;
-    }
-  }
-
-  return {
-    ...jest.requireActual('obsidian'),
-    Setting: MockSetting,
-  };
-});
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { screen, waitFor, within } from '@testing-library/dom';
-import { configureAxe } from 'jest-axe';
-import type { App } from 'obsidian';
+import { configureAxe } from '@test/helpers/accessibility';
+import { controlChangeSettled } from '@test/helpers/ObsidianHost';
+import { createProviderHostFixture } from '@test/helpers/providerRuntimeHost';
+import { mountProviderSettings } from '@test/helpers/ProviderSettingsHarness';
+import { fireEvent, screen, waitFor, within } from '@testing-library/dom';
+import { Notice } from 'obsidian';
 
-import { ProviderExecutionLifecycleRegistry } from '@/core/execution/ProviderExecutionLifecycleRegistry';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
-import { ProviderWorkspaceRegistry } from '@/core/providers/ProviderWorkspaceRegistry';
-import type { ProviderSettingsTabRendererContext } from '@/core/providers/types';
-import type { ClaudianSettings } from '@/core/types';
-import { registerBuiltInProviders } from '@/providers';
-import { CopilotMcpReadinessCoordinator } from '@/providers/copilot/app/CopilotMcpReadinessCoordinator';
-import { CopilotMcpSignInCoordinator } from '@/providers/copilot/app/CopilotMcpSignInCoordinator';
-import type { CopilotWorkspaceServices } from '@/providers/copilot/app/CopilotWorkspaceServices';
-import { updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
+import { getInstallationKey } from '@/core/device/InstallationKey';
+import { getProviderConfig } from '@/core/providers/providerConfig';
+import { registerProviderModules } from '@/core/providers/registerProviderModules';
+import { claudeProviderRegistration } from '@/providers/claude/registration';
+import { createCopilotWorkspaceServices } from '@/providers/copilot/app/CopilotWorkspaceServices';
+import { copilotProviderRegistration } from '@/providers/copilot/registration';
+import { getCopilotHostResources, updateCopilotHostResources } from '@/providers/copilot/resources/CopilotHostResources';
 import { getCopilotProviderSettings, updateCopilotProviderSettings } from '@/providers/copilot/settings';
-import { copilotSettingsTabRenderer } from '@/providers/copilot/ui/CopilotSettingsTab';
 
-import { FakeCopilotSdkRuntime } from '../sdk/FakeCopilotSdkRuntime';
+import { createDeferred, FakeCopilotSdkClient, FakeCopilotSDKRuntime } from '../sdk/FakeCopilotSDKRuntime';
 
 const checkAccessibility = configureAxe({ rules: { region: { enabled: false } } });
 let workspace = '';
 let mockHomeDirectory = '';
-const renderedContainers: HTMLElement[] = [];
 const cleanups: Array<() => Promise<void>> = [];
 
-interface Harness {
-  readonly container: HTMLElement;
-  readonly settings: Record<string, unknown>;
-}
+const accountModel = {
+  id: 'gpt-5-mini', name: 'GPT-5 mini',
+  capabilities: { supports: { reasoningEffort: false, vision: false }, limits: { max_context_window_tokens: 128_000 } },
+};
 
-function installObsidianDomHelpers(): void {
-  if (!HTMLElement.prototype.addClass) {
-    HTMLElement.prototype.addClass = function addClass(this: HTMLElement, ...classes: string[]) {
-      this.classList.add(...classes);
-    };
-  }
-  if (!HTMLElement.prototype.empty) {
-    HTMLElement.prototype.empty = function empty(this: HTMLElement) {
-      this.replaceChildren();
-    };
-  }
-  if (!HTMLElement.prototype.toggleClass) {
-    HTMLElement.prototype.toggleClass = function toggleClass(
-      this: HTMLElement,
-      classes: string | string[],
-      value: boolean,
-    ) {
-      for (const cls of Array.isArray(classes) ? classes : [classes]) {
-        this.classList.toggle(cls, value);
-      }
-    };
-  }
-}
-
-type SettingsMutation = (value: ClaudianSettings) => void | Promise<void>;
-
-function createHost(settings: Record<string, unknown>): ProviderHost {
-  const applyMutation = async (mutation: SettingsMutation): Promise<void> => {
-    await mutation(settings as unknown as ClaudianSettings);
-  };
-
-  const host: Pick<
-    ProviderHost,
-    'app'
-    | 'applyProviderRuntimeSettings'
-    | 'executionLifecycleRegistry'
-    | 'getEnvironmentVariablesForScope'
-    | 'getResolvedProviderCliPath'
-    | 'mutateSettings'
-    | 'runProviderExecutionTransition'
-    | 'settings'
-  > = {
-    app: { vault: { adapter: { basePath: path.join(workspace, 'vault') } } } as unknown as App,
-    executionLifecycleRegistry: new ProviderExecutionLifecycleRegistry(),
-    applyProviderRuntimeSettings: async (_providerIds, mutation, onApplied) => {
-      await applyMutation(mutation);
-      await onApplied?.();
-    },
-    getEnvironmentVariablesForScope: () => '',
-    getResolvedProviderCliPath: async () => '/usr/bin/copilot',
-    mutateSettings: applyMutation,
-    runProviderExecutionTransition: async (_providerIds, mutation) => mutation({} as never),
-    settings: settings as unknown as ClaudianSettings,
-  };
-  return host as ProviderHost;
-}
-
-function renderSettingsTab(
+async function renderSettingsTab(
   settingsOverrides: Record<string, unknown> = {},
-): Harness {
-  const settings: Record<string, unknown> = {
-    envSnippets: [],
-    providerConfigs: {},
-    ...settingsOverrides,
-  };
-  const plugin = createHost(settings);
-  ProviderWorkspaceRegistry.setServices(
-    'copilot',
-    { ...createServices(plugin) } as CopilotWorkspaceServices,
-  );
-
-  const context: ProviderSettingsTabRendererContext = {
-    notifyProviderModelOptionsChanged: () => {},
-    plugin,
-    renderAgentSkillSettings: () => {},
-    renderCustomContextLimits: () => {},
-    renderHiddenProviderCommandSetting: () => {},
-  };
-  const container = document.body.appendChild(document.createElement('div'));
-  renderedContainers.push(container);
-  const dispose = copilotSettingsTabRenderer.render(container, context);
-  cleanups.push(async () => { dispose?.(); });
-  return { container, settings };
-}
-
-/** Lets the control's own async persistence settle before the assertion. */
-async function settleCallbacks(): Promise<void> {
-  await new Promise(resolve => setTimeout(resolve, 0));
-}
-
-function createServices(plugin: ProviderHost): CopilotWorkspaceServices {
-  const runtime = new FakeCopilotSdkRuntime();
-  const mcpReadiness = new CopilotMcpReadinessCoordinator(plugin, { runtime });
-  const mcpSignIn = new CopilotMcpSignInCoordinator(plugin, { runtime });
-  cleanups.push(async () => { await mcpReadiness.dispose(); await mcpSignIn.dispose(); });
-  return {
-    cliResolver: { reset: () => {} },
-    refreshModelCatalog: async () => ({ changed: false }),
-    settingsTabRenderer: copilotSettingsTabRenderer,
-    plugin,
-    mcpReadiness,
-    mcpSignIn,
-  } as unknown as CopilotWorkspaceServices;
+  runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({ models: [accountModel] })),
+  beforePersist?: () => Promise<void>,
+) {
+  const { host, settings } = await createProviderHostFixture({
+    beforePersist,
+    settings: settingsOverrides,
+    overrides: { workingDirectory: path.join(workspace, 'vault'), getResolvedProviderCliPath: async () => '/usr/bin/copilot' },
+  });
+  const services = createCopilotWorkspaceServices(host, { runtime });
+  const open = () => mountProviderSettings(services.settingsTabRenderer!, host);
+  const surface = open();
+  let closed = false;
+  const disposeWorkspace = () => { closed = true; return services.dispose?.(); };
+  cleanups.push(async () => { surface.dispose(); if (!closed) await disposeWorkspace(); });
+  return { ...surface, settings, open, disposeWorkspace };
 }
 
 describe('Copilot settings tab', () => {
   beforeAll(() => {
-    installObsidianDomHelpers();
-    registerBuiltInProviders();
+    registerProviderModules([claudeProviderRegistration, copilotProviderRegistration]);
   });
 
   beforeEach(() => {
@@ -335,27 +71,21 @@ describe('Copilot settings tab', () => {
   });
 
   afterEach(async () => {
-    await Promise.all(renderedContainers.map(container => waitFor(() => {
-      const refresh = container.querySelector<HTMLButtonElement>('[aria-label="Refresh resources"]');
-      if (!refresh || refresh.disabled) throw new Error('Resource discovery has not finished.');
-    })));
-    renderedContainers.length = 0;
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
     document.body.replaceChildren();
-    ProviderWorkspaceRegistry.setServices('copilot', undefined);
     rmSync(workspace, { recursive: true, force: true });
   });
 
   it('offers the provider switched off, and turns it on through the shared coordinator', async () => {
-    const { container, settings } = renderSettingsTab();
+    const { container, settings } = await renderSettingsTab();
 
     const toggle = within(container)
-      .getByRole('checkbox', { name: /Enable Copilot/i }) as HTMLInputElement;
+      .getByRole('switch', { name: /Enable Copilot/i }) as HTMLInputElement;
     expect(toggle.checked).toBe(false);
     expect(getCopilotProviderSettings(settings).enabled).toBe(false);
 
     toggle.click();
-    await settleCallbacks();
+    await controlChangeSettled(toggle);
 
     expect(getCopilotProviderSettings(settings).enabled).toBe(true);
   });
@@ -364,18 +94,25 @@ describe('Copilot settings tab', () => {
    * A configured path is an answer for this computer, so it is written under the host key
    * and the catalog discovered from the previous CLI is dropped with it.
    */
-  it('writes the CLI path for this host and clears the catalog discovered before it', async () => {
-    const { container, settings } = renderSettingsTab();
+  it('writes the host CLI path and warns when invalidating the catalog leaves a saved selection unavailable', async () => {
+    const { container, settings, ui } = await renderSettingsTab({
+      providerConfigs: { copilot: { enabled: true, visibleModels: ['gpt-5-mini'] } },
+    });
+    await waitFor(() => expect(getCopilotProviderSettings(settings).discoveredModels.map(model => model.rawId)).toEqual(['gpt-5-mini']));
+    const warning = ui.getByText(/^No Copilot models are enabled/);
+    expect(warning.classList.contains('claudian-hidden')).toBe(true);
 
     const cliPath = within(container).getByRole('textbox', { name: 'CLI path' });
     (cliPath as HTMLInputElement).value = '/opt/copilot/bin/copilot';
-    cliPath.dispatchEvent(new Event('change'));
-    await settleCallbacks();
+    cliPath.dispatchEvent(new Event('input'));
+    await controlChangeSettled(cliPath);
 
     const persisted = getCopilotProviderSettings(settings);
     expect(Object.values(persisted.cliPathsByHost)).toEqual(['/opt/copilot/bin/copilot']);
     expect(persisted.cliPath).toBe('');
     expect(persisted.discoveredModels).toEqual([]);
+    expect(persisted.visibleModels).toEqual(['gpt-5-mini']);
+    expect(warning.classList.contains('claudian-hidden')).toBe(false);
   });
 
   /**
@@ -383,8 +120,8 @@ describe('Copilot settings tab', () => {
    * where an already signed-in CLI sends its requests, and a vault syncs and can be
    * shared, so the section must not invite either.
    */
-  it('names only the locale variables the CLI accepts from the vault', () => {
-    const { container } = renderSettingsTab();
+  it('names only the locale variables the CLI accepts from the vault', async () => {
+    const { container } = await renderSettingsTab();
 
     const environment = within(container)
       .getByPlaceholderText('LANG=en_US.UTF-8') as HTMLTextAreaElement;
@@ -395,13 +132,128 @@ describe('Copilot settings tab', () => {
     expect(description).not.toContain('NODE_EXTRA_CA_CERTS');
   });
 
-  it('offers in-app connection and discovery through the shared model picker', () => {
-    const { container } = renderSettingsTab();
+  it('flushes discovery drafts on close and retains the exact draft when a pending save fails', async () => {
+    const entered = createDeferred();
+    const release = createDeferred();
+    let writes = 0;
+    const tab = await renderSettingsTab({}, undefined, async () => {
+      if (++writes === 1) {
+        entered.resolve();
+        await release.promise;
+        throw new Error('Disk unavailable');
+      }
+    });
+    const field = 'Additional skill folders';
+    const draft = '/work/skills\n/other/skills\n';
+    const savedPaths = () => getCopilotHostResources(getProviderConfig(tab.settings, 'copilot'), getInstallationKey()).additionalSkillRoots;
+    vi.useFakeTimers();
+    try {
+      fireEvent.input(tab.ui.getByRole('textbox', { name: field }), { target: { value: draft } });
+      tab.dispose();
+      await entered.promise;
+      const reopened = tab.open();
+      expect(reopened.ui.getByRole<HTMLTextAreaElement>('textbox', { name: field }).value).toBe(draft);
+      expect(savedPaths()).toEqual([]);
+      release.resolve();
+      vi.useRealTimers();
+      await waitFor(() => expect(Notice).toHaveBeenCalledWith(expect.stringContaining('Disk unavailable')));
+      expect(savedPaths()).toEqual([]);
+      fireEvent.blur(reopened.ui.getByRole('textbox', { name: field }));
+      await waitFor(() => expect(savedPaths()).toEqual(['/work/skills', '/other/skills']));
+      expect(writes).toBe(2);
+      reopened.dispose();
+    } finally { release.resolve(); vi.useRealTimers(); }
+  });
 
-    expect(within(container).getByRole('button', { name: 'Connect Copilot' }).getAttribute('type'))
-      .toBe('button');
-    expect(container.textContent).toContain('Use Connect Copilot above to sign in and choose a model.');
-    expect(within(container).getByRole('button', { name: 'Discover' })).toBeTruthy();
+  it.each(['pending', 'in-flight'])('waits for the %s resource path write before the workspace is disposed', async phase => {
+    const entered = createDeferred();
+    const release = createDeferred();
+    const tab = await renderSettingsTab({}, undefined, async () => { entered.resolve(); await release.promise; });
+    vi.useFakeTimers();
+    try {
+      const field = tab.ui.getByRole('textbox', { name: 'Additional skill folders' });
+      fireEvent.input(field, { target: { value: '/work/skills' } });
+      if (phase === 'in-flight') {
+        tab.dispose();
+        await entered.promise;
+      }
+      const closed = Promise.resolve(tab.disposeWorkspace()).then(() =>
+        getCopilotHostResources(getProviderConfig(tab.settings, 'copilot'), getInstallationKey()).additionalSkillRoots);
+      const first = await Promise.race([entered.promise.then(() => 'saving'), closed.then(() => 'closed')]);
+      expect(first).toBe('saving');
+      release.resolve();
+      expect(await closed).toEqual(['/work/skills']);
+    } finally {
+      release.resolve();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['editing', 'blurred'])('reports the original persistence error without retrying a %s draft during workspace disposal', async phase => {
+    const failure = new Error('Vault storage unavailable');
+    let attempts = 0;
+    const tab = await renderSettingsTab({}, undefined, async () => { attempts++; throw failure; });
+    vi.useFakeTimers();
+    try {
+      const field = tab.ui.getByRole('textbox', { name: 'Additional skill folders' });
+      fireEvent.input(field, { target: { value: '/work/skills' } });
+      if (phase === 'blurred') fireEvent.blur(field);
+      await expect(tab.disposeWorkspace()).rejects.toMatchObject({ errors: [failure] });
+      expect(attempts).toBe(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('connects from the disabled settings surface only after the user confirms a model', async () => {
+    const { ui, settings } = await renderSettingsTab();
+    ui.getByRole('button', { name: 'Connect Copilot' }).click();
+    const dialog = within(screen.getByRole('dialog', { name: 'Connect Copilot' }));
+    const confirm = await dialog.findByRole('button', { name: 'Use this model' });
+    expect(getCopilotProviderSettings(settings).enabled).toBe(false);
+    confirm.click();
+    (await dialog.findByRole('button', { name: 'Done' })).click();
+    expect(await ui.findByRole('switch', { name: 'Enable Copilot', checked: true })).toBeDefined();
+    expect(getCopilotProviderSettings(settings).visibleModels).toEqual(['gpt-5-mini']);
+  });
+
+  it('shows discovery progress and announces empty and failed results without selecting a model', async () => {
+    const gate = createDeferred();
+    let fail = false;
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
+      authStatusBehavior: async () => {
+        await gate.promise;
+        if (fail) throw new Error('Account unavailable');
+      },
+    }));
+    const { ui, settings } = await renderSettingsTab({ providerConfigs: { copilot: { enabled: true } } }, runtime);
+    try {
+      expect((ui.getByRole('button', { name: 'Loading...' }) as HTMLButtonElement).disabled).toBe(true);
+      expect(ui.getAllByRole('status').map(status => status.textContent)).toContain('Loading Copilot models…');
+    } finally { gate.resolve(); }
+    const empty = await ui.findByText(/No Copilot models discovered yet/);
+    expect(empty.getAttribute('role')).toBe('status');
+    fail = true;
+    ui.getByRole('button', { name: 'Discover' }).click();
+    const error = await ui.findByText(/Account unavailable/);
+    expect(error.getAttribute('role')).toBe('status');
+    expect(getCopilotProviderSettings(settings).visibleModels).toEqual([]);
+  });
+
+  it('closes an unfinished account connection with the settings view without enabling Copilot', async () => {
+    const entered = createDeferred();
+    const gate = createDeferred();
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
+      authStatusBehavior: async () => { entered.resolve(); await gate.promise; }, models: [accountModel],
+    }));
+    const { ui, settings, dispose } = await renderSettingsTab({}, runtime);
+    ui.getByRole('button', { name: 'Connect Copilot' }).click();
+    await entered.promise;
+    try {
+      expect(screen.getByRole('dialog', { name: 'Connect Copilot' })).toBeDefined();
+      dispose();
+      expect(screen.queryByRole('dialog', { name: 'Connect Copilot' })).toBeNull();
+    } finally { gate.resolve(); }
+    await waitFor(() => expect(runtime.clients[0].stopped).toBe(1));
+    expect(getCopilotProviderSettings(settings).enabled).toBe(false);
   });
 
   it('checks selected MCP servers when the first usable model is enabled in the picker', async () => {
@@ -419,16 +271,15 @@ describe('Copilot settings tab', () => {
         rawId: 'gpt-5-mini', displayName: 'GPT-5 mini',
         reasoningEfforts: [], supportsReasoning: false, supportsVision: false,
       }],
-      resourcesByHost: updateCopilotHostResources(initial, {
+      resourcesByHost: updateCopilotHostResources(getProviderConfig(initial, 'copilot'), getInstallationKey(), {
         selectedMcpServers: [{ configPath, name: 'notes' }],
       }),
     });
-    const { container } = renderSettingsTab(initial);
+    const { container } = await renderSettingsTab(initial);
     await waitFor(() => expect(within(container).getByText(
       'Check failed: Connect Copilot and enable a model before checking servers. Retry with Check.',
     )).toBeTruthy());
 
-    within(container).getByText('Browse models').parentElement!.click();
     within(container).getByRole('checkbox', { name: /^GPT-5 mini/ }).click();
 
     await waitFor(() => expect(within(container).getByText('Connected (0 tools)')).toBeTruthy());
@@ -436,7 +287,7 @@ describe('Copilot settings tab', () => {
   });
 
   it('has no accessibility violations', async () => {
-    const { container } = renderSettingsTab();
+    const { container } = await renderSettingsTab();
 
     expect(await checkAccessibility(container)).toHaveNoViolations();
     expect(screen.queryAllByRole('checkbox').length).toBeGreaterThan(0);

@@ -3,14 +3,14 @@ import type {
   ProviderExecutionSession,
   ProviderSessionConfig,
 } from '../../../core/execution';
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
+import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
 import { CopilotClientFactory } from '../sdk/CopilotClientFactory';
-import type { CopilotSdkRuntime } from '../sdk/CopilotSdkPort';
+import type { CopilotSDKRuntime } from '../sdk/CopilotSDKPort';
 import { CopilotExecutionSession } from './CopilotExecutionSession';
 
 export interface CopilotExecutionBackendOptions {
   /** Injected in tests so the SDK and the `copilot` CLI stay the only mocked boundary. */
-  readonly runtime?: CopilotSdkRuntime;
+  readonly runtime?: CopilotSDKRuntime;
 }
 
 export class CopilotExecutionBackend implements ProviderExecutionBackend {
@@ -18,19 +18,16 @@ export class CopilotExecutionBackend implements ProviderExecutionBackend {
   private readonly clientFactory: CopilotClientFactory;
 
   constructor(
-    plugin: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     options: CopilotExecutionBackendOptions = {},
   ) {
-    this.clientFactory = new CopilotClientFactory(plugin, {
+    this.clientFactory = new CopilotClientFactory(host, {
       ...(options.runtime ? { runtime: options.runtime } : {}),
     });
-    this.plugin = plugin;
   }
 
-  private readonly plugin: ProviderHost;
-
   createSession(config: ProviderSessionConfig): ProviderExecutionSession {
-    return new CopilotExecutionSession(this.plugin, config, {
+    return new CopilotExecutionSession(this.host, config, {
       clientFactory: this.clientFactory,
     });
   }

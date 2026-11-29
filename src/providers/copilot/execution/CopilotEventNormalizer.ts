@@ -1,14 +1,8 @@
-import type {
-  ProviderExecutionEvent,
-  ProviderRequestedEventScope,
-} from '../../../core/execution';
+import type { RequestedRunEvent } from '../../../core/execution';
 import type { UsageInfo } from '../../../core/types';
-import type { CopilotSdkEvent } from '../sdk/CopilotSdkPort';
-import type { CopilotExecutionEventDraft } from './CopilotExecutionEventDraft';
+import type { CopilotSdkEvent } from '../sdk/CopilotSDKPort';
 
 export interface CopilotEventNormalizerOptions {
-  /** Mints the scope for the next emitted event, including its sequence number. */
-  readonly nextScope: () => ProviderRequestedEventScope;
   readonly buildUsage: (data: CopilotUsageEventData) => UsageInfo | null;
 }
 
@@ -33,7 +27,7 @@ export class CopilotEventNormalizer {
 
   constructor(private readonly options: CopilotEventNormalizerOptions) {}
 
-  normalize(event: CopilotSdkEvent): ProviderExecutionEvent[] {
+  normalize(event: CopilotSdkEvent): RequestedRunEvent[] {
     // Sub-agent output is not part of this layer's contract; the session also asks the
     // runtime not to stream it.
     if (event.agentId) {
@@ -66,111 +60,107 @@ export class CopilotEventNormalizer {
 
   private normalizeMessageDelta(
     data: Extract<CopilotSdkEvent, { type: 'assistant.message_delta' }>['data'],
-  ): ProviderExecutionEvent[] {
+  ): RequestedRunEvent[] {
     const started = this.ensureAssistantStarted(data.messageId);
     if (!data.deltaContent) {
       return started;
     }
     this.streamedMessageIds.add(data.messageId);
-    return [...started, this.event({ text: data.deltaContent, type: 'text_delta' })];
+    return [...started, { text: data.deltaContent, type: 'text_delta' }];
   }
 
   private normalizeMessage(
     data: Extract<CopilotSdkEvent, { type: 'assistant.message' }>['data'],
-  ): ProviderExecutionEvent[] {
+  ): RequestedRunEvent[] {
     const events = this.ensureAssistantStarted(data.messageId);
     if (!data.content || this.streamedMessageIds.has(data.messageId)) {
       return events;
     }
-    return [...events, this.event({ text: data.content, type: 'text_delta' })];
+    return [...events, { text: data.content, type: 'text_delta' }];
   }
 
   private normalizeReasoningDelta(
     data: Extract<CopilotSdkEvent, { type: 'assistant.reasoning_delta' }>['data'],
-  ): ProviderExecutionEvent[] {
+  ): RequestedRunEvent[] {
     if (!data.deltaContent) {
       return [];
     }
     this.streamedReasoningIds.add(data.reasoningId);
-    return [this.event({ text: data.deltaContent, type: 'thinking_delta' })];
+    return [{ text: data.deltaContent, type: 'thinking_delta' }];
   }
 
   private normalizeReasoning(
     data: Extract<CopilotSdkEvent, { type: 'assistant.reasoning' }>['data'],
-  ): ProviderExecutionEvent[] {
+  ): RequestedRunEvent[] {
     if (!data.content || this.streamedReasoningIds.has(data.reasoningId)) {
       return [];
     }
-    return [this.event({ text: data.content, type: 'thinking_delta' })];
+    return [{ text: data.content, type: 'thinking_delta' }];
   }
 
   private normalizeToolStart(
     data: Extract<CopilotSdkEvent, { type: 'tool.execution_start' }>['data'],
-  ): ProviderExecutionEvent[] {
-    return [this.event({
+  ): RequestedRunEvent[] {
+    return [{
       input: toRecord(data.arguments),
       name: data.toolName,
       providerPayload: { rawInput: data.arguments, rawName: data.toolName },
       toolCallId: data.toolCallId,
       toolScope: { kind: 'main' },
       type: 'tool_started',
-    })];
+    }];
   }
 
   private normalizeToolOutput(
     data: Extract<CopilotSdkEvent, { type: 'tool.shell_output' }>['data'],
-  ): ProviderExecutionEvent[] {
+  ): RequestedRunEvent[] {
     if (!data.text) {
       return [];
     }
-    return [this.event({
+    return [{
       content: data.text,
       toolCallId: data.toolCallId,
       toolScope: { kind: 'main' },
       type: 'tool_output',
-    })];
+    }];
   }
 
   private normalizeToolComplete(
     data: Extract<CopilotSdkEvent, { type: 'tool.execution_complete' }>['data'],
-  ): ProviderExecutionEvent[] {
-    return [this.event({
+  ): RequestedRunEvent[] {
+    return [{
       content: readToolResultContent(data),
       isError: !data.success,
       providerPayload: { rawOutput: data },
       toolCallId: data.toolCallId,
       toolScope: { kind: 'main' },
       type: 'tool_completed',
-    })];
+    }];
   }
 
-  private normalizeUsage(data: CopilotUsageEventData): ProviderExecutionEvent[] {
+  private normalizeUsage(data: CopilotUsageEventData): RequestedRunEvent[] {
     const usage = this.options.buildUsage(data);
-    return usage ? [this.event({ type: 'usage_updated', usage })] : [];
+    return usage ? [{ type: 'usage_updated', usage }] : [];
   }
 
   private normalizeSessionError(
     data: Extract<CopilotSdkEvent, { type: 'session.error' }>['data'],
-  ): ProviderExecutionEvent[] {
+  ): RequestedRunEvent[] {
     if (!data.message) {
       return [];
     }
-    return [this.event({ level: 'warning', message: data.message, type: 'notice' })];
+    return [{ level: 'warning', message: data.message, type: 'notice' }];
   }
 
-  private ensureAssistantStarted(messageId?: string): ProviderExecutionEvent[] {
+  private ensureAssistantStarted(messageId?: string): RequestedRunEvent[] {
     if (this.assistantStarted) {
       return [];
     }
     this.assistantStarted = true;
-    return [this.event({
+    return [{
       ...(messageId ? { nativeAssistantId: messageId } : {}),
       type: 'assistant_message_started',
-    })];
-  }
-
-  private event(event: CopilotExecutionEventDraft): ProviderExecutionEvent {
-    return { ...event, scope: this.options.nextScope() };
+    }];
   }
 }
 

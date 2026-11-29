@@ -1,43 +1,28 @@
-# Core Infrastructure
+# Core constraints
 
-`src/core/` is provider-neutral infrastructure. Features depend on core contracts; providers implement those contracts behind the registry boundary.
+- Provider lifecycle leases fence provider-wide transitions; they must not acquire tab turn state. Registries must not absorb registered-service lifecycle/storage.
+- Callers resolve system instructions to literal text with the shared core prompt builders. Adapters deliver that text through native transport/replacement mechanics and kind-specific protocol framing; they never build, substitute or select prompts, or read prompt settings.
+- Inline Edit has a separate shared explicit prompt with host-provided date/Vault path. Do not append Custom Instructions; keep tool guidance capability-based.
+- New Linked content references use normalized path-only shape, excluding the Vault root. Legacy Note forms are decode-only. A directory reference changes neither CWD nor recursive ingestion.
 
-## Dependency Rules
+## Provider policy
 
-- `bootstrap/` defines provider-neutral persistence contracts and normalization, including recovery-only native locators. It must not interpret provider-native session formats or make those locators resumable.
-- `execution/` defines leases, sessions, requests, events, interactions, and lifecycle coordination. It must not construct concrete providers.
-- `providers/` defines registries, capabilities, routing, workspace-service contracts, and provider-state boundaries. Registrations supply the concrete implementations.
-- `process/` and `rpc/` provide mechanics only. Provider launch arguments, protocol extensions, retry policy, and message semantics stay provider-owned.
-- `auxiliary/` may orchestrate provider-neutral executions through core contracts but must not special-case a concrete provider.
+- Explicit execution model/reasoning choices are authoritative: adapters may translate or validate them, but cannot silently substitute saved/default effort. Null reasoning means no explicit override; omitted reasoning permits auxiliary defaults. High is the default effort; never silently choose another effort as a default.
+- Check the owning capabilities, registration, and UI config through `ProviderRegistry` and `ProviderWorkspaceRegistry` before sharing behavior across providers.
+- App/features may store opaque provider state but may not interpret native session/checkpoint fields. Providers normalize native payloads at the core boundary.
+- Conversation metadata and opaque provider state never persist inline binary/base64 payloads (including `ToolResultDetails.resultImages` data); native transcripts keep the bytes.
+- Live output and history replay remain separate. Application metadata changes never edit or delete native history files; explicit native session operations belong to providers.
+- Persisted provider settings require runtime decoding; invalid permission/tool/sandbox modes fail closed. Writers merge provider-owned configuration.
+- Session tools have one neutral contract: providers expose them only to sessions configured with a session-tool port and call them through `invokeSessionTool`, which denies every policy except `provider-default`. Claudian auto-approves them: any native approval request for them is allowed without prompting the user. The loopback endpoint binds 127.0.0.1, rejects browser `Origin`s and foreign `Host`s, and carries caller identity only in unguessable, revocable route ids.
+- Declare `supportsSessionTools` only for providers that expose these tools. Session mentions and prompt instructions require this capability; receiving a message from another session does not.
+- Runtime-discovered commands are read-only. Auxiliary queries own their sessions, cancellation, and interactions independently from chat; a provider may share its own process across consumers.
+- The shared model catalog owns selection policy; providers retain discovery, native metadata, and persistence. Only selected models persist. Startup fills missing selected-model reasoning metadata through provider-native discovery; no hardcoded model effort migrations. Started conversations keep an unavailable selection visible as unavailable rather than silently defaulting; blank drafts and the new-session default move to their provider's first enabled model, staying unavailable only while that provider lists none.
+- Explicit selected-model order is durable user preference, including a full-list order; do not collapse it to legacy null/native-default ordering. Chat options, the toolbar, settings, and default resolution preserve that order.
 
-Core must consume provider data through explicit contracts. Do not branch on provider IDs when a capability can express the distinction or promote provider-native state into a shared type.
+## Persistence and model resolution
 
-## State Ownership
-
-- `ProviderExecutionLifecycleRegistry` is the source of truth for provider generations, transition fencing, and live session leases. It does not own per-tab turn state or impose a global execution-capacity policy.
-- Provider execution sessions own native runtime interaction behind the `ProviderExecutionSession` contract.
-- The provider-default main-agent system prompt is one shared Claudian prompt across all providers for the same settings and dynamic sections. Provider adapters may differ in transport and replacement lifecycle, but must not select a provider-specific prompt profile or omit shared sections.
-- Provider-default dynamic system-prompt sections are ephemeral execution configuration. Providers include them in effective prompt identity, but Chat must not encode them as user input or persist them in the accepted-input ledger.
-- Inline Edit uses one provider-neutral explicit system prompt across all providers. Its runtime context receives the host-provided current date and Vault absolute path; keep tool guidance capability-based, and do not append Main Chat dynamic sections or Custom Instructions.
-- `ProviderExecutionRequest.context.linkedContent` is the canonical provider-neutral Linked content reference. New writes use one normalized path-only shape for Notes, folders, or missing content; the Vault root is not a valid target. Compatibility decoders may accept legacy current/linked-Note forms, but providers and features must not emit them. A directory reference is context metadata, not a CWD or recursive-ingestion request.
-- Bootstrap persistence stores Claudian metadata and input ledgers. Provider transcript files remain provider-owned and read-only. New session metadata is device-scoped by the same filesystem-safe opaque installation key used for host-scoped provider settings; device directories and assignment fences use that key directly without deriving a second identity, and construction fails closed unless its installation seed is durable. Unscoped `.claudian/sessions` metadata remains writable until explicit assignment writes a durable shared ownership fence and moves it into the current device namespace. Readers plus metadata and input-ledger writers must treat that fence as authoritative even when stale unscoped metadata remains. Deletion markers live in the authority they delete, so an unscoped deletion cannot hide assigned device metadata. Very old `.claude/sessions` metadata is only a compatibility input that migrates into the unscoped namespace. Never auto-assign metadata to a device or copy it between live authorities.
-- Registries own registration and lookup; they do not absorb the lifecycle or storage responsibilities of the registered service.
-- The decision-complete shared Collab wire contract is owned solely by the standalone `@claudian-collab/protocol` package and consumed as an exact registry dependency. `src/core/collab/` retains client-only feature/composer ports, Project selection, local review/conflict/operation projections, and the common discriminated LAN/Cloud Project model. Core must not re-export package symbols, maintain a parallel operation inventory, or copy shared codecs, routes, capabilities, events, limits, errors, or versions. LAN HTTP/event bindings remain application-owned; Cloud binding contracts remain package-owned.
-- `CollabFeaturePort` exposes complete presentation-facing review and Ticket detail reads. `CollabBoundedQueryPort` is the separate first-page and continuation-page capability for bounded Runtime consumers; do not add cursor-bearing aliases to the generic feature facade or cache incomplete detail as if it were complete.
-- `CollabConflictSession` is a read-only immutable conflict descriptor, optionally paired with a prepared publication review. Per-file resolution decisions are not a core state machine: Contributors and Agents edit the real Project, and Publish validates that committed result.
-
-## Routing Rules
-
-- Title generation routes by the global `titleGenerationModel`, independently of the active chat provider. Core owns its shared prompt, parsing, cancellation, and callback flow over ephemeral execution sessions.
-- For instruction refinement and inline edit, core owns multi-turn orchestration and response parsing; provider backends own native continuation, tools, and lifecycle behavior.
-- Resolve provider workspace services through `ProviderWorkspaceRegistry`, not concrete providers.
-- Chat model resolution distinguishes historical provider ownership from current enabled-option availability. Global future-tab fallback and conversation fallback may use only current provider options and a validated provider-owned default; opaque historical ownership alone is not availability.
-- For an unavailable durable conversation selection, `ConversationModelResolution.model` remains the readable stored value and `modelToPersist` carries the desired fallback. Readers must not project `modelToPersist`; the application repository publishes it only after persistence succeeds.
-- Provider alias canonicalization used during availability checks must not choose a fallback model. Fallback policy remains a separate ordered/default resolution step.
-- Provider fallback order is the registry's explicit blank-tab display order. Do not derive fallback from display-name sorting, registration insertion order, or the current settings projection.
-
-## Gotchas
-
-- Missing historical model selections are recovered through `ProviderConversationHistoryService`; core defines the contract, providers interpret native history, and the application repository coordinates persistence and race fencing.
-- Command discovery is provider-owned; do not normalize provider-specific discovery sources in feature code.
-- Provider command caches and live snapshots are resource-generation fenced; cache identities contain only provider-owned non-secret fingerprints and monotonic generations.
+- Device metadata and host-scoped provider settings use one durable filesystem-safe installation key. Do not derive another identity or initialize the namespace before the seed is durable.
+- Native sessions belong to the provider CLI. Claudian never changes a conversation's binding in reaction to the environment or the harness: a runtime-input change (the whole configured environment, CLI path, execution target) only restarts the runtime; execution errors keep the binding; history reads only read and never retire or restore a binding by transcript availability. A missing native session fails the send with the localized `sessionUnavailable` error and leaves the record and binding untouched. Only Claudian-caused moves (vault relocation) and user actions (rewind, fork, compact, delete) change bindings. History-only locators written by earlier versions stay readable under the current store roots.
+- Historical provider ownership does not imply enabled-model availability. Readers expose the stored model until the repository durably adopts `modelToPersist`.
+- Alias canonicalization cannot choose a fallback. Fallback uses explicit registry blank-tab display order, not registration order, alphabetic order, or current settings projection.
+- Title generation uses the global title-model selection independently from chat. Auxiliary continuation remains provider-owned even when core owns orchestration/parsing.

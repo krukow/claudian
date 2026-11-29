@@ -8,9 +8,8 @@ describe('COPILOT_PROVIDER_CAPABILITIES', () => {
       reasoningControl: 'effort',
       supportsFork: false,
       supportsImageAttachments: false,
-      supportsInstructionMode: true,
+      supportsEphemeralSessions: false,
       supportsNativeHistory: true,
-      supportsPlanMode: false,
       supportsProviderCommands: true,
       supportsRewind: false,
       supportsTurnSteer: false,
@@ -20,7 +19,7 @@ describe('COPILOT_PROVIDER_CAPABILITIES', () => {
   it('offers resume without enabling fork or rewind', () => {
     expect(detectBuiltInCommand('/resume', COPILOT_PROVIDER_CAPABILITIES)?.command.action)
       .toBe('resume');
-    expect(detectBuiltInCommand('/fork', COPILOT_PROVIDER_CAPABILITIES)).toBeNull();
+    expect(detectBuiltInCommand('/side', COPILOT_PROVIDER_CAPABILITIES)).toBeNull();
     expect(COPILOT_PROVIDER_CAPABILITIES.supportsRewind).toBe(false);
   });
 

@@ -1,94 +1,64 @@
-import type { ProviderLinkedContentContext } from '../../../core/execution';
+import { buildContextFromHistory } from '@/core/prompt/historyContext';
+import { appendExecutionContext } from '@/core/prompt/promptContext';
+import { buildRecoveryPrompt, decodeRecoveryPrompt } from '@/core/prompt/recoveryPrompt';
+
+import type { ProviderExecutionContext } from '../../../core/execution';
 import type { ChatMessage, ImageAttachment } from '../../../core/types';
-import {
-  appendBrowserContext,
-  type BrowserSelectionContext,
-} from '../../../utils/browser';
-import {
-  appendCanvasContext,
-  type CanvasSelectionContext,
-} from '../../../utils/canvas';
-import {
-  appendLinkedContent,
-  appendLinkedContentBody,
-} from '../../../utils/context';
-import {
-  appendEditorContext,
-  type EditorSelectionContext,
-} from '../../../utils/editor';
-import { buildContextFromHistory, buildPromptWithHistoryContext } from '../../../utils/session';
-import type { AcpContentBlock } from '../../acp';
 
 export interface OpencodePromptRequest {
   text: string;
   images?: ImageAttachment[];
-  linkedContent?: ProviderLinkedContentContext;
-  editorSelection?: EditorSelectionContext | null;
-  browserSelection?: BrowserSelectionContext | null;
-  canvasSelection?: CanvasSelectionContext | null;
-  externalContextPaths?: string[];
+  context?: ProviderExecutionContext;
 }
 
-export function buildOpencodePromptText(
-  request: OpencodePromptRequest,
-  conversationHistory: ChatMessage[] = [],
-): string {
-  let prompt = request.text;
-
-  if (request.linkedContent) {
-    prompt = request.linkedContent.content === undefined
-      ? appendLinkedContent(prompt, request.linkedContent.path)
-      : appendLinkedContentBody(
-        prompt,
-        request.linkedContent.path,
-        request.linkedContent.content,
-      );
-  }
-
-  if (request.editorSelection && request.editorSelection.mode !== 'none') {
-    prompt = appendEditorContext(prompt, request.editorSelection);
-  }
-
-  if (request.browserSelection) {
-    prompt = appendBrowserContext(prompt, request.browserSelection);
-  }
-
-  if (request.canvasSelection) {
-    prompt = appendCanvasContext(prompt, request.canvasSelection);
-  }
-
-  if (conversationHistory.length > 0) {
-    const historyContext = buildContextFromHistory(conversationHistory);
-    prompt = buildPromptWithHistoryContext(
-      historyContext,
-      prompt,
-      prompt,
-      conversationHistory,
-    );
-  }
-
-  return prompt;
+/** The span of the composed prompt text that the user typed. */
+export interface OpencodeTextRange {
+  readonly start: number;
+  readonly end: number;
 }
 
-export function buildOpencodePromptBlocks(
+/** A native attachment, sent by URI. */
+export interface OpencodePromptFile {
+  readonly uri: string;
+}
+
+/** Native prompt input: composed text plus attached files. */
+export interface OpencodePrompt {
+  readonly text: string;
+  readonly files: readonly OpencodePromptFile[];
+  /** Absent when replayed history already ends with this turn's query. */
+  readonly userText: OpencodeTextRange | null;
+}
+
+function composeOpencodePromptText(
+  request: OpencodePromptRequest,
+  conversationHistory: ChatMessage[],
+): { text: string; userText: OpencodeTextRange | null } {
+  // Captured context always follows the typed text.
+  const prompt = appendExecutionContext(request.text, request.context);
+
+  const historyContext = buildContextFromHistory(conversationHistory);
+  if (!historyContext) {
+    return { text: prompt, userText: { start: 0, end: request.text.length } };
+  }
+  // Replayed history stays in an envelope that history readers strip.
+  const text = buildRecoveryPrompt(historyContext, prompt, conversationHistory);
+  const start = text.length - prompt.length;
+  return {
+    text,
+    userText: decodeRecoveryPrompt(text)?.currentInput != null
+      ? { start, end: start + request.text.length }
+      : null,
+  };
+}
+
+export function buildOpencodePrompt(
   request: OpencodePromptRequest,
   conversationHistory: ChatMessage[] = [],
-): AcpContentBlock[] {
-  const blocks: AcpContentBlock[] = [
-    { type: 'text', text: buildOpencodePromptText(request, conversationHistory) },
-  ];
-
-  for (const image of request.images ?? []) {
-    if (!image.data) {
-      continue;
-    }
-
-    blocks.push({
-      data: image.data,
-      mimeType: image.mediaType,
-      type: 'image',
-    });
-  }
-
-  return blocks;
+): OpencodePrompt {
+  const { text, userText } = composeOpencodePromptText(request, conversationHistory);
+  const files = (request.images ?? []).flatMap(image => (
+    image.data ? [{ uri: `data:${image.mediaType};base64,${image.data}` }] : []
+  ));
+  return { text, files, userText };
 }

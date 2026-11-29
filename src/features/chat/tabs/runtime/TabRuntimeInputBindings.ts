@@ -1,99 +1,77 @@
+import type { TabRuntimeConstructionContext } from '@/features/chat/tabs/runtime/TabRuntimeConstruction';
 import {
+  cancelSelectedDestinationTurn,
+  handleComposerMenuKeydown,
+  hasCancellableSelectedWork,
   sendTabInputMessageFromEnterKey,
   sendTabInputMessageFromExplicitEnterShortcut,
-} from '../TabInputEvents';
-import { commitProvisionalTab } from '../TabLifecycle';
-import type { TabControllers, TabInputBindings, TabUIComponents } from '../types';
-import type {
-  PublishedTabRuntimeRef,
-  TabRuntimeConstructionContext,
-  TabRuntimeShellBundle,
-} from './TabRuntimeConstruction';
+} from '@/features/chat/tabs/TabInputEvents';
+import type { AssembledTabRuntime } from '@/features/chat/tabs/types';
+import { t } from '@/i18n/i18n';
 
 export function buildTabRuntimeInputBindings(
-  shell: TabRuntimeShellBundle,
-  ui: TabUIComponents,
-  controllers: TabControllers,
+  tab: AssembledTabRuntime,
   options: TabRuntimeConstructionContext,
-  runtimeRef: PublishedTabRuntimeRef,
-): TabInputBindings {
-  const { dom, state } = shell;
+): void {
+  const { controllers, dom, ui } = tab;
   const { plugin } = options;
-  const stopResponse = (): void => controllers.inputController.cancelStreaming();
-  ui.stopResponseButton.addEventListener('click', stopResponse);
-  options.registerCleanup(
-    'tab stop response binding',
-    () => ui.stopResponseButton.removeEventListener('click', stopResponse),
-  );
-
-  let wasBangBashActive = ui.bangBashModeManager?.isActive() ?? false;
-  const syncBangBashSuppression = (): void => {
-    const isActive = ui.bangBashModeManager?.isActive() ?? false;
-    if (isActive === wasBangBashActive) return;
-    wasBangBashActive = isActive;
-
-    ui.composerDropdown.setEnabled(!isActive);
+  const { stopButton } = ui;
+  const toolbar = stopButton.parentElement!;
+  const refreshStop = (): void => {
+    const side = controllers.sideChatController;
+    const visible = hasCancellableSelectedWork(tab);
+    const sideTarget = side.destination === 'side' ? side.runtime : null;
+    const stopping = visible && (sideTarget
+      ? sideTarget.isStopping
+      : tab.state.isStreaming && tab.state.cancelRequested);
+    // An inline question or approval replaces the input box, including its toolbar.
+    const parent = (sideTarget?.state ?? tab.state).requiresAction ? dom.inputComposerEl : toolbar;
+    if (stopButton.parentElement !== parent) parent.appendChild(stopButton);
+    if (stopButton.hidden === !visible && stopButton.disabled === stopping) return;
+    stopButton.hidden = !visible;
+    stopButton.disabled = stopping;
+    stopButton.textContent = t(stopping ? 'chat.responseControl.stopping' : 'chat.responseControl.stop');
   };
+  refreshStop();
+  const unsubscribe = tab.session.runtime.subscribe(refreshStop);
+  const stop = () => { if (options.isRuntimeLive(tab)) cancelSelectedDestinationTurn(tab); };
+  stopButton.addEventListener('click', stop);
+  options.registerCleanup('tab stop control', () => {
+    stopButton.removeEventListener('click', stop);
+    unsubscribe();
+  });
 
   const keydownHandler = (event: KeyboardEvent) => {
-    const tab = runtimeRef.requirePublished();
-    if (ui.bangBashModeManager?.isActive()) {
-      ui.bangBashModeManager.handleKeydown(event);
-      syncBangBashSuppression();
+    if (event.key === 'Escape' && event.defaultPrevented) return;
+    if ((event.target as HTMLElement | null)?.closest?.('button, a')) return;
+    if (!options.isRuntimeLive(tab)) return;
+    if (sendTabInputMessageFromExplicitEnterShortcut(tab, plugin.settings, event)) {
       return;
     }
 
-    if (ui.bangBashModeManager?.handleTriggerKey(event)) {
-      syncBangBashSuppression();
-      return;
-    }
+    if (handleComposerMenuKeydown(tab, event)) return;
 
-    if (ui.instructionModeManager.isActive()) {
-      ui.instructionModeManager.handleKeydown(event);
-      return;
-    }
-
-    if (sendTabInputMessageFromExplicitEnterShortcut(tab, event)) {
-      return;
-    }
-
-    if (controllers.inputController.handleResumeKeydown(event)) {
-      return;
-    }
-
-    if (ui.composerDropdown.handleKeydown(event)) {
-      return;
-    }
-
-    if (event.key === 'Escape' && !event.isComposing && state.isStreaming) {
-      event.preventDefault();
-      controllers.inputController.cancelStreaming();
-      return;
+    if (event.key === 'Escape' && !event.isComposing) {
+      if (cancelSelectedDestinationTurn(tab)) {
+        event.preventDefault();
+        return;
+      }
     }
 
     if (sendTabInputMessageFromEnterKey(tab, plugin.settings, event)) {
       return;
     }
   };
-  dom.inputEl.addEventListener('keydown', keydownHandler);
+  dom.inputEl.addEventListener('keydown', keydownHandler, true);
   options.registerCleanup(
     'tab input keydown binding',
-    () => dom.inputEl.removeEventListener('keydown', keydownHandler),
+    () => dom.inputEl.removeEventListener('keydown', keydownHandler, true),
   );
 
   const inputHandler = () => {
-    commitProvisionalTab(runtimeRef.requirePublished());
-    ui.instructionModeManager.handleInputChange();
-    if (
-      !ui.bangBashModeManager?.isActive()
-      && !ui.instructionModeManager.isActive()
-    ) {
-      ui.composerDropdown.handleInputChange();
-    } else {
-      ui.composerDropdown.hide();
-    }
-    ui.bangBashModeManager?.handleInputChange();
-    syncBangBashSuppression();
+    tab.session.claimUserOwnership();
+    controllers.sideChatController.handleComposerInput();
+    ui.composerDropdown.handleInputChange();
   };
   dom.inputEl.addEventListener('input', inputHandler);
   options.registerCleanup(
@@ -101,137 +79,19 @@ export function buildTabRuntimeInputBindings(
     () => dom.inputEl.removeEventListener('input', inputHandler),
   );
 
-  const scrollThreshold = 20;
-  let navigationScrollIntent: 'away' | 'bottom' | null = null;
-
-  const isAutoScrollAllowed = (): boolean => plugin.settings.enableAutoScroll ?? true;
-  const isMessagesAtBottom = (): boolean => {
-    const { scrollTop, scrollHeight, clientHeight } = dom.messagesEl;
-    return scrollHeight - scrollTop - clientHeight <= scrollThreshold;
+  const composerFocusOut = (event: FocusEvent) => {
+    const target = event.relatedTarget as Node | null;
+    if (target && dom.inputComposerEl.contains(target)) return;
+    controllers.conversationController.cancelBranchDraft();
   };
-
-  ui.navigationSidebar.setOnScrollIntent((intent) => {
-    navigationScrollIntent = intent;
-    const enabled = intent === 'bottom' && isAutoScrollAllowed();
-    state.autoScrollEnabled = enabled;
+  dom.inputComposerEl.addEventListener('focusout', composerFocusOut);
+  options.registerCleanup('tab branch draft focus binding', () => {
+    dom.inputComposerEl.removeEventListener('focusout', composerFocusOut);
   });
+
+  // The transcript's follow owner interprets navigation; geometry-only scroll events cannot override it.
+  ui.navigationSidebar.setOnScrollIntent(intent => tab.renderer.follow.setNavigationIntent(intent));
   options.registerCleanup('tab scroll navigation binding', () => {
     ui.navigationSidebar.setOnScrollIntent(null);
   });
-
-  const nativeBoundaryScrollKeys = new Set(['end', 'home']);
-  const nativePageScrollKeys = new Set(['pagedown', 'pageup']);
-  const nativeArrowScrollKeys = new Set(['arrowdown', 'arrowup']);
-  const userScrollIntentHandler = (event: Event) => {
-    if (event.type === 'wheel') {
-      const wheelEvent = event as WheelEvent;
-      if (wheelEvent.deltaY > 0 && isMessagesAtBottom()) {
-        if (navigationScrollIntent === 'away') return;
-        state.autoScrollEnabled = isAutoScrollAllowed();
-        return;
-      }
-    }
-    if (event.type === 'keydown') {
-      const keyboardEvent = event as KeyboardEvent;
-      const settings = plugin.settings.keyboardNavigation;
-      const key = keyboardEvent.key.toLowerCase();
-      const hasControlModifier = keyboardEvent.ctrlKey || keyboardEvent.metaKey;
-      const isConfiguredScrollKey = !hasControlModifier
-        && !keyboardEvent.altKey
-        && !keyboardEvent.shiftKey && (
-        key === settings.scrollUpKey.toLowerCase()
-        || key === settings.scrollDownKey.toLowerCase()
-      );
-      const target = keyboardEvent.target as HTMLElement | null;
-      const targetTag = target?.tagName;
-      const isTextEntryTarget = targetTag === 'INPUT'
-        || targetTag === 'SELECT'
-        || targetTag === 'TEXTAREA'
-        || target?.isContentEditable === true;
-      const isActivatableTarget = targetTag === 'A'
-        || targetTag === 'BUTTON'
-        || targetTag === 'SUMMARY'
-        || target?.getAttribute?.('role') === 'button';
-      const isNativeBoundaryScrollKey = !keyboardEvent.altKey
-        && !keyboardEvent.shiftKey
-        && nativeBoundaryScrollKeys.has(key)
-        && !isTextEntryTarget;
-      const isNativePageScrollKey = !hasControlModifier
-        && !keyboardEvent.altKey
-        && !keyboardEvent.shiftKey
-        && nativePageScrollKeys.has(key)
-        && !isTextEntryTarget;
-      const isNativeArrowScrollKey = !keyboardEvent.altKey
-        && !keyboardEvent.shiftKey
-        && nativeArrowScrollKeys.has(key)
-        && !isTextEntryTarget
-        && !isActivatableTarget;
-      const isNativeSpaceScrollKey = key === ' '
-        && !hasControlModifier
-        && !keyboardEvent.altKey
-        && !isTextEntryTarget
-        && !isActivatableTarget;
-      const isNativeScrollKey = isNativeBoundaryScrollKey
-        || isNativePageScrollKey
-        || isNativeArrowScrollKey
-        || isNativeSpaceScrollKey;
-      if (!isConfiguredScrollKey && !isNativeScrollKey) {
-        return;
-      }
-    }
-    if (event.type === 'pointerdown') {
-      const pointerEvent = event as PointerEvent;
-      if (pointerEvent.target !== dom.messagesEl) return;
-      const scrollbarWidth = dom.messagesEl.offsetWidth - dom.messagesEl.clientWidth;
-      if (scrollbarWidth <= 0 || dom.messagesEl.scrollHeight <= dom.messagesEl.clientHeight) return;
-      const bounds = dom.messagesEl.getBoundingClientRect();
-      const pointerX = pointerEvent.clientX - bounds.left;
-      const direction = dom.messagesEl.ownerDocument.defaultView
-        ?.getComputedStyle?.(dom.messagesEl).direction;
-      const isInScrollbarGutter = direction === 'rtl'
-        ? pointerX <= scrollbarWidth
-        : pointerX >= bounds.width - scrollbarWidth;
-      if (!isInScrollbarGutter) return;
-    }
-    navigationScrollIntent = null;
-    state.autoScrollEnabled = false;
-  };
-  const userScrollIntentEvents = [
-    'wheel',
-    'touchmove',
-    'pointerdown',
-    'keydown',
-  ] as const;
-  for (const eventName of userScrollIntentEvents) {
-    dom.messagesEl.addEventListener(eventName, userScrollIntentHandler, { passive: true });
-  }
-  options.registerCleanup('tab user scroll intent binding', () => {
-    for (const eventName of userScrollIntentEvents) {
-      dom.messagesEl.removeEventListener(eventName, userScrollIntentHandler);
-    }
-  });
-
-  const scrollHandler = () => {
-    if (!isAutoScrollAllowed()) {
-      navigationScrollIntent = null;
-      state.autoScrollEnabled = false;
-      return;
-    }
-
-    if (navigationScrollIntent === 'bottom') return;
-
-    if (!isMessagesAtBottom()) {
-      navigationScrollIntent = null;
-      state.autoScrollEnabled = false;
-      return;
-    }
-
-    if (navigationScrollIntent === 'away') return;
-    state.autoScrollEnabled = true;
-  };
-  dom.messagesEl.addEventListener('scroll', scrollHandler, { passive: true });
-  options.registerCleanup('tab message scroll binding', () => {
-    dom.messagesEl.removeEventListener('scroll', scrollHandler);
-  });
-  return { installed: true };
 }

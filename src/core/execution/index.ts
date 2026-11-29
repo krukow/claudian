@@ -1,4 +1,17 @@
 export {
+  type BranchableExecutionSession,
+  type ConversationBranchRecoveryRequest,
+  type ConversationBranchRequest,
+  type ConversationBranchResult,
+  type ConversationBranchState,
+  isBranchableExecutionSession,
+} from './BranchableExecutionSession';
+export { ExecutionEventQueue } from './ExecutionEventQueue';
+export {
+  type PendingInteraction,
+  PendingInteractionLedger,
+} from './PendingInteractionLedger';
+export {
   type ProviderExecutionBackend,
   type ProviderNativePersistence,
   type ProviderNativeResumeSeed,
@@ -11,22 +24,28 @@ export {
   type ProviderBackgroundEventScope,
   type ProviderBackgroundOutputEvent,
   type ProviderBackgroundTurnCompletedEvent,
+  type ProviderBackgroundTurnCompletionReason,
   type ProviderBackgroundTurnStartedEvent,
   type ProviderCancelledEvent,
   type ProviderCitationsEvent,
+  type ProviderCommandsChangedEvent,
   type ProviderContextCompactedEvent,
   type ProviderExecutionErrorCategory,
   type ProviderExecutionErrorEvent,
   type ProviderExecutionEvent,
   type ProviderExecutionEventScope,
-  type ProviderModeChangedEvent,
   type ProviderNoticeEvent,
+  type ProviderPermissionModeChangedEvent,
   type ProviderRequestedEventScope,
   type ProviderRequestedExecutionEvent,
   type ProviderSessionErrorEvent,
   type ProviderSessionEvent,
   type ProviderSessionEventScope,
   type ProviderSessionStateChangedEvent,
+  type ProviderStopHookEvent,
+  type ProviderSubagentProgressEvent,
+  type ProviderSubagentUpdatedEvent,
+  type ProviderTaskNotificationEvent,
   type ProviderTextDeltaEvent,
   type ProviderThinkingDeltaEvent,
   type ProviderToolCompletedEvent,
@@ -39,6 +58,7 @@ export {
   type ProviderUsageUpdatedEvent,
   type ProviderUserMessageStartedEvent,
   type ToolExecutionScope,
+  type WithoutEventScope,
 } from './ProviderExecutionEvent';
 export {
   type ProviderExecutionInvalidationReason,
@@ -56,25 +76,30 @@ export {
   type ProviderExecutionContext,
   type ProviderExecutionInputBlock,
   type ProviderExecutionRequest,
+  type ProviderExplicitInstructionPurpose,
+  type ProviderHistoryMessage,
   type ProviderLinkedContentContext,
   type ProviderSystemInstructions,
   type ProviderToolPolicy,
+  toProviderHistory,
 } from './ProviderExecutionRequest';
 export {
   type ProviderExecutionRun,
   type ProviderExecutionSession,
 } from './ProviderExecutionSession';
 export {
+  type ProviderActionKind,
+  type ProviderActionSummary,
+  type ProviderApprovalChoice,
   type ProviderApprovalDecisionOption,
   type ProviderApprovalInteractionRequest,
   type ProviderApprovalInteractionResponse,
   type ProviderInteractionDismissReason,
   type ProviderInteractionIdentity,
   type ProviderInteractionPort,
-  type ProviderPlanInteractionRequest,
-  type ProviderPlanInteractionResponse,
   type ProviderQuestionInteractionRequest,
   type ProviderQuestionInteractionResponse,
+  resolveApprovalChoice,
 } from './ProviderInteractionPort';
 export {
   type ProviderSessionInvalidation,
@@ -83,15 +108,28 @@ export {
   type ProviderSessionStatus,
 } from './ProviderSessionSnapshot';
 export {
+  isSessionToolPolicyAllowed,
+  type ProviderSessionToolPort,
+} from './ProviderSessionToolPort';
+export {
+  type RequestedRunCancelSource,
+  RequestedRunChannel,
+  type RequestedRunChannelOptions,
+  type RequestedRunEvent,
+  type RequestedRunTerminalEvent,
+} from './RequestedRunChannel';
+export {
   type ChatRewindConflict,
   type ChatRewindMode,
   type ChatRewindPreview,
   type ChatRewindResult,
   type ChatRewindSessionStrategy,
-  isModeConfigurableExecutionSession,
   isRewindableExecutionSession,
   isSteerableExecutionSession,
-  type ModeConfigurableExecutionSession,
   type RewindableExecutionSession,
   type SteerableExecutionSession,
 } from './RewindableExecutionSession';
+export {
+  SessionSnapshotState,
+  type SessionSnapshotStateOptions,
+} from './SessionSnapshotState';

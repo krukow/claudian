@@ -1,11 +1,14 @@
-import { type App, Modal } from 'obsidian';
+import type { App } from 'obsidian';
+
+import { t } from '@/i18n/i18n';
+import { AccessibleModal } from '@/shared/modals/AccessibleModal';
 
 import type {
   CopilotConnectionCoordinator,
   CopilotConnectionState,
 } from '../app/CopilotConnectionCoordinator';
 
-export class CopilotConnectionModal extends Modal {
+export class CopilotConnectionModal extends AccessibleModal {
   private unsubscribe: (() => void) | null = null;
 
   constructor(
@@ -17,9 +20,7 @@ export class CopilotConnectionModal extends Modal {
   }
 
   onOpen(): void {
-    this.setTitle('Connect Copilot');
-    this.modalEl.setAttribute('role', 'dialog');
-    this.modalEl.setAttribute('aria-modal', 'true');
+    this.setTitle(t('settings.copilot.connect'));
     this.unsubscribe = this.connection.subscribe(state => this.render(state));
     void this.connection.connect();
   }

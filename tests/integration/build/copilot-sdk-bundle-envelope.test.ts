@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+// @test-ci {"native":true,"inputs":["tests/fixtures/copilot/protocol4-cli.js"]}
 import { builtinModules, createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -7,7 +7,6 @@ import { build, stop } from 'esbuild';
 
 import * as copilotSdkBundleEnvelopeHelpers from '../../../scripts/copilotSdkBundleEnvelope.js';
 import * as desktopRuntimeAliasHelpers from '../../../scripts/desktopRuntimeAliases.js';
-import * as terserProductionBundleHelpers from '../../../scripts/terserProductionBundle.js';
 
 const {
   createCopilotSdkBundleEnvelopePlugin,
@@ -15,26 +14,8 @@ const {
   inspectCopilotBundleEnvelope,
 } = copilotSdkBundleEnvelopeHelpers;
 const { createDesktopRuntimeAliases } = desktopRuntimeAliasHelpers;
-const { minifyProductionBundle } = terserProductionBundleHelpers;
 
 const root = path.resolve(__dirname, '../../..');
-const performanceScript = readFileSync(
-  path.join(root, 'scripts/check-startup-performance.mjs'),
-  'utf8',
-);
-
-function budgetPolicyBytes(constantName: string): number {
-  const declaration = new RegExp(`export const ${constantName} = ([\\d_]+);`)
-    .exec(performanceScript);
-  if (!declaration) {
-    throw new Error(`check-startup-performance.mjs no longer exports ${constantName}`);
-  }
-  return Number(declaration[1].replaceAll('_', ''));
-}
-
-const forkBudgetBytes = budgetPolicyBytes('mainBudgetBytes');
-const upstreamCeilingBytes = budgetPolicyBytes('upstreamMainBudgetBytes');
-const preCopilotBaselineBytes = budgetPolicyBytes('preCopilotSdkBaselineMainBytes');
 
 /**
  * Ordinary SDK growth is not a regression, while the
@@ -45,7 +26,6 @@ const preCopilotBaselineBytes = budgetPolicyBytes('preCopilotSdkBaselineMainByte
  */
 const retainedSdkUpperBoundBytes = 290_000;
 const retainedSdkLowerBoundBytes = 50_000;
-const requiredProjectedHeadroomBytes = 100_000;
 
 /**
  * Native FFI is an ordinary SDK dependency; platform runtimes are optional dependencies.
@@ -87,7 +67,7 @@ async function bundleFixture(contents: string): Promise<{
     treeShaking: true,
     write: false,
   });
-  const source = await minifyProductionBundle(result.outputFiles[0].text);
+  const source = result.outputFiles[0].text;
 
   return {
     bytes: Buffer.byteLength(source, 'utf8'),
@@ -97,7 +77,6 @@ async function bundleFixture(contents: string): Promise<{
 }
 
 describe('Copilot SDK bundle envelope', () => {
-  let bundleBytes = 0;
   let bundleInputs: string[] = [];
   let bundleSource = '';
   let retainedSdkBytes = 0;
@@ -143,7 +122,6 @@ describe('Copilot SDK bundle envelope', () => {
       bundleFixture('export function probeNothing() { return 1; }'),
     ]);
 
-    bundleBytes = withSdk.bytes;
     bundleInputs = withSdk.inputs;
     bundleSource = withSdk.source;
     retainedSdkBytes = withSdk.bytes - withoutSdk.bytes;
@@ -278,16 +256,7 @@ describe('Copilot SDK bundle envelope', () => {
     expect(bundleSource).toContain('Content-Length');
   });
 
-  it('keeps the retained SDK within its allocation in the fork bundle budget', () => {
-    const projectedMainBytes = preCopilotBaselineBytes + retainedSdkBytes;
-
+  it('bounds the SDK contribution independently of the full production bundle budget', () => {
     expect(retainedSdkBytes).toBeLessThanOrEqual(retainedSdkUpperBoundBytes);
-    expect(preCopilotBaselineBytes + retainedSdkUpperBoundBytes)
-      .toBeLessThanOrEqual(forkBudgetBytes);
-    expect(projectedMainBytes).toBeLessThanOrEqual(forkBudgetBytes);
-    expect(forkBudgetBytes - projectedMainBytes)
-      .toBeGreaterThanOrEqual(requiredProjectedHeadroomBytes);
-    expect(forkBudgetBytes - upstreamCeilingBytes).toBe(400_000);
-    expect(bundleBytes).toBeGreaterThan(retainedSdkBytes);
   });
 });

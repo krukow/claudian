@@ -1,17 +1,14 @@
-const mockGetHostnameKey = jest.fn(() => 'host-a');
-
-jest.mock('../../../../src/utils/env', () => ({
-  ...jest.requireActual('../../../../src/utils/env'),
-  getHostnameKey: () => mockGetHostnameKey(),
-}));
+import { getProviderConfig } from '@/core/providers/providerConfig';
+import { opencodeModelPolicy } from '@/providers/opencode/OpencodeModelPolicy';
+import { projectOpencodeModelSettings } from '@/providers/opencode/settings';
 
 import {
-  DEFAULT_OPENCODE_PROVIDER_SETTINGS,
-  getOpencodeProviderSettings,
   normalizeOpencodeModelAliases,
   normalizeOpencodePreferredThinkingByModel,
-  normalizeOpencodeVisibleModels,
-  updateOpencodeProviderSettings,
+} from '../../../../src/providers/opencode/config';
+import {
+  getOpencodeProviderSettings,
+  updateOpencodeProviderSettings
 } from '../../../../src/providers/opencode/settings';
 
 describe('OpenCode settings normalization', () => {
@@ -22,36 +19,32 @@ describe('OpenCode settings normalization', () => {
   ];
 
   beforeEach(() => {
-    jest.clearAllMocks();
-    mockGetHostnameKey.mockReturnValue('host-a');
+    vi.clearAllMocks();
   });
 
-  it('enables Exa-backed web search in the default provider env', () => {
-    expect(DEFAULT_OPENCODE_PROVIDER_SETTINGS.environmentVariables).toBe('OPENCODE_ENABLE_EXA=1');
+  it('does not migrate saved variant model IDs into another selection', () => {
+    const settings = getOpencodeProviderSettings({      providerConfigs: {        opencode: {
+          discoveredModels,
+          visibleModels: ['anthropic/claude-sonnet-4/high', 'anthropic/claude-sonnet-4'],
+          preferredThinkingByModel: { 'anthropic/claude-sonnet-4/high': 'high' },
+          modelAliases: { 'anthropic/claude-sonnet-4/high': 'Saved alias' },
+        }      }    });
+    expect(settings.visibleModels).toEqual(['anthropic/claude-sonnet-4/high', 'anthropic/claude-sonnet-4']);
+    expect(settings.preferredThinkingByModel).toEqual({ 'anthropic/claude-sonnet-4/high': 'high' });
+    expect(settings.modelAliases).toEqual({ 'anthropic/claude-sonnet-4/high': 'Saved alias' });
   });
 
-  it('normalizes visible models to base model ids', () => {
-    expect(normalizeOpencodeVisibleModels([
-      'anthropic/claude-sonnet-4/high',
-      'anthropic/claude-sonnet-4',
-      'google/gemini-2.5-pro',
-    ], discoveredModels)).toEqual([
-      'anthropic/claude-sonnet-4',
-      'google/gemini-2.5-pro',
-    ]);
-  });
-
-  it('normalizes preferred thinking keys to base model ids', () => {
+  it('preserves preferred thinking keys', () => {
     expect(normalizeOpencodePreferredThinkingByModel({
       'anthropic/claude-sonnet-4/high': 'high',
       'google/gemini-2.5-pro': 'max',
-    }, discoveredModels)).toEqual({
-      'anthropic/claude-sonnet-4': 'high',
+    })).toEqual({
+      'anthropic/claude-sonnet-4/high': 'high',
       'google/gemini-2.5-pro': 'max',
     });
   });
 
-  it('hydrates provider settings with normalized base models and preferred thinking', () => {
+  it('hydrates provider settings without rewriting model identities', () => {
     expect(getOpencodeProviderSettings({
       providerConfigs: {
         opencode: {
@@ -72,7 +65,7 @@ describe('OpenCode settings normalization', () => {
       },
     })).toMatchObject({
       preferredThinkingByModel: {
-        'anthropic/claude-sonnet-4': 'high',
+        'anthropic/claude-sonnet-4/high': 'high',
       },
       cliPath: '/legacy/opencode',
       cliPathsByHost: {
@@ -80,14 +73,13 @@ describe('OpenCode settings normalization', () => {
         'host-b': '/host-b/opencode',
       },
       visibleModels: [
-        'anthropic/claude-sonnet-4',
+        'anthropic/claude-sonnet-4/high',
         'google/gemini-2.5-pro',
       ],
     });
   });
 
   it('preserves hostname-scoped CLI paths without assigning them to the current device', () => {
-    mockGetHostnameKey.mockReturnValue('device:current');
 
     const settings = getOpencodeProviderSettings({
       providerConfigs: {
@@ -119,23 +111,23 @@ describe('OpenCode settings normalization', () => {
     }).cliPathsByHost).toEqual({ 'host-a': '/host-a/opencode' });
   });
 
-  it('normalizes model aliases to base model ids and trims values', () => {
+  it('preserves model alias keys and trims values', () => {
     expect(normalizeOpencodeModelAliases({
       'anthropic/claude-sonnet-4/high': '  Sonnet  ',
       'google/gemini-2.5-pro': 'Gemini Pro',
       'unknown/model': 'ignored',
       'anthropic/claude-sonnet-4': '',
-    }, discoveredModels)).toEqual({
-      'anthropic/claude-sonnet-4': 'Sonnet',
+    })).toEqual({
+      'anthropic/claude-sonnet-4/high': 'Sonnet',
       'google/gemini-2.5-pro': 'Gemini Pro',
       'unknown/model': 'ignored',
     });
   });
 
   it('ignores non-string and non-object alias payloads', () => {
-    expect(normalizeOpencodeModelAliases(null, discoveredModels)).toEqual({});
-    expect(normalizeOpencodeModelAliases(['alias'], discoveredModels)).toEqual({});
-    expect(normalizeOpencodeModelAliases({ 'anthropic/claude-sonnet-4': 123 }, discoveredModels)).toEqual({});
+    expect(normalizeOpencodeModelAliases(null)).toEqual({});
+    expect(normalizeOpencodeModelAliases(['alias'])).toEqual({});
+    expect(normalizeOpencodeModelAliases({ 'anthropic/claude-sonnet-4': 123 })).toEqual({});
   });
 
   it('prunes aliases whose rawId is no longer visible when updating settings', () => {
@@ -161,10 +153,10 @@ describe('OpenCode settings normalization', () => {
 
     expect(next.visibleModels).toEqual(['anthropic/claude-sonnet-4']);
     expect(next.modelAliases).toEqual({ 'anthropic/claude-sonnet-4': 'Sonnet' });
-    expect((settings.providerConfigs as Record<string, any>).opencode.discoveredModels).toBeUndefined();
+    expect(projectOpencodeModelSettings(settings).discoveredModels).toBeUndefined();
   });
 
-  it('falls back active and saved OpenCode selections when the current model is removed from visible models', () => {
+  it('preserves active and saved OpenCode selections when the current model is removed from visible models', () => {
     const settings: Record<string, unknown> = {
       effortLevel: 'high',
       model: 'opencode:google/gemini-2.5-pro',
@@ -198,14 +190,14 @@ describe('OpenCode settings normalization', () => {
     });
 
     expect(next.visibleModels).toEqual(['openai/gpt-5']);
-    expect(settings.model).toBe('opencode:openai/gpt-5');
+    expect(settings.model).toBe('opencode:google/gemini-2.5-pro');
     expect(settings.effortLevel).toBe('high');
-    expect((settings.savedProviderModel as Record<string, string>).opencode).toBe('opencode:openai/gpt-5');
+    expect((settings.savedProviderModel as Record<string, string>).opencode).toBe('opencode:google/gemini-2.5-pro');
     expect((settings.savedProviderEffort as Record<string, string>).opencode).toBe('high');
-    expect(settings.titleGenerationModel).toBe('opencode:openai/gpt-5');
+    expect(settings.titleGenerationModel).toBe('opencode:google/gemini-2.5-pro');
   });
 
-  it('clears the OpenCode title model when all visible models are removed', () => {
+  it('preserves the OpenCode title model when all visible models are removed', () => {
     const settings: Record<string, unknown> = {
       providerConfigs: {
         opencode: {
@@ -221,7 +213,7 @@ describe('OpenCode settings normalization', () => {
     });
 
     expect(next.visibleModels).toEqual([]);
-    expect(settings.titleGenerationModel).toBe('');
+    expect(settings.titleGenerationModel).toBe('opencode:google/gemini-2.5-pro');
   });
 
   it('keeps runtime discovery in memory when updating provider settings', () => {
@@ -232,32 +224,27 @@ describe('OpenCode settings normalization', () => {
             { id: 'build', name: 'Build' },
           ],
           discoveredModels,
+          selectedMode: 'claudian-safe',
           visibleModels: ['anthropic/claude-sonnet-4'],
         },
       },
     };
 
     const next = updateOpencodeProviderSettings(settings, {
-      availableModes: [
-        { id: 'build', name: 'Build' },
-        { id: 'plan', name: 'Plan' },
-      ],
       discoveredModels: [
         ...discoveredModels,
         { label: 'OpenAI/GPT-5', rawId: 'openai/gpt-5' },
       ],
     });
 
-    expect(next.availableModes).toEqual([
-      { id: 'build', name: 'Build' },
-      { id: 'plan', name: 'Plan' },
-    ]);
     expect(next.discoveredModels).toEqual([
       ...discoveredModels,
       { label: 'OpenAI/GPT-5', rawId: 'openai/gpt-5' },
     ]);
-    expect((settings.providerConfigs as Record<string, any>).opencode.availableModes).toBeUndefined();
-    expect((settings.providerConfigs as Record<string, any>).opencode.discoveredModels).toBeUndefined();
+    // Retired mode-as-agent state is dropped from the persisted projection.
+    expect(projectOpencodeModelSettings(settings).availableModes).toBeUndefined();
+    expect(projectOpencodeModelSettings(settings).selectedMode).toBeUndefined();
+    expect(projectOpencodeModelSettings(settings).discoveredModels).toBeUndefined();
   });
 
   it('persists thinking options only for visible or selected OpenCode models', () => {
@@ -296,15 +283,12 @@ describe('OpenCode settings normalization', () => {
         { label: 'Low', value: 'low' },
       ],
     });
-    expect((settings.providerConfigs as Record<string, any>).opencode.thinkingOptionsByModel).toEqual({
+    expect(projectOpencodeModelSettings(settings).thinkingOptionsByModel).toEqual({
       'anthropic/claude-sonnet-4': [
         { label: 'High', value: 'high' },
       ],
-      'google/gemini-2.5-pro': [
-        { label: 'Low', value: 'low' },
-      ],
     });
-    expect((settings.providerConfigs as Record<string, any>).opencode.discoveredModels).toBeUndefined();
+    expect(projectOpencodeModelSettings(settings).discoveredModels).toBeUndefined();
   });
 
   it('hydrates persisted thinking options without requiring the full discovered model catalog', () => {
@@ -351,34 +335,12 @@ describe('OpenCode settings normalization', () => {
       environmentHash: 'OPENCODE_DB=/tmp/opencode.db',
     });
 
-    expect((settings.providerConfigs as Record<string, any>).opencode.thinkingOptionsByModel).toEqual({
+    expect(projectOpencodeModelSettings(settings).thinkingOptionsByModel).toEqual({
       'deepseek/deepseek-v4-pro': [
         { label: 'Low', value: 'low' },
         { label: 'Max', value: 'max' },
       ],
     });
-  });
-
-  it('normalizes saved custom OpenCode modes back to the managed safe mode', () => {
-    expect(getOpencodeProviderSettings({
-      providerConfigs: {
-        opencode: {
-          availableModes: [],
-          selectedMode: 'compaction',
-        },
-      },
-    }).selectedMode).toBe('claudian-safe');
-  });
-
-  it('normalizes the legacy build alias back to the managed YOLO mode', () => {
-    expect(getOpencodeProviderSettings({
-      providerConfigs: {
-        opencode: {
-          availableModes: [],
-          selectedMode: 'build',
-        },
-      },
-    }).selectedMode).toBe('claudian-yolo');
   });
 
   it('preserves legacy cliPath when no host-scoped path exists', () => {
@@ -417,7 +379,7 @@ describe('OpenCode settings normalization', () => {
     expect(next.cliPathsByHost).toEqual({
       'host-a': '/custom/opencode',
     });
-    expect((settings.providerConfigs as Record<string, any>).opencode.cliPathsByHost).toEqual({
+    expect(getProviderConfig(settings, 'opencode').cliPathsByHost).toEqual({
       'host-a': '/custom/opencode',
     });
   });
@@ -438,7 +400,7 @@ describe('OpenCode settings normalization', () => {
     const next = updateOpencodeProviderSettings(settings, snapshot);
 
     expect(next.cliPath).toBe('/legacy/opencode');
-    expect((settings.providerConfigs as Record<string, any>).opencode).toMatchObject({
+    expect(getProviderConfig(settings, 'opencode')).toMatchObject({
       cliPath: '/legacy/opencode',
       cliPathsByHost: {
         'host-b': '/other-host/opencode',
@@ -462,7 +424,7 @@ describe('OpenCode settings normalization', () => {
     });
 
     expect(next.cliPath).toBe('');
-    expect((settings.providerConfigs as Record<string, any>).opencode.cliPath).toBe('');
+    expect(getProviderConfig(settings, 'opencode').cliPath).toBe('');
 
     const cleared = updateOpencodeProviderSettings(settings, {
       cliPathsByHost: {},
@@ -470,9 +432,57 @@ describe('OpenCode settings normalization', () => {
 
     expect(cleared.cliPath).toBe('');
     expect(cleared.cliPathsByHost).toEqual({});
-    expect((settings.providerConfigs as Record<string, any>).opencode).toMatchObject({
+    expect(getProviderConfig(settings, 'opencode')).toMatchObject({
       cliPath: '',
       cliPathsByHost: {},
     });
   });
+});
+
+it('round-trips an own prototype-named alias and reasoning entry through configuration writers', () => {
+  const settings: Record<string, unknown> = {};
+  const aliases = JSON.parse('{"__proto__":"Gateway alias"}') as Record<string, string>;
+  const thinking = JSON.parse('{"__proto__":"high"}') as Record<string, string>;
+  updateOpencodeProviderSettings(settings, { visibleModels: ['__proto__'], modelAliases: aliases, preferredThinkingByModel: thinking });
+  const reloaded = getOpencodeProviderSettings(JSON.parse(JSON.stringify(settings)));
+  expect(Object.entries(reloaded.modelAliases)).toEqual([['__proto__', 'Gateway alias']]);
+  expect(Object.entries(reloaded.preferredThinkingByModel)).toEqual([['__proto__', 'high']]);
+});
+
+it.each(['constructor', 'toString', '__proto__'])('keeps the native OpenCode label and default reasoning for %s without own metadata', id => {
+  const settings: Record<string, unknown> = {};
+  updateOpencodeProviderSettings(settings, { visibleModels: [id], discoveredModels: [{ rawId: id, label: 'Gateway model' }] });
+  expect(opencodeModelPolicy.getModelOptions(settings)).toEqual([expect.objectContaining({ label: 'Gateway model' })]);
+  expect(typeof opencodeModelPolicy.getDefaultReasoningValue?.('opencode:' + id, settings)).toBe('string');
+  expect(opencodeModelPolicy.getReasoningOptions?.('opencode:' + id, settings)).toEqual([]);
+});
+
+it('projects a selected prototype-named OpenCode model with its own reasoning variants', () => {
+  const settings: Record<string, unknown> = {};
+  updateOpencodeProviderSettings(settings, { visibleModels: ['__proto__'], discoveredModels: [{ rawId: '__proto__', label: 'Gateway model' }],
+    thinkingOptionsByModel: JSON.parse('{"__proto__":[{"value":"high","label":"High"}]}'),
+  });
+  const reopened = getOpencodeProviderSettings({ providerConfigs: { opencode: JSON.parse(JSON.stringify(projectOpencodeModelSettings(settings))) } });
+  expect(Object.entries(reopened.thinkingOptionsByModel)).toEqual([['__proto__', [{ value: 'high', label: 'High' }]]]);
+});
+
+it.each([
+  { alias: undefined, label: 'Gateway model' },
+  { alias: 'Saved alias', label: 'Saved alias' },
+])('retains native upstream grouping when a prototype-named model uses $alias', ({ alias, label }) => {
+  const settings: Record<string, unknown> = {};
+  updateOpencodeProviderSettings(settings, { visibleModels: ['constructor'], discoveredModels: [{ rawId: 'constructor', label: 'Upstream/Gateway model' }],
+    modelAliases: alias ? { constructor: alias } : {},
+  });
+  expect(opencodeModelPolicy.getModelOptions(settings)).toEqual([expect.objectContaining({ value: 'opencode:constructor', group: 'Upstream', label })]);
+});
+
+it.each(['__proto__', 'ordinary-model'])('persists the first explicit reasoning choice for %s', id => {
+  const settings: Record<string, unknown> = {};
+  updateOpencodeProviderSettings(settings, { visibleModels: [id], discoveredModels: [{ rawId: id, label: 'Gateway model' }],
+    thinkingOptionsByModel: Object.fromEntries([[id, [{ value: 'high', label: 'High' }]]]),
+  });
+  opencodeModelPolicy.applyReasoningSelection?.('opencode:' + id, 'high', settings);
+  expect(Object.entries(getOpencodeProviderSettings(JSON.parse(JSON.stringify(settings))).preferredThinkingByModel))
+    .toEqual([[id, 'high']]);
 });

@@ -1,18 +1,17 @@
 import {
-  type ProviderExecutionBackend,
-  type ProviderExecutionEvent,
-  ProviderExecutionLifecycleRegistry,
-  ProviderExecutionRegistryDisposedError,
-  type ProviderExecutionRequest,
-  type ProviderExecutionRun,
-  type ProviderExecutionSession,
-  ProviderExecutionTransitionError,
-  type ProviderExecutionTransitionHook,
-  type ProviderExecutionTransitionScope,
-  type ProviderSessionConfig,
-  type ProviderSessionEvent,
-  type ProviderSessionSnapshot,
-  type ProviderSessionStatus,
+type ProviderExecutionBackend,
+ProviderExecutionLifecycleRegistry,
+ProviderExecutionRegistryDisposedError,
+type ProviderExecutionRequest,
+type ProviderExecutionRun,
+type ProviderExecutionSession,
+ProviderExecutionTransitionError,
+type ProviderExecutionTransitionHook,
+type ProviderExecutionTransitionScope,
+type ProviderSessionConfig,
+type ProviderSessionEvent,
+type ProviderSessionSnapshot,
+type ProviderSessionStatus
 } from '@/core/execution';
 
 class TestSession implements ProviderExecutionSession {
@@ -84,18 +83,72 @@ class TestBackend implements ProviderExecutionBackend {
   }
 }
 
+it('preserves leases for a provider that owns environment transitions while retaining unload disposal', async () => {
+  const registry = new ProviderExecutionLifecycleRegistry();
+  const backend = new TestBackend('shared-provider');
+  registry.registerTransitionHook('shared-provider', {
+    preserveSessions: () => true,
+    beforeTransition: () => undefined,
+  } as ProviderExecutionTransitionHook);
+  const lease = registry.acquire(backend, createSessionConfig(), 'chat');
+  await registry.runTransition(['shared-provider'], async () => {
+    expect(lease.isCurrent()).toBe(true);
+    expect(backend.sessions[0].disposeCalls).toBe(0);
+  });
+  expect(lease.isCurrent()).toBe(true);
+  await registry.dispose();
+  expect(lease.isCurrent()).toBe(false);
+  expect(backend.sessions[0].disposeCalls).toBe(1);
+});
+
+it('evaluates transition preservation for each session independently', async () => {
+  const registry = new ProviderExecutionLifecycleRegistry();
+  const backend = new TestBackend('mixed-provider');
+  const shared = registry.acquire(backend, createSessionConfig(), 'chat');
+  const independent = registry.acquire(backend, createSessionConfig(), 'chat');
+  registry.registerTransitionHook('mixed-provider', {
+    preserveSessions: (session?: ProviderExecutionSession) => session === shared.session,
+    beforeTransition: () => undefined,
+  });
+  await registry.runTransition(['mixed-provider'], async () => {
+    expect(shared.isCurrent()).toBe(true);
+    expect(independent.isCurrent()).toBe(false);
+    expect(backend.sessions[1].disposeCalls).toBe(1);
+  });
+  expect(shared.isCurrent()).toBe(true);
+  await registry.dispose();
+  expect(backend.sessions[0].disposeCalls).toBe(1);
+});
+
+it('invalidates retained leases when the transition disables their provider', async () => {
+  const registry = new ProviderExecutionLifecycleRegistry();
+  const backend = new TestBackend('shared-provider');
+  let enabled = true;
+  registry.registerTransitionHook('shared-provider', {
+    preserveSessions: () => enabled,
+    beforeTransition: () => undefined,
+  });
+  const lease = registry.acquire(backend, createSessionConfig(), 'chat');
+  const invalidated = vi.fn();
+  lease.onInvalidated(invalidated);
+  await registry.runTransition(['shared-provider'], async () => { enabled = false; });
+  expect(lease.isCurrent()).toBe(false);
+  expect(invalidated).toHaveBeenCalledTimes(1);
+  expect(backend.sessions[0].disposeCalls).toBe(1);
+  await registry.dispose();
+});
+
 function createSessionConfig(
   lifecycle: ProviderSessionConfig['lifecycle'] = 'persistent',
 ): ProviderSessionConfig {
   return {
     lifecycle,
     nativePersistence: 'provider-default',
-    vaultWorkingDirectory: '/vault',
+    workingDirectory: '/vault',
     interactionPort: {
-      requestApproval: jest.fn(),
-      askUserQuestion: jest.fn(),
-      requestPlanDecision: jest.fn(),
-      dismissInteraction: jest.fn(),
+      requestApproval: vi.fn(),
+      askUserQuestion: vi.fn(),
+      dismissInteraction: vi.fn(),
     },
   };
 }
@@ -168,7 +221,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
     const backend = new TestBackend('claude');
     const lease = registry.acquire(backend, createSessionConfig(), 'chat');
     const failure = { code: 'dispose-failed' };
-    jest.spyOn(lease.session, 'dispose').mockImplementation(() => {
+    vi.spyOn(lease.session, 'dispose').mockImplementation(() => {
       throw failure;
     });
 
@@ -184,7 +237,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
     const registry = new ProviderExecutionLifecycleRegistry();
     const backend = new TestBackend('claude', barrier.promise);
     const lease = registry.acquire(backend, createSessionConfig(), 'chat');
-    const mutation = jest.fn(async () => undefined);
+    const mutation = vi.fn(async () => undefined);
 
     const release = lease.release();
     const transition = registry.runTransition(['claude'], mutation);
@@ -205,7 +258,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
     const barrier = deferred();
     const registry = new ProviderExecutionLifecycleRegistry();
     const backend = new TestBackend('pi', barrier.promise);
-    const lease = registry.acquire(backend, createSessionConfig(), 'instruction');
+    const lease = registry.acquire(backend, createSessionConfig(), 'inline-edit');
 
     const release = lease.release();
     const disposal = registry.dispose();
@@ -230,7 +283,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
     const registry = new ProviderExecutionLifecycleRegistry();
     const backend = new TestBackend('codex', barrier.promise);
     const lease = registry.acquire(backend, createSessionConfig(), 'chat');
-    const mutation = jest.fn(async () => undefined);
+    const mutation = vi.fn(async () => undefined);
 
     const transition = registry.runTransition(['codex'], mutation);
     expect(() => registry.acquire(backend, createSessionConfig(), 'title')).toThrow(
@@ -269,7 +322,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
     const registry = new ProviderExecutionLifecycleRegistry();
     const backend = new TestBackend('grok');
     const first = registry.acquire(backend, createSessionConfig(), 'chat');
-    const second = registry.acquire(backend, createSessionConfig('ephemeral'), 'instruction');
+    const second = registry.acquire(backend, createSessionConfig('ephemeral'), 'inline-edit');
     const observations: Array<{ current: boolean; kind: string; generation: number }> = [];
 
     first.onInvalidated((reason) => {
@@ -311,7 +364,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
     });
     await flushTransitionStart();
 
-    const listener = jest.fn();
+    const listener = vi.fn();
     lease.onInvalidated(listener);
 
     expect(listener).toHaveBeenCalledTimes(1);
@@ -390,7 +443,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
 
   it('provides an explicit scope for rejecting nested transitions after async boundaries', async () => {
     const registry = new ProviderExecutionLifecycleRegistry();
-    const nestedMutation = jest.fn(async () => undefined);
+    const nestedMutation = vi.fn(async () => undefined);
 
     await registry.runTransition(['pi'], async (scope) => {
       expect(scope.providerIds).toEqual(['pi']);
@@ -410,7 +463,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
 
   it('provides transition hooks with the active scope', async () => {
     const registry = new ProviderExecutionLifecycleRegistry();
-    const nestedMutation = jest.fn(async () => undefined);
+    const nestedMutation = vi.fn(async () => undefined);
 
     registry.registerTransitionHook('claude', {
       beforeTransition: async (context) => {
@@ -450,7 +503,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
 
   it('rejects a nested same-provider transition instead of deadlocking', async () => {
     const registry = new ProviderExecutionLifecycleRegistry();
-    const nestedMutation = jest.fn(async () => undefined);
+    const nestedMutation = vi.fn(async () => undefined);
 
     const transition = registry.runTransition(['claude'], async (scope) => {
       await registry.runTransition(['claude'], nestedMutation, scope);
@@ -484,8 +537,8 @@ describe('ProviderExecutionLifecycleRegistry', () => {
     const registry = new ProviderExecutionLifecycleRegistry();
     const outerMutationStarted = deferred();
     const beginNestedTransition = deferred();
-    const nestedMutation = jest.fn(async () => undefined);
-    const independentMutation = jest.fn(async () => undefined);
+    const nestedMutation = vi.fn(async () => undefined);
+    const independentMutation = vi.fn(async () => undefined);
 
     const outer = registry.runTransition(['pi'], async (scope) => {
       outerMutationStarted.resolve();
@@ -578,7 +631,7 @@ describe('ProviderExecutionLifecycleRegistry', () => {
 
   it('deduplicates provider IDs and invokes the mutation only once', async () => {
     const registry = new ProviderExecutionLifecycleRegistry();
-    const mutation = jest.fn(async () => 'result');
+    const mutation = vi.fn(async () => 'result');
 
     await expect(
       registry.runTransition(['claude', 'claude'], mutation),
@@ -610,29 +663,9 @@ describe('ProviderExecutionLifecycleRegistry', () => {
     );
     expect(() =>
       registry.registerTransitionHook('claude', {
-        beforeTransition: jest.fn(),
-        afterTransition: jest.fn(),
+        beforeTransition: vi.fn(),
+        afterTransition: vi.fn(),
       }),
     ).toThrow(ProviderExecutionRegistryDisposedError);
-  });
-
-  it('keeps requested-run events out of the session listener contract', () => {
-    const requested: ProviderExecutionEvent = {
-      type: 'text_delta',
-      scope: {
-        kind: 'requested',
-        sessionInstanceId: 'session',
-        executionId: 'execution',
-        turnId: 'turn',
-        sequence: 1,
-      },
-      text: 'hello',
-    };
-    const sessionListener = (_event: ProviderSessionEvent): void => undefined;
-
-    // The compile-time contracts are distinct even though requested and session
-    // events share normalized payloads.
-    expect(requested.scope.kind).toBe('requested');
-    expect(sessionListener).toBeDefined();
   });
 });

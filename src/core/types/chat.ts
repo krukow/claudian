@@ -1,11 +1,23 @@
-import type { SDKToolUseResult } from './diff';
+import type { ProviderSelectionSnapshot, ProviderSessionReference } from '../execution/ProviderExecutionRequest';
 import type { ProviderId } from './provider';
-import type { SubagentMode, ToolCallInfo, ToolProviderPayload } from './tools';
+import type { SubagentMode, ToolCallInfo, ToolProviderPayload, ToolResultDetails } from './tools';
 
 /** Fork origin reference: identifies the source session and checkpoint. */
 export interface ForkSource {
   sessionId: string;
   resumeAt: string;
+}
+
+/** How a conversation came to exist when another conversation started it. */
+export type ConversationOriginKind = 'fork' | 'session-tool';
+
+/**
+ * The conversation that started this one, written once at creation: a fork records its source, and a session
+ * created by `claudian_send_message` records its caller. Absent for sessions the user starts.
+ */
+export interface ConversationOrigin {
+  readonly kind: ConversationOriginKind;
+  readonly conversationId: string;
 }
 
 /** View type identifier for Obsidian. */
@@ -29,43 +41,12 @@ export interface ImageAttachment {
 
 export interface ExecutionInputLinkedContentSnapshot {
   path: string;
-  content?: string;
-}
-
-export interface ExecutionInputCursorSnapshot {
-  beforeCursor: string;
-  afterCursor: string;
-  isInbetween: boolean;
-  line: number;
-  column: number;
-}
-
-export interface ExecutionInputEditorSnapshot {
-  notePath: string;
-  mode: 'selection' | 'cursor' | 'none';
-  selectedText?: string;
-  cursorContext?: ExecutionInputCursorSnapshot;
-  lineCount?: number;
-  startLine?: number;
-}
-
-export interface ExecutionInputBrowserSnapshot {
-  source: string;
-  selectedText: string;
-  title?: string;
-  url?: string;
-}
-
-export interface ExecutionInputCanvasSnapshot {
-  canvasPath: string;
-  nodeIds: string[];
 }
 
 export interface ExecutionInputContextSnapshot {
+  selections?: readonly ProviderSelectionSnapshot[];
+  sessionReferences?: readonly ProviderSessionReference[];
   linkedContent?: ExecutionInputLinkedContentSnapshot;
-  editorSelection?: ExecutionInputEditorSnapshot | null;
-  browserSelection?: ExecutionInputBrowserSnapshot | null;
-  canvasSelection?: ExecutionInputCanvasSnapshot | null;
 }
 
 /** Canonical feature-owned input, before provider-native prompt formatting. */
@@ -94,16 +75,44 @@ export type ContentBlock =
   | { type: 'thinking'; content: string; durationSeconds?: number }
   | { type: 'subagent'; subagentId: string; mode?: SubagentMode }
   | { type: 'citations'; citations: CitationGroup }
+  | { type: 'task_notification'; content: string }
+  /**
+   * A Stop hook blocked the turn's end: the reply before it had ended the turn,
+   * and the same turn continues after it. `elapsedSeconds` is the turn time at
+   * the hook, when known, so the work on each side keeps its own duration.
+   */
+  | { type: 'stop_hook'; content: string; elapsedSeconds?: number }
   | { type: 'context_compacted' };
+
+/** Authoritative main-agent output across a completed turn, including reasoning. */
+export interface TurnStats {
+  outputTokens: number;
+  /** Total elapsed turn time, including tools and waits. */
+  durationMs: number;
+}
 
 /** Chat message with content, tool calls, and attachments. */
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  /** Display-only content (e.g., "/tests" when content is the expanded prompt). */
+  /** Display-only content; an empty string suppresses a user bubble while retaining its native turn. */
   displayContent?: string;
+  /** Historical Linked content label only; never part of a provider prompt or execution snapshot. */
+  displayLinkedContentPath?: string;
   timestamp: number;
+  /** Assistant completion time; absent until the response finishes. */
+  completedAt?: number;
+  /** Provider-triggered response without a new user request. */
+  isAutomaticResponse?: boolean;
+  /** Previous transcript segment of this response, retained across history copies. */
+  responseContinuationOf?: string;
+  /**
+   * Native turn this message belongs to: the provider's turn ID in history, the event
+   * scope's turn in live output. Opaque, compared only for equality. A turn may display
+   * as several messages (notifications, compaction); a user message still bounds it.
+   */
+  turnId?: string;
   toolCalls?: ToolCallInfo[];
   contentBlocks?: ContentBlock[];
   linkedContentPath?: string;
@@ -118,18 +127,47 @@ export interface ChatMessage {
   isRebuiltContext?: boolean;
   /** Duration in seconds from user send to response completion. */
   durationSeconds?: number;
+  turnStats?: TurnStats;
   /** Flavor word used for duration display (e.g., "Baked", "Cooked"). */
   durationFlavorWord?: string;
   /** Provider-native user message identifier used for rewind. */
   userMessageId?: string;
+  /** Provider-projected sibling prompt IDs, including this prompt, in branch order. */
+  treeBranches?: readonly string[];
   /** Provider-native assistant message identifier used for rewind/fork checkpoints. */
   assistantMessageId?: string;
+  /** Sender of a user message delivered from another Claudian session; set live and on history replay. */
+  sessionMessage?: SessionMessageSender;
+}
+
+export interface SessionMessageSender {
+  /** Sender session title at delivery time. */
+  readonly from: string;
+  /** Sender conversation id. */
+  readonly sessionId: string;
 }
 
 export function isCanonicalUserMessage(message: ChatMessage): boolean {
   return message.role === 'user'
     && !message.isInterrupt
     && !message.isRebuiltContext;
+}
+
+/**
+ * Messages a history loader displayed one interrupted native turn as: all carry the
+ * turn's provenance (by default its first message's), and none keeps the completion
+ * a split gave it.
+ */
+export function settleInterruptedTurn(
+  segments: readonly ChatMessage[],
+  automatic = segments[0]?.isAutomaticResponse === true,
+): void {
+  segments.forEach(segment => {
+    segment.isAutomaticResponse = automatic ? true : undefined;
+    segment.durationSeconds = undefined;
+    segment.completedAt = undefined;
+    segment.turnStats = undefined;
+  });
 }
 
 /** Persisted conversation with messages and session state. */
@@ -149,12 +187,14 @@ export interface Conversation {
   modelRecoverySource?: ConversationModelRecoverySource;
   messages: ChatMessage[];
   readonly linkedContentPath?: string;
+  /** Raw project membership; resolve it through `ProjectReader.get` before use. */
+  readonly projectId?: string;
+  /** Creation-only lineage; the named conversation may since have been deleted. */
+  readonly origin?: ConversationOrigin;
   /** Whether the session is pinned in the dual-pane session manager. */
   isPinned?: boolean;
   /** Whether the session is archived and hidden from active session lists. */
   isArchived?: boolean;
-  /** Session-specific external context paths (directories with full access). Resets on new session. */
-  externalContextPaths?: string[];
   /** Context window usage information. */
   usage?: UsageInfo;
   /** Status of AI title generation. */
@@ -163,10 +203,24 @@ export interface Conversation {
   resumeAtMessageId?: string;
 }
 
+/** Detached metadata for controls that do not need transcript or native session state. */
+export type ConversationSummary = Readonly<Pick<Conversation, 'id' | 'providerId' | 'title' | 'selectedModel' | 'isPinned' | 'projectId'> & {
+  usage?: Readonly<Pick<UsageInfo, 'model'>>;
+}>;
+
 export type ConversationMutablePatch = Partial<Omit<
   Conversation,
-  'id' | 'providerId' | 'createdAt' | 'linkedContentPath'
+  'id' | 'providerId' | 'createdAt' | 'linkedContentPath' | 'projectId' | 'origin'
 >>;
+
+/**
+ * Where a conversation sits in the session list. `projectId: null` leaves any project; a string joins that live
+ * project (an unknown id throws at the write). Omitted fields stay unchanged.
+ */
+export interface ConversationPlacement {
+  readonly projectId?: string | null;
+  readonly isPinned?: boolean;
+}
 
 /** Native session locator that must never make an invalidated session resumable. */
 export interface ConversationModelRecoverySource {
@@ -189,12 +243,18 @@ export interface ConversationMeta {
   preview: string;
   /** Vault-relative path of the file or directory linked to this session. */
   linkedContentPath?: string;
+  /** Raw project membership; resolve it through `ProjectReader.get` before use. */
+  projectId?: string;
+  /** Creation-only lineage; the named conversation may since have been deleted. */
+  origin?: ConversationOrigin;
   /** Whether the session is pinned in the dual-pane session manager. */
   isPinned?: boolean;
   /** Whether the session is archived and hidden from active session lists. */
   isArchived?: boolean;
   /** Status of AI title generation. */
   titleGenerationStatus?: 'pending' | 'success' | 'failed';
+  /** Cheap availability hint; native history may still be missing at hydration. */
+  hasSessionReference?: boolean;
   /** Whether metadata still uses a writable legacy namespace. */
   isLegacySession?: boolean;
 }
@@ -219,9 +279,10 @@ export interface SessionMetadata {
   /** Read-only native locator retained solely for historical model recovery. */
   modelRecoverySource?: ConversationModelRecoverySource;
   linkedContentPath?: string;
+  projectId?: string;
+  origin?: ConversationOrigin;
   isPinned?: boolean;
   isArchived?: boolean;
-  externalContextPaths?: string[];
   usage?: UsageInfo;
   /** Assistant checkpoint identifier for resumeAtMessageId after rewind. */
   resumeAtMessageId?: string;
@@ -254,9 +315,17 @@ export type StreamChunk =
       content: string;
       isError?: boolean;
       isBlocked?: boolean;
-      toolUseResult?: SDKToolUseResult;
+      resultDetails?: ToolResultDetails;
+      providerPayload?: ToolProviderPayload;
     }
-  | { type: 'tool_output'; id: string; content: string }
+  | {
+      type: 'tool_output';
+      id: string;
+      /** Text to append to the tool's result. */
+      content: string;
+      /** Latest structured snapshot of a running tool, replacing earlier ones. */
+      resultDetails?: ToolResultDetails;
+    }
   | {
       type: 'error';
       content: string;
@@ -267,7 +336,10 @@ export type StreamChunk =
   | { type: 'done' }
   | { type: 'usage'; usage: UsageInfo; sessionId?: string | null }
   | { type: 'context_compacted' }
-  | { type: 'subagent_tool_use'; subagentId: string; id: string; name: string; input: Record<string, unknown> }
+  | { type: 'task_notification'; content: string }
+  | { type: 'stop_hook'; content: string }
+  | { type: 'subagent_tool_use'; subagentId: string; id: string; name: string; input: Record<string, unknown>; providerPayload?: ToolProviderPayload }
+  | { type: 'subagent_tool_output'; subagentId: string; id: string; content: string }
   | {
       type: 'subagent_tool_result';
       subagentId: string;
@@ -275,7 +347,8 @@ export type StreamChunk =
       content: string;
       isError?: boolean;
       isBlocked?: boolean;
-      toolUseResult?: SDKToolUseResult;
+      resultDetails?: ToolResultDetails;
+      providerPayload?: ToolProviderPayload;
     };
 
 /**
@@ -296,9 +369,8 @@ export interface UsageInfo {
   cacheCreationInputTokens?: number;
   /** Prompt caching: tokens read from cache. Claude-specific; 0 if omitted. */
   cacheReadInputTokens?: number;
+  /** Provider-reported window size, or 0 when the provider has not reported one. */
   contextWindow: number;
-  /** True when `contextWindow` came from provider runtime data instead of a local heuristic. */
-  contextWindowIsAuthoritative?: boolean;
   contextTokens: number;
   percentage: number;
 }

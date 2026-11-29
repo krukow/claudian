@@ -1,184 +1,74 @@
 import { TEST_CODEX_CATALOG, TEST_CODEX_MODEL } from '@test/helpers/codexModels';
 
+import { getInstallationKey } from '@/core/device/InstallationKey';
 import { isVersionedRuntimeInputFingerprint } from '@/core/providers/settings/RuntimeInputFingerprint';
-import type { Conversation } from '@/core/types';
-import {
-  codexSettingsReconciler,
-  computeCodexEnvHash,
-} from '@/providers/codex/env/CodexSettingsReconciler';
+import { codexSettingsReconciler } from '@/providers/codex/env/CodexSettingsReconciler';
+import { computeCodexEnvHash } from '@/providers/codex/runtime/codexEnvironmentHash';
+
+type CodexSettingsDocument = Record<string, unknown> & { providerConfigs: { codex: Record<string, unknown> } };
+
+function codexSettings(inputs: Record<string, unknown> = {}): CodexSettingsDocument {
+  return {
+    model: TEST_CODEX_MODEL,
+    providerConfigs: {
+      codex: {
+        enabled: true,
+        discoveredModels: TEST_CODEX_CATALOG,
+        environmentVariables: 'CODEX_HOME=/data/codex\nSOME_CUSTOM_FLAG=1',
+        environmentHash: '',
+        ...inputs,
+      },
+    },
+  };
+}
 
 describe('codexSettingsReconciler', () => {
-  it('finalizes an empty legacy fingerprint before later runtime inputs change', () => {
-    const conversation = {
-      providerId: 'codex',
-      sessionId: 'thread-123',
-      providerState: {
-        threadId: 'thread-123',
-        sessionFilePath: '/tmp/thread-123.jsonl',
-      },
-      messages: [],
-    } as unknown as Conversation;
-    const settings: Record<string, unknown> = {
-      model: TEST_CODEX_MODEL,
-      providerConfigs: {
-        codex: {
-          enabled: true,
-          discoveredModels: TEST_CODEX_CATALOG,
-          environmentVariables: '',
-          environmentHash: '',
-        },
-      },
-    };
+  it('leaves a fresh install without runtime inputs unchanged', () => {
+    const settings = codexSettings({ environmentVariables: '' });
 
-    expect(codexSettingsReconciler.normalizeModelVariantSettings(settings)).toBe(true);
-    expect(isVersionedRuntimeInputFingerprint(
-      (settings.providerConfigs as any).codex.environmentHash,
-    )).toBe(true);
-    expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings, [conversation]))
-      .toEqual({ changed: false, invalidatedConversations: [] });
-
-    (settings.providerConfigs as any).codex.cliPath = '/opt/codex/bin/codex';
-
-    expect(codexSettingsReconciler.normalizeModelVariantSettings(settings)).toBe(false);
-    expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings, [conversation]))
-      .toMatchObject({ changed: true, invalidatedConversations: [conversation] });
-    expect(conversation.sessionId).toBeNull();
-    expect(conversation.providerState).toBeUndefined();
+    expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings)).toEqual({ changed: false });
+    expect(settings.providerConfigs.codex.environmentHash).toBe('');
   });
 
-  it('migrates a legacy fingerprint with an existing CLI path without invalidating history', () => {
-    const conversation = {
-      providerId: 'codex',
-      sessionId: 'thread-123',
-      providerState: {
-        threadId: 'thread-123',
-        sessionFilePath: 'C:\\Users\\tester\\.codex\\sessions\\thread-123.jsonl',
-      },
-      messages: [],
-    } as unknown as Conversation;
-    const settings: Record<string, unknown> = {
-      model: TEST_CODEX_MODEL,
-      providerConfigs: {
-        codex: {
-          enabled: true,
-          cliPath: 'C:\\Users\\tester\\codex.exe',
-          discoveredModels: TEST_CODEX_CATALOG,
-          environmentVariables: '',
-          environmentHash: '',
-        },
-      },
-    };
+  it.each([
+    ['CODEX_HOME moving the store', { environmentVariables: 'CODEX_HOME=/other/codex\nSOME_CUSTOM_FLAG=1' }],
+    ['CODEX_HOME being removed', { environmentVariables: 'SOME_CUSTOM_FLAG=1' }],
+    ['HOME moving the default store', { environmentVariables: 'CODEX_HOME=/data/codex\nSOME_CUSTOM_FLAG=1\nHOME=/home/other' }],
+    ['an arbitrary key', { environmentVariables: 'CODEX_HOME=/data/codex\nSOME_CUSTOM_FLAG=2' }],
+    ['the CLI path', { cliPath: '/opt/codex/bin/codex' }],
+    ['the host CLI path', { cliPathsByHost: { [getInstallationKey()]: '/opt/host/codex' } }],
+    ['the installation method', { installationMethodsByHost: { [getInstallationKey()]: 'wsl' } }],
+    ['the WSL distro', { wslDistroOverridesByHost: { [getInstallationKey()]: 'Ubuntu' } }],
+  ])('restarts the runtime when %s changes', (_input, change) => {
+    // Installation entries for this host persist only on Windows.
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    try {
+      const settings = codexSettings();
+      expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings)).toEqual({ changed: true });
+      expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings)).toEqual({ changed: false });
+      const saved = settings.providerConfigs.codex.environmentHash;
 
-    expect(codexSettingsReconciler.normalizeModelVariantSettings(settings)).toBe(true);
-    expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings, [conversation]))
-      .toEqual({ changed: false, invalidatedConversations: [] });
-    expect(conversation.sessionId).toBe('thread-123');
-    expect(conversation.providerState).toMatchObject({
-      threadId: 'thread-123',
-      sessionFilePath: 'C:\\Users\\tester\\.codex\\sessions\\thread-123.jsonl',
-    });
-    expect(isVersionedRuntimeInputFingerprint(
-      (settings.providerConfigs as any).codex.environmentHash,
-    )).toBe(true);
+      Object.assign(settings.providerConfigs.codex, change);
+
+      expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings)).toEqual({ changed: true });
+      expect(settings.providerConfigs.codex.environmentHash).not.toBe(saved);
+      expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings)).toEqual({ changed: false });
+    } finally { Object.defineProperty(process, 'platform', platform); }
   });
 
-  it('migrates a matching legacy environment fingerprint without invalidating history', () => {
-    const conversation = {
-      providerId: 'codex',
-      sessionId: 'thread-123',
-      providerState: {
-        threadId: 'thread-123',
-        sessionFilePath: '/tmp/thread-123.jsonl',
-      },
-      messages: [],
-    } as unknown as Conversation;
-    const settings: Record<string, unknown> = {
-      model: TEST_CODEX_MODEL,
-      providerConfigs: {
-        codex: {
-          enabled: true,
-          discoveredModels: TEST_CODEX_CATALOG,
-          environmentVariables: 'OPENAI_BASE_URL=https://same.example.com/v1',
-          environmentHash: 'OPENAI_BASE_URL=https://same.example.com/v1',
-        },
-      },
-    };
+  it.each([
+    ['OPENAI_MODEL', { environmentVariables: `OPENAI_MODEL=${TEST_CODEX_MODEL}` }],
+    ['CLI path', { cliPath: '/opt/codex/bin/codex' }],
+  ])('re-resolves the model selection on a first %s input', (_input, inputs) => {
+    const settings = codexSettings({ environmentVariables: '', ...inputs });
 
-    expect(codexSettingsReconciler.normalizeModelVariantSettings(settings)).toBe(true);
-    expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings, [conversation]))
-      .toEqual({ changed: false, invalidatedConversations: [] });
-    expect(conversation.sessionId).toBe('thread-123');
-    expect(conversation.providerState).toMatchObject({
-      threadId: 'thread-123',
-      sessionFilePath: '/tmp/thread-123.jsonl',
-    });
-    expect(isVersionedRuntimeInputFingerprint(
-      (settings.providerConfigs as any).codex.environmentHash,
-    )).toBe(true);
+    expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings)).toEqual({ changed: true });
+    expect(settings.model).toBe(`openai-codex/${TEST_CODEX_MODEL}`);
   });
 
-  it('invalidates session state when legacy settings contain a real environment change', () => {
-    const conversation = {
-      providerId: 'codex',
-      sessionId: 'thread-123',
-      providerState: {
-        threadId: 'thread-123',
-        sessionFilePath: '/tmp/thread-123.jsonl',
-      },
-      messages: [],
-    } as unknown as Conversation;
-    const settings: Record<string, unknown> = {
-      model: TEST_CODEX_MODEL,
-      providerConfigs: {
-        codex: {
-          enabled: true,
-          discoveredModels: TEST_CODEX_CATALOG,
-          environmentVariables: 'OPENAI_BASE_URL=https://new.example.com/v1',
-          environmentHash: 'OPENAI_BASE_URL=https://old.example.com/v1',
-        },
-      },
-    };
-
-    expect(codexSettingsReconciler.normalizeModelVariantSettings(settings)).toBe(false);
-    expect(codexSettingsReconciler.reconcileModelWithEnvironment(settings, [conversation]))
-      .toMatchObject({ changed: true, invalidatedConversations: [conversation] });
-    expect(conversation.sessionId).toBeNull();
-    expect(conversation.providerState).toBeUndefined();
-  });
-
-  it('invalidates both sessionId and providerState when the Codex env hash changes', () => {
-    const conversation = {
-      providerId: 'codex',
-      sessionId: 'thread-123',
-      providerState: {
-        threadId: 'thread-123',
-        sessionFilePath: '/tmp/thread-123.jsonl',
-      },
-      messages: [],
-    } as unknown as Conversation;
-
-    const settings: Record<string, unknown> = {
-      model: TEST_CODEX_MODEL,
-      providerConfigs: {
-        codex: {
-          enabled: true,
-          discoveredModels: TEST_CODEX_CATALOG,
-          environmentVariables: `OPENAI_MODEL=${TEST_CODEX_MODEL}`,
-          environmentHash: '',
-        },
-      },
-    };
-
-    const result = codexSettingsReconciler.reconcileModelWithEnvironment(settings, [conversation]);
-
-    expect(result.changed).toBe(true);
-    expect(conversation.sessionId).toBeNull();
-    expect(conversation.providerState).toBeUndefined();
-    expect(settings.model).toBe(TEST_CODEX_MODEL);
-  });
-
-  it('persists a provider-qualified selection for custom OPENAI_MODEL values', () => {
-    const settings: Record<string, unknown> = {
+  it('preserves the selected model when OPENAI_MODEL changes', () => {
+    const settings: CodexSettingsDocument = {
       model: TEST_CODEX_MODEL,
       providerConfigs: {
         codex: {
@@ -189,24 +79,14 @@ describe('codexSettingsReconciler', () => {
       },
     };
 
-    const result = codexSettingsReconciler.reconcileModelWithEnvironment(settings, []);
+    const result = codexSettingsReconciler.reconcileModelWithEnvironment(settings);
 
     expect(result.changed).toBe(true);
-    expect(settings.model).toBe('openai-codex/deepseek-v4-pro');
+    expect(settings.model).toBe(TEST_CODEX_MODEL);
   });
 
   it('preserves an active settings-defined custom model across non-model env changes', () => {
-    const conversation = {
-      providerId: 'codex',
-      sessionId: 'thread-123',
-      providerState: {
-        threadId: 'thread-123',
-        sessionFilePath: '/tmp/thread-123.jsonl',
-      },
-      messages: [],
-    } as unknown as Conversation;
-
-    const settings: Record<string, unknown> = {
+    const settings: CodexSettingsDocument = {
       model: 'my-custom-model',
       providerConfigs: {
         codex: {
@@ -218,20 +98,17 @@ describe('codexSettingsReconciler', () => {
       },
     };
 
-    const result = codexSettingsReconciler.reconcileModelWithEnvironment(settings, [conversation]);
+    const result = codexSettingsReconciler.reconcileModelWithEnvironment(settings);
 
-    expect(result.changed).toBe(true);
-    expect(result.invalidatedConversations).toEqual([conversation]);
-    expect(conversation.sessionId).toBeNull();
-    expect(conversation.providerState).toBeUndefined();
-    expect(settings.model).toBe('openai-codex/my-custom-model');
-    const fingerprint = (settings.providerConfigs as any).codex.environmentHash;
+    expect(result).toEqual({ changed: true });
+    expect(settings.model).toBe('my-custom-model');
+    const fingerprint = settings.providerConfigs.codex.environmentHash;
     expect(isVersionedRuntimeInputFingerprint(fingerprint)).toBe(true);
     expect(fingerprint).not.toContain('https://api.example.com/v1');
   });
 
-  it('restores a built-in model when a settings-defined custom model is removed', () => {
-    const settings: Record<string, unknown> = {
+  it('preserves the selected custom model after its configuration is removed', () => {
+    const settings: CodexSettingsDocument = {
       model: 'my-custom-model',
       providerConfigs: {
         codex: {
@@ -244,12 +121,12 @@ describe('codexSettingsReconciler', () => {
       },
     };
 
-    const result = codexSettingsReconciler.reconcileModelWithEnvironment(settings, []);
+    const result = codexSettingsReconciler.reconcileModelWithEnvironment(settings);
 
     expect(result.changed).toBe(true);
-    expect(settings.model).toBe(TEST_CODEX_MODEL);
+    expect(settings.model).toBe('my-custom-model');
     expect(isVersionedRuntimeInputFingerprint(
-      (settings.providerConfigs as any).codex.environmentHash,
+      settings.providerConfigs.codex.environmentHash,
     )).toBe(true);
   });
 

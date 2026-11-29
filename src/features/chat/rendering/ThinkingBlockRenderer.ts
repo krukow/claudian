@@ -1,4 +1,5 @@
-import { collapseElement, setupCollapsible } from './collapsible';
+import { collapseElement, setupCollapsible } from '@/features/chat/rendering/collapsible';
+import { t } from '@/i18n/i18n';
 
 export type RenderContentFn = (el: HTMLElement, markdown: string) => Promise<void>;
 
@@ -6,90 +7,88 @@ export interface ThinkingBlockState {
   wrapperEl: HTMLElement;
   contentEl: HTMLElement;
   labelEl: HTMLElement;
-  content: string;
-  startTime: number;
   timerInterval: number | null;
   isExpanded: boolean;
+  /** Final Markdown deferred until this view is expanded. Consumed once. */
+  renderFinalContent?: () => void;
 }
 
 export interface ThinkingBlockOptions {
+  startTime: number;
   onToggle?: (isExpanded: boolean) => void;
+}
+
+interface ThinkingBlockElements {
+  wrapperEl: HTMLElement;
+  headerEl: HTMLElement;
+  labelEl: HTMLElement;
+  contentEl: HTMLElement;
+}
+
+function createThinkingBlockElements(parentEl: HTMLElement, label: string, content = ''): ThinkingBlockElements {
+  const wrapperEl = parentEl.createDiv({ cls: 'claudian-thinking-block' });
+  const headerEl = wrapperEl.createDiv({ cls: 'claudian-thinking-header' });
+  const labelEl = headerEl.createSpan({ cls: 'claudian-thinking-label' });
+  labelEl.setText(label);
+  const contentEl = wrapperEl.createDiv({ cls: 'claudian-thinking-content', text: content });
+  return { wrapperEl, headerEl, labelEl, contentEl };
 }
 
 export function createThinkingBlock(
   parentEl: HTMLElement,
-  options: ThinkingBlockOptions = {},
+  options: ThinkingBlockOptions,
 ): ThinkingBlockState {
-  const wrapperEl = parentEl.createDiv({ cls: 'claudian-thinking-block' });
-
-  // Header (clickable to expand/collapse)
-  const header = wrapperEl.createDiv({ cls: 'claudian-thinking-header' });
-  header.setAttribute('tabindex', '0');
-  header.setAttribute('role', 'button');
-  header.setAttribute('aria-expanded', 'false');
-  header.setAttribute('aria-label', 'Extended thinking - click to expand');
-
-  // Label with timer
-  const labelEl = header.createSpan({ cls: 'claudian-thinking-label' });
-  const startTime = Date.now();
-  labelEl.setText('Thinking 0s...');
+  const { wrapperEl, headerEl, labelEl, contentEl } = createThinkingBlockElements(parentEl, t('chat.thinking.active', { seconds: 0 }));
+  const { startTime } = options;
 
   // Start timer interval to update label every second
   const timerInterval = window.setInterval(() => {
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
-    labelEl.setText(`Thinking ${elapsed}s...`);
+    labelEl.setText(t('chat.thinking.active', { seconds: elapsed }));
   }, 1000);
 
-  // Collapsible content (collapsed by default)
-  const contentEl = wrapperEl.createDiv({ cls: 'claudian-thinking-content' });
-
-  // Create state object first so toggle can reference it
   const state: ThinkingBlockState = {
     wrapperEl,
     contentEl,
     labelEl,
-    content: '',
-    startTime,
     timerInterval,
     isExpanded: false,
   };
 
-  setupCollapsible(wrapperEl, header, contentEl, state, {
-    onToggle: options.onToggle,
+  setupCollapsible(wrapperEl, headerEl, contentEl, state, {
+    onToggle: isExpanded => {
+      if (isExpanded && state.renderFinalContent) {
+        const render = state.renderFinalContent;
+        state.renderFinalContent = undefined;
+        render();
+      }
+      options.onToggle?.(isExpanded);
+    },
   });
 
   return state;
 }
 
-export async function appendThinkingContent(
+export function finalizeThinkingBlock(
   state: ThinkingBlockState,
-  content: string,
-  renderContent: RenderContentFn
-) {
-  state.content += content;
-  await renderContent(state.contentEl, state.content);
-}
-
-export function finalizeThinkingBlock(state: ThinkingBlockState): number {
+  durationSeconds: number,
+  renderFinalContent?: () => void,
+): void {
+  state.renderFinalContent = renderFinalContent;
   // Stop the timer
   if (state.timerInterval) {
     window.clearInterval(state.timerInterval);
     state.timerInterval = null;
   }
 
-  // Calculate final duration
-  const durationSeconds = Math.floor((Date.now() - state.startTime) / 1000);
-
   // Update label to show final duration (without "...")
-  state.labelEl.setText(`Thought for ${durationSeconds}s`);
+  state.labelEl.setText(t('chat.thinking.completed', { seconds: durationSeconds }));
 
   // Collapse when done and sync state
   const header = state.wrapperEl.querySelector('.claudian-thinking-header');
   if (header) {
     collapseElement(state.wrapperEl, header as HTMLElement, state.contentEl, state);
   }
-
-  return durationSeconds;
 }
 
 export function cleanupThinkingBlock(state: ThinkingBlockState | null) {
@@ -104,28 +103,13 @@ export function renderStoredThinkingBlock(
   durationSeconds: number | undefined,
   renderContent: RenderContentFn
 ): HTMLElement {
-  const wrapperEl = parentEl.createDiv({ cls: 'claudian-thinking-block' });
-
-  // Header (clickable to expand/collapse)
-  const header = wrapperEl.createDiv({ cls: 'claudian-thinking-header' });
-  header.setAttribute('tabindex', '0');
-  header.setAttribute('role', 'button');
-  header.setAttribute('aria-label', 'Extended thinking - click to expand');
-
-  // Label with duration
-  const labelEl = header.createSpan({ cls: 'claudian-thinking-label' });
-  const labelText = durationSeconds !== undefined ? `Thought for ${durationSeconds}s` : 'Thought';
-  labelEl.setText(labelText);
-
-  // Collapsible content
-  const contentEl = wrapperEl.createDiv({ cls: 'claudian-thinking-content' });
-  void renderContent(contentEl, content).catch(() => {
-    contentEl.setText(content);
+  const label = durationSeconds !== undefined ? t('chat.thinking.completed', { seconds: durationSeconds }) : t('chat.thinking.label');
+  const { wrapperEl, headerEl, contentEl } = createThinkingBlockElements(parentEl, label, content);
+  setupCollapsible(wrapperEl, headerEl, contentEl, { isExpanded: false }, {
+    onFirstExpand: () => {
+      void renderContent(contentEl, content).catch(() => { contentEl.setText(content); });
+    },
   });
-
-  // Setup collapsible behavior (handles click, keyboard, ARIA, CSS)
-  const state = { isExpanded: false };
-  setupCollapsible(wrapperEl, header, contentEl, state);
 
   return wrapperEl;
 }

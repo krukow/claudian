@@ -5,20 +5,23 @@
  * These are handled separately from user-defined slash commands.
  */
 
+import type { TranslationKey } from '@/i18n/types';
+
 import { ProviderRegistry } from '../providers/ProviderRegistry';
 import type { ProviderCapabilities, ProviderId } from '../providers/types';
 
 export type BuiltInCommandAction =
   | 'clear'
-  | 'add-dir'
+  | 'approve'
+  | 'compact'
   | 'resume'
-  | 'fork'
   | 'fast'
-  | 'instruction';
+  | 'side';
 type BuiltInCommandCapability =
   | 'supportsNativeHistory'
   | 'supportsFork'
-  | 'supportsInstructionMode';
+  | 'supportsFastMode'
+  | 'supportsAutoReviewOverride';
 type BuiltInCommandCapabilityContext =
   Partial<Pick<ProviderCapabilities, BuiltInCommandCapability>>
   & Partial<Pick<ProviderCapabilities, 'providerId'>>;
@@ -27,18 +30,12 @@ type BuiltInCommandSupportContext = ProviderId | BuiltInCommandCapabilityContext
 export interface BuiltInCommand {
   name: string;
   aliases?: string[];
-  description: string;
+  descriptionKey: TranslationKey;
   action: BuiltInCommandAction;
-  /** Whether this command accepts arguments. */
-  hasArgs?: boolean;
   /** Hint for arguments shown in dropdown (e.g., "path"). */
   argumentHint?: string;
   /** When set, provider capabilities must expose this feature. */
   requiredCapability?: BuiltInCommandCapability;
-  /** When set, only these providers expose and execute the command. */
-  supportedProviderIds?: ProviderId[];
-  /** When true, any submitted arguments leave the text for normal provider handling. */
-  exact?: boolean;
 }
 
 export interface BuiltInCommandResult {
@@ -49,42 +46,42 @@ export interface BuiltInCommandResult {
 
 export const BUILT_IN_COMMANDS: BuiltInCommand[] = [
   {
-    name: 'clear',
-    aliases: ['new'],
-    description: 'Start a new conversation',
+    name: 'new',
+    aliases: ['clear'],
+    descriptionKey: 'chat.suggestions.builtInDescriptions.new',
     action: 'clear',
   },
   {
-    name: 'add-dir',
-    description: 'Add external context directory',
-    action: 'add-dir',
-    hasArgs: true,
-    argumentHint: '[path/to/directory]',
+    name: 'approve',
+    descriptionKey: 'chat.approval.review.chooseRetry',
+    action: 'approve',
+    requiredCapability: 'supportsAutoReviewOverride',
   },
   {
-    name: 'resume',
-    description: 'Resume a previous conversation',
+    name: 'compact',
+    descriptionKey: 'chat.suggestions.builtInDescriptions.compact',
+    action: 'compact',
+  },
+  {
+    name: 'sessions',
+    aliases: ['resume'],
+    descriptionKey: 'chat.suggestions.builtInDescriptions.sessions',
     action: 'resume',
     requiredCapability: 'supportsNativeHistory',
   },
   {
-    name: 'fork',
-    description: 'Fork entire conversation to new session',
-    action: 'fork',
-    requiredCapability: 'supportsFork',
-  },
-  {
     name: 'fast',
-    description: 'Toggle fast mode',
+    descriptionKey: 'chat.suggestions.builtInDescriptions.fast',
     action: 'fast',
-    supportedProviderIds: ['codex'],
+    requiredCapability: 'supportsFastMode',
   },
   {
-    name: 'instruction',
-    description: 'Save a reusable custom instruction',
-    action: 'instruction',
-    exact: true,
-    requiredCapability: 'supportsInstructionMode',
+    name: 'side',
+    aliases: ['btw'],
+    descriptionKey: 'chat.suggestions.builtInDescriptions.side',
+    action: 'side',
+    argumentHint: 'prompt',
+    requiredCapability: 'supportsFork',
   },
 ];
 
@@ -114,28 +111,12 @@ function resolveCapabilities(
   }
 }
 
-function isBuiltInCommandProviderSupported(
-  command: BuiltInCommand,
-  context?: BuiltInCommandSupportContext,
-): boolean {
-  if (!command.supportedProviderIds || !context) {
-    return true;
-  }
-
-  const providerId = typeof context === 'string' ? context : context.providerId;
-  return Boolean(providerId && command.supportedProviderIds.includes(providerId));
-}
-
 export function isBuiltInCommandSupported(
   command: BuiltInCommand,
   context?: BuiltInCommandSupportContext,
 ): boolean {
   if (!context) {
     return true;
-  }
-
-  if (!isBuiltInCommandProviderSupported(command, context)) {
-    return false;
   }
 
   if (!command.requiredCapability) {
@@ -147,30 +128,63 @@ export function isBuiltInCommandSupported(
 }
 
 /**
- * Checks if input is a built-in command.
- * Provider-scoped commands are left to other providers' command handling.
+ * Checks if input is a locally handled built-in command.
+ * Compaction goes through normal turn admission and provider execution.
  * Returns the command and arguments if found, null otherwise.
  */
 export function detectBuiltInCommand(
   input: string,
   context?: BuiltInCommandSupportContext,
 ): BuiltInCommandResult | null {
-  const trimmed = input.trim();
-  if (!trimmed.startsWith('/')) return null;
-
-  // Extract command name (first word after /)
-  const match = trimmed.match(/^\/([a-zA-Z0-9_-]+)(?:\s(.*))?$/);
-  if (!match) return null;
-
-  const cmdName = match[1].toLowerCase();
-  const command = commandMap.get(cmdName);
-  if (!command) return null;
+  // This matcher is deliberately single-line: a line break is never a command
+  // separator, so one anywhere in the trimmed candidate rejects the match.
+  if (/[\r\n\u2028\u2029]/.test(input.trim())) return null;
+  const parsed = parseLeadingBuiltInCommand(input);
+  if (!parsed) return null;
+  const { command } = parsed;
+  if (command.action === 'compact') return null;
   if (!isBuiltInCommandSupported(command, context)) return null;
-
-  const args = (match[2] || '').trim();
-  if (command.exact && args.length > 0) return null;
+  const args = parsed.rawArguments.trim();
 
   return { command, args };
+}
+
+export interface SideChatCommandMatch {
+  /** Alias exactly as typed, lowercased. */
+  readonly alias: string;
+  /** Trimmed argument; empty when the alias was submitted on its own. */
+  readonly argument: string;
+}
+
+/**
+ * Recognizes a complete leading side-chat command token, including multiline
+ * arguments that the single-line built-in matcher deliberately rejects.
+ */
+export function detectSideChatCommand(input: string): SideChatCommandMatch | null {
+  const parsed = parseLeadingBuiltInCommand(input);
+  if (!parsed || parsed.command.action !== 'side') return null;
+  return { alias: parsed.alias, argument: parsed.rawArguments.trim() };
+}
+
+/**
+ * Leading built-in command token that Claudian owns for the main chat only,
+ * regardless of provider capability. Side-chat aliases are excluded because
+ * they are the side feature's own controls. Compaction keeps its provider
+ * execution path on either destination.
+ */
+export function detectMainOnlyBuiltInCommand(input: string, context?: BuiltInCommandSupportContext): BuiltInCommand | null {
+  const parsed = parseLeadingBuiltInCommand(input);
+  if (parsed?.command.action === 'approve' && !isBuiltInCommandSupported(parsed.command, context)) return null;
+  return parsed && parsed.command.action !== 'side' && parsed.command.action !== 'compact'
+    ? parsed.command : null;
+}
+
+/** Whether the current provider exposes the side-chat command at all. */
+export function isSideChatCommandSupported(
+  context?: BuiltInCommandSupportContext,
+): boolean {
+  const command = commandMap.get('side');
+  return Boolean(command && isBuiltInCommandSupported(command, context));
 }
 
 /**
@@ -180,7 +194,8 @@ export function detectBuiltInCommand(
 export function getBuiltInCommandsForDropdown(context?: BuiltInCommandSupportContext): Array<{
   id: string;
   name: string;
-  description: string;
+  aliases?: readonly string[];
+  descriptionKey: TranslationKey;
   content: string;
   argumentHint?: string;
 }> {
@@ -189,8 +204,22 @@ export function getBuiltInCommandsForDropdown(context?: BuiltInCommandSupportCon
     .map((cmd) => ({
       id: `builtin:${cmd.name}`,
       name: cmd.name,
-      description: cmd.description,
+      aliases: cmd.aliases,
+      descriptionKey: cmd.descriptionKey,
       content: '', // Built-in commands don't have prompt content
       argumentHint: cmd.argumentHint,
     }));
+}
+
+/** One token boundary for preview, reservation, and submitted command dispatch. */
+function parseLeadingBuiltInCommand(input: string): {
+  command: BuiltInCommand;
+  alias: string;
+  rawArguments: string;
+} | null {
+  const match = /^\/([a-zA-Z0-9_-]+)(?:\s([\s\S]*))?$/.exec(input.trim());
+  if (!match) return null;
+  const alias = match[1].toLowerCase();
+  const command = commandMap.get(alias);
+  return command ? { command, alias, rawArguments: match[2] ?? '' } : null;
 }

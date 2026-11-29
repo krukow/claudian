@@ -1,14 +1,7 @@
 import {
-  buildOpencodeBaseModels,
-  combineOpencodeRawModelSelection,
   decodeOpencodeModelId,
   encodeOpencodeModelId,
-  extractOpencodeModelVariantValue,
-  getOpencodeModelVariants,
-  groupOpencodeDiscoveredModels,
   isOpencodeModelSelectionId,
-  OPENCODE_DEFAULT_THINKING_LEVEL,
-  resolveOpencodeBaseModelRawId,
   resolveOpencodeDefaultThinkingLevel,
   splitOpencodeModelLabel,
 } from '../../../../src/providers/opencode/models';
@@ -25,98 +18,51 @@ describe('OpenCode model identity', () => {
 });
 
 describe('OpenCode thinking defaults', () => {
-  it('falls back to the current provider level when high is unsupported', () => {
+  it.each([
+    { options: [] },
+    { options: [{ label: 'Default', value: 'default' }, { label: 'High', value: 'high' }] },
+  ])('resolves a saved Default preference to High with options $options', ({ options }) => {
+    expect(resolveOpencodeDefaultThinkingLevel(options, 'default')).toBe('high');
+  });
+
+  it('defaults to High instead of inheriting the native Medium default', () => {
     expect(resolveOpencodeDefaultThinkingLevel(
       [
         { label: 'Low', value: 'low' },
         { label: 'Medium', value: 'medium' },
       ],
       undefined,
-      'medium',
-    )).toBe('medium');
-  });
-});
-
-describe('OpenCode base model derivation', () => {
-  const discoveredModels = [
-    { label: 'Anthropic/Claude Sonnet 4', rawId: 'anthropic/claude-sonnet-4' },
-    { label: 'Anthropic/Claude Sonnet 4 (high)', rawId: 'anthropic/claude-sonnet-4/high' },
-    { label: 'Anthropic/Claude Sonnet 4 (max)', rawId: 'anthropic/claude-sonnet-4/max' },
-    { label: 'Google/Gemini 2.5 Pro', rawId: 'google/gemini-2.5-pro' },
-  ];
-
-  it('collapses discovered variants into base models', () => {
-    expect(buildOpencodeBaseModels(discoveredModels)).toEqual([
-      {
-        label: 'Anthropic/Claude Sonnet 4',
-        rawId: 'anthropic/claude-sonnet-4',
-        variants: [
-          { label: 'High', value: 'high' },
-          { label: 'Max', value: 'max' },
-        ],
-      },
-      {
-        label: 'Google/Gemini 2.5 Pro',
-        rawId: 'google/gemini-2.5-pro',
-        variants: [],
-      },
-    ]);
-  });
-
-  it('sorts thinking variants by semantic effort instead of alphabetically', () => {
-    expect(buildOpencodeBaseModels([
-      { label: 'OpenAI/GPT-5', rawId: 'openai/gpt-5' },
-      { label: 'OpenAI/GPT-5 (xhigh)', rawId: 'openai/gpt-5/xhigh' },
-      { label: 'OpenAI/GPT-5 (medium)', rawId: 'openai/gpt-5/medium' },
-      { label: 'OpenAI/GPT-5 (low)', rawId: 'openai/gpt-5/low' },
-      { label: 'OpenAI/GPT-5 (high)', rawId: 'openai/gpt-5/high' },
-      { label: 'OpenAI/GPT-5 (max)', rawId: 'openai/gpt-5/max' },
-    ])).toEqual([
-      {
-        label: 'OpenAI/GPT-5',
-        rawId: 'openai/gpt-5',
-        variants: [
-          { label: 'Low', value: 'low' },
-          { label: 'Medium', value: 'medium' },
-          { label: 'High', value: 'high' },
-          { label: 'Max', value: 'max' },
-          { label: 'xHigh', value: 'xhigh' },
-        ],
-      },
-    ]);
-  });
-
-  it('extracts and combines thinking variants from discovered model ids', () => {
-    expect(resolveOpencodeBaseModelRawId(
-      'anthropic/claude-sonnet-4/high',
-      discoveredModels,
-    )).toBe('anthropic/claude-sonnet-4');
-    expect(extractOpencodeModelVariantValue(
-      'anthropic/claude-sonnet-4/high',
-      discoveredModels,
     )).toBe('high');
-    expect(getOpencodeModelVariants(
-      'anthropic/claude-sonnet-4',
-      discoveredModels,
-    )).toEqual([
-      { label: 'High', value: 'high' },
-      { label: 'Max', value: 'max' },
-    ]);
-    expect(combineOpencodeRawModelSelection(
-      'anthropic/claude-sonnet-4',
-      'high',
-      discoveredModels,
-    )).toBe('anthropic/claude-sonnet-4/high');
-    expect(combineOpencodeRawModelSelection(
-      'anthropic/claude-sonnet-4',
-      OPENCODE_DEFAULT_THINKING_LEVEL,
-      discoveredModels,
-    )).toBe('anthropic/claude-sonnet-4');
   });
 });
 
 describe('opencodeChatUIConfig', () => {
-  it('excludes saved variant selections when their base model is not enabled', () => {
+  it('omits Default from cached native efforts while preserving explicit selection values', () => {
+    const options = opencodeChatUIConfig.getReasoningOptions('opencode:openai/gpt-5', {
+      providerConfigs: {
+        opencode: {
+          thinkingOptionsByModel: {
+            'openai/gpt-5': [
+              { label: 'none', value: 'none' },
+              { label: 'low', value: 'low' },
+              { label: 'high', value: 'high' },
+              { label: 'max', value: 'max' },
+              { label: 'default', value: 'default' },
+            ],
+          },
+        },
+      },
+    });
+
+    expect(options).toEqual([
+      { label: 'None', value: 'none' },
+      { label: 'Low', value: 'low' },
+      { label: 'High', value: 'high' },
+      { label: 'Max', value: 'max' },
+    ]);
+  });
+
+  it('excludes saved model selections when they are not enabled', () => {
     const options = opencodeChatUIConfig.getModelOptions({
       model: 'haiku',
       providerConfigs: {
@@ -140,16 +86,17 @@ describe('opencodeChatUIConfig', () => {
       },
     });
 
+    // The upstream provider prefix becomes the model's group, not part of its name.
     expect(options).toEqual([
       {
-        description: 'ACP runtime',
-        label: 'OpenAI/GPT-5',
+        group: 'OpenAI',
+        label: 'GPT-5',
         value: 'opencode:openai/gpt-5',
       },
     ]);
   });
 
-  it('returns visible model selector options in reverse order with aliases', () => {
+  it('returns visible model selector options in saved order with aliases', () => {
     const options = opencodeChatUIConfig.getModelOptions({
       providerConfigs: {
         opencode: {
@@ -170,14 +117,14 @@ describe('opencodeChatUIConfig', () => {
 
     expect(options).toEqual([
       {
-        description: 'ACP runtime',
-        label: 'OpenAI/GPT-5',
-        value: 'opencode:openai/gpt-5',
-      },
-      {
-        description: 'ACP runtime',
+        group: 'Anthropic',
         label: 'Sonnet',
         value: 'opencode:anthropic/claude-sonnet-4',
+      },
+      {
+        group: 'OpenAI',
+        label: 'GPT-5',
+        value: 'opencode:openai/gpt-5',
       },
     ]);
     expect(opencodeChatUIConfig.getDefaultModel!({
@@ -196,7 +143,7 @@ describe('opencodeChatUIConfig', () => {
     })).toBe('opencode:anthropic/claude-sonnet-4');
   });
 
-  it('shows configured base model ids even before discovery finishes', () => {
+  it('requires metadata before offering configured base models', () => {
     expect(opencodeChatUIConfig.getModelOptions({
       providerConfigs: {
         opencode: {
@@ -205,13 +152,7 @@ describe('opencodeChatUIConfig', () => {
           ],
         },
       },
-    })).toEqual([
-      {
-        description: 'Configured model',
-        label: 'google/gemini-2.5-pro',
-        value: 'opencode:google/gemini-2.5-pro',
-      },
-    ]);
+    })).toEqual([]);
   });
 
   it('has no model fallback when no models are enabled', () => {
@@ -220,7 +161,7 @@ describe('opencodeChatUIConfig', () => {
     expect(opencodeChatUIConfig.ownsModel('opencode:anthropic/claude-sonnet-4', {})).toBe(true);
   });
 
-  it('returns per-model thinking options from ACP thought-level discovery', () => {
+  it('orders native thinking options by effort and retains the saved preference', () => {
     const settings = {
       model: 'opencode:anthropic/claude-sonnet-4',
       providerConfigs: {
@@ -233,6 +174,8 @@ describe('opencodeChatUIConfig', () => {
           },
           thinkingOptionsByModel: {
             'anthropic/claude-sonnet-4': [
+              { label: 'xHigh', value: 'xhigh' },
+              { label: 'Medium', value: 'medium' },
               { label: 'Low', value: 'low' },
               { label: 'High', value: 'high' },
               { label: 'Max', value: 'max' },
@@ -247,8 +190,10 @@ describe('opencodeChatUIConfig', () => {
       settings,
     )).toEqual([
       { label: 'Low', value: 'low' },
+      { label: 'Medium', value: 'medium' },
       { label: 'High', value: 'high' },
       { label: 'Max', value: 'max' },
+      { label: 'xHigh', value: 'xhigh' },
     ]);
     expect(opencodeChatUIConfig.getDefaultReasoningValue(
       'opencode:anthropic/claude-sonnet-4',
@@ -256,7 +201,7 @@ describe('opencodeChatUIConfig', () => {
     )).toBe('max');
   });
 
-  it('defaults ACP thought-level models to high without a saved preference', () => {
+  it('defaults models with discovered variants to high without a saved preference', () => {
     const settings = {
       providerConfigs: {
         opencode: {
@@ -292,29 +237,5 @@ describe('OpenCode discovered model grouping', () => {
       modelLabel: 'standalone-model',
       providerLabel: 'Other',
     });
-  });
-
-  it('groups discovered models by provider label', () => {
-    expect(groupOpencodeDiscoveredModels([
-      { label: 'Google/Gemini 2.5 Flash', rawId: 'google/gemini-2.5-flash' },
-      { label: 'Anthropic/Claude Sonnet 4', rawId: 'anthropic/claude-sonnet-4' },
-      { label: 'Google/Gemini 2.5 Pro', rawId: 'google/gemini-2.5-pro' },
-    ])).toEqual([
-      {
-        models: [
-          { label: 'Anthropic/Claude Sonnet 4', rawId: 'anthropic/claude-sonnet-4' },
-        ],
-        providerKey: 'anthropic',
-        providerLabel: 'Anthropic',
-      },
-      {
-        models: [
-          { label: 'Google/Gemini 2.5 Flash', rawId: 'google/gemini-2.5-flash' },
-          { label: 'Google/Gemini 2.5 Pro', rawId: 'google/gemini-2.5-pro' },
-        ],
-        providerKey: 'google',
-        providerLabel: 'Google',
-      },
-    ]);
   });
 });

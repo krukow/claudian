@@ -1,64 +1,48 @@
-import type { Plugin } from 'obsidian';
+import { Notice, type Plugin } from 'obsidian';
 
-import { ConversationPersistenceStore } from '../../core/bootstrap/ConversationPersistenceStore';
-import { SessionStorage } from '../../core/bootstrap/SessionStorage';
-import type { SharedAppStorage } from '../../core/bootstrap/storage';
-import { normalizeTabManagerState } from '../../core/bootstrap/tabManagerState';
-import type { AppTabManagerState } from '../../core/providers/types';
-import { VaultFileAdapter } from '../../core/storage/VaultFileAdapter';
-import { getHostnameKey } from '../../utils/env';
+import type { SharedAppStorage } from '@/core/bootstrap/storage';
+import { getInstallationKey, type InstallationKey } from '@/core/device/InstallationKey';
+import { VaultFileAdapter } from '@/core/storage/VaultFileAdapter';
+import type { ClaudianSettings } from '@/core/types';
+
+import { ProjectStore } from '../projects/ProjectStore';
 import { ClaudianSettingsStorage, type StoredClaudianSettings } from '../settings/ClaudianSettingsStorage';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
+import { ConversationPersistenceStore } from './ConversationPersistenceStore';
+import { migrateSessionSidecars } from './migrateSessionSidecars';
+import { SessionStorage } from './SessionStorage';
 
 export class SharedStorageService implements SharedAppStorage {
+  readonly installationKey: InstallationKey;
   readonly claudianSettings: ClaudianSettingsStorage;
   readonly sessions: SessionStorage;
   readonly conversationPersistence: ConversationPersistenceStore;
+  readonly projects: ProjectStore;
 
   private adapter: VaultFileAdapter;
-  private plugin: Plugin;
 
-  constructor(plugin: Plugin) {
-    this.plugin = plugin;
+  constructor(plugin: Plugin, defaultSettings: Readonly<ClaudianSettings>) {
     this.adapter = new VaultFileAdapter(plugin.app);
-    const deviceKey = getHostnameKey();
-    this.claudianSettings = new ClaudianSettingsStorage(this.adapter);
+    const deviceKey = this.installationKey = getInstallationKey();
+    this.claudianSettings = new ClaudianSettingsStorage(this.adapter, defaultSettings);
     this.sessions = new SessionStorage(this.adapter, deviceKey);
     this.conversationPersistence = new ConversationPersistenceStore(this.adapter, deviceKey);
+    this.projects = new ProjectStore(this.adapter);
   }
 
   async initialize(): Promise<{ claudian: Record<string, unknown> }> {
-    const claudian = await this.claudianSettings.load();
-    return { claudian };
+    // Settings and session recovery touch separate files. Join both even if settings fail.
+    const [settings] = await Promise.allSettled([
+      this.claudianSettings.load(),
+      migrateSessionSidecars(this.adapter).catch(() => {
+        new Notice('Failed to clean up obsolete session files; will retry next launch');
+      }),
+    ]);
+    if (settings.status === 'rejected') throw settings.reason;
+    return { claudian: settings.value };
   }
 
   async saveClaudianSettings(settings: Record<string, unknown>): Promise<void> {
     await this.claudianSettings.save(settings as StoredClaudianSettings);
-  }
-
-  async getTabManagerState(): Promise<AppTabManagerState | null> {
-    try {
-      const data: unknown = await this.plugin.loadData();
-      if (!isRecord(data) || !data.tabManagerState) {
-        return null;
-      }
-
-      return normalizeTabManagerState(data.tabManagerState);
-    } catch {
-      return null;
-    }
-  }
-
-  async clearTabManagerState(): Promise<void> {
-    const loaded: unknown = await this.plugin.loadData();
-    if (!isRecord(loaded) || !('tabManagerState' in loaded)) return;
-
-    const data = { ...loaded };
-    delete data.tabManagerState;
-    await this.plugin.saveData(data);
   }
 
   getAdapter(): VaultFileAdapter {

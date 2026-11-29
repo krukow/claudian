@@ -1,7 +1,10 @@
 import type {
   CitationGroup,
-  SDKToolUseResult,
+  SubagentInfo,
+  SubagentProgress,
   ToolProviderPayload,
+  ToolResultDetails,
+  TurnStats,
   UsageInfo,
 } from '../types';
 import type { ProviderSessionSnapshot } from './ProviderSessionSnapshot';
@@ -81,6 +84,8 @@ export type ProviderUserMessageStartedEvent = ProviderEventBase<
   ProviderTurnEventScope
 > &
   ProviderOpaqueEventPayload & {
+    /** The caller's inputId when the provider can correlate this echo to submitted input. */
+    readonly inputId?: string;
     readonly content?: string;
     readonly nativeUserMessageId?: string;
   };
@@ -139,7 +144,8 @@ export type ProviderToolOutputEvent = ProviderEventBase<
   ProviderToolIdentity & {
     readonly content: string;
     readonly isError?: boolean;
-    readonly toolUseResult?: SDKToolUseResult;
+    /** Latest structured snapshot of the running tool, replacing earlier ones. */
+    readonly resultDetails?: ToolResultDetails;
     readonly providerPayload?: ToolProviderPayload;
   };
 
@@ -152,7 +158,8 @@ export type ProviderToolCompletedEvent = ProviderEventBase<
     readonly isError?: boolean;
     /** Authoritative provider outcome; never infer this from result content. */
     readonly isBlocked?: boolean;
-    readonly toolUseResult?: SDKToolUseResult;
+    /** Structured result data the provider decoded from its native payload. */
+    readonly resultDetails?: ToolResultDetails;
     readonly providerPayload?: ToolProviderPayload;
   };
 
@@ -169,6 +176,15 @@ export type ProviderContextCompactedEvent = ProviderEventBase<
   ProviderTurnEventScope
 > &
   ProviderOpaqueEventPayload;
+
+/** A Stop hook blocked the turn's end with this feedback; the same turn continues. */
+export type ProviderStopHookEvent = ProviderEventBase<
+  'stop_hook',
+  ProviderTurnEventScope
+> &
+  ProviderOpaqueEventPayload & {
+    readonly content: string;
+  };
 
 export type ProviderNoticeEvent = ProviderEventBase<
   'notice',
@@ -187,12 +203,18 @@ export type ProviderSessionStateChangedEvent = ProviderEventBase<
     readonly snapshot: ProviderSessionSnapshot;
   };
 
-export type ProviderModeChangedEvent = ProviderEventBase<
-  'mode_changed',
+/**
+ * The native side changed the permission mode on its own. Never emitted for a mode Claudian applied
+ * or launched with: the consumer stores it as the user's pick, so an echo could overwrite a newer one.
+ * Publish the snapshot of a self-applied change with `session_state_changed` instead.
+ */
+export type ProviderPermissionModeChangedEvent = ProviderEventBase<
+  'permission_mode_changed',
   ProviderExecutionEventScope
 > &
   ProviderOpaqueEventPayload & {
-    readonly mode: string;
+    /** A value from the provider's permission-mode policy. */
+    readonly permissionMode: string;
     readonly snapshot: ProviderSessionSnapshot;
   };
 
@@ -202,14 +224,19 @@ export type ProviderTurnCompletionReason =
   | 'tool-ended'
   | 'provider-ended';
 
+/** A background turn has no cancellation terminal, so a native stop ends it as interrupted. */
+export type ProviderBackgroundTurnCompletionReason = ProviderTurnCompletionReason | 'interrupted';
+
 export type ProviderTurnCompletedEvent = ProviderEventBase<
   'turn_completed',
   ProviderRequestedEventScope
 > &
   ProviderOpaqueEventPayload & {
+    /** Native identity of the final user message in this turn, including late correlation. */
+    readonly nativeUserMessageId?: string;
     readonly nativeAssistantId?: string;
     readonly nativeCheckpointId?: string;
-    readonly planCompleted?: boolean;
+    readonly turnStats?: TurnStats;
     readonly reason: ProviderTurnCompletionReason;
   };
 
@@ -238,7 +265,6 @@ export type ProviderExecutionErrorEvent = ProviderEventBase<
     readonly category: ProviderExecutionErrorCategory;
     readonly message: string;
     readonly recoverable: boolean;
-    readonly missingProviderSessionId?: string;
   };
 
 export type ProviderRequestedExecutionEvent =
@@ -253,9 +279,11 @@ export type ProviderRequestedExecutionEvent =
   | (ProviderToolCompletedEvent & { readonly scope: ProviderRequestedEventScope })
   | (ProviderUsageUpdatedEvent & { readonly scope: ProviderRequestedEventScope })
   | (ProviderContextCompactedEvent & { readonly scope: ProviderRequestedEventScope })
+  | (ProviderStopHookEvent & { readonly scope: ProviderRequestedEventScope })
+  | (ProviderTaskNotificationEvent & { readonly scope: ProviderRequestedEventScope })
   | (ProviderNoticeEvent & { readonly scope: ProviderRequestedEventScope })
   | (ProviderSessionStateChangedEvent & { readonly scope: ProviderRequestedEventScope })
-  | (ProviderModeChangedEvent & { readonly scope: ProviderRequestedEventScope })
+  | (ProviderPermissionModeChangedEvent & { readonly scope: ProviderRequestedEventScope })
   | ProviderTurnCompletedEvent
   | ProviderCancelledEvent
   | ProviderExecutionErrorEvent;
@@ -279,7 +307,7 @@ export type ProviderBackgroundTurnCompletedEvent = ProviderEventBase<
     readonly nativeCheckpointId?: string;
     readonly providerSessionId?: string;
     readonly snapshotRevision?: number;
-    readonly reason: ProviderTurnCompletionReason;
+    readonly reason: ProviderBackgroundTurnCompletionReason;
   };
 
 export type ProviderAsyncSubagentCompletedEvent = ProviderEventBase<
@@ -289,11 +317,36 @@ export type ProviderAsyncSubagentCompletedEvent = ProviderEventBase<
   ProviderOpaqueEventPayload & {
     readonly originatingTurnId: string;
     readonly subagentId: string;
+    /** The spawning tool call this completion ends, when several spawns can share one subagent. */
+    readonly toolCallId?: string;
     readonly status: 'completed' | 'error';
     readonly result?: string;
     readonly providerSessionId?: string;
     readonly snapshotRevision?: number;
   };
+
+export type ProviderSubagentUpdatedEvent = ProviderEventBase<
+  'subagent_updated', ProviderSessionEventScope
+> & { readonly subagent: SubagentInfo };
+
+export type ProviderSubagentProgressEvent = ProviderEventBase<
+  'subagent_progress',
+  ProviderSessionEventScope
+> &
+  ProviderOpaqueEventPayload & {
+    readonly progress: SubagentProgress;
+  };
+
+export type ProviderTaskNotificationEvent = ProviderEventBase<
+  'task_notification',
+  ProviderExecutionEventScope
+> & {
+  readonly content: string;
+  /** Latest requested event emitted before this independent notification. */
+  readonly afterRequestedEvent?: ProviderRequestedEventScope;
+  /** Latest automatic event emitted before this independent notification. */
+  readonly afterBackgroundEvent?: ProviderBackgroundEventScope;
+};
 
 export type ProviderSessionErrorEvent = ProviderEventBase<
   'session_error',
@@ -316,17 +369,34 @@ export type ProviderBackgroundOutputEvent =
   | (ProviderToolCompletedEvent & { readonly scope: ProviderBackgroundEventScope })
   | (ProviderUsageUpdatedEvent & { readonly scope: ProviderBackgroundEventScope })
   | (ProviderContextCompactedEvent & { readonly scope: ProviderBackgroundEventScope })
+  | (ProviderStopHookEvent & { readonly scope: ProviderBackgroundEventScope })
+  | (ProviderTaskNotificationEvent & { readonly scope: ProviderBackgroundEventScope })
   | (ProviderNoticeEvent & { readonly scope: ProviderBackgroundEventScope })
   | (ProviderSessionStateChangedEvent & { readonly scope: ProviderBackgroundEventScope })
-  | (ProviderModeChangedEvent & { readonly scope: ProviderBackgroundEventScope });
+  | (ProviderPermissionModeChangedEvent & { readonly scope: ProviderBackgroundEventScope });
+
+export type ProviderCommandsChangedEvent = ProviderEventBase<
+  'commands_changed', ProviderSessionEventScope
+>;
 
 export type ProviderSessionEvent =
+  | (ProviderEventBase<'prompt_suggestion', ProviderSessionEventScope> & {
+      readonly originatingTurnId: string;
+      readonly suggestion: string;
+    })
+  | ProviderCommandsChangedEvent
+  | (ProviderTaskNotificationEvent & { readonly scope: ProviderSessionEventScope })
   | ProviderBackgroundTurnStartedEvent
   | ProviderBackgroundOutputEvent
   | ProviderBackgroundTurnCompletedEvent
   | ProviderAsyncSubagentCompletedEvent
+  | ProviderSubagentUpdatedEvent
+  | ProviderSubagentProgressEvent
   | (ProviderSessionStateChangedEvent & { readonly scope: ProviderSessionEventScope })
-  | (ProviderModeChangedEvent & { readonly scope: ProviderSessionEventScope })
+  | (ProviderPermissionModeChangedEvent & { readonly scope: ProviderSessionEventScope })
   | ProviderSessionErrorEvent;
 
 export type ProviderExecutionEvent = ProviderRequestedExecutionEvent;
+
+/** An event before its owner assigns the correlation envelope. */
+export type WithoutEventScope<T> = T extends unknown ? Omit<T, 'scope'> : never;

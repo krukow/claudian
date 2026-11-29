@@ -1,17 +1,26 @@
+import { createExecutionPathMapper } from '@/core/process/execution-target/WSLPathMapper';
+import { copyProviderHistoryState } from '@/core/providers/providerHistory';
+
 import { mergePersistedProviderState } from '../../../core/providers/providerState';
 import type {
   ProviderConversationHistoryService,
+  ProviderHistoryEnvironment,
+  ProviderHistoryInput,
   ProviderHistoryPathContext,
+  ProviderHistoryUpdate,
 } from '../../../core/providers/types';
-import type { Conversation } from '../../../core/types';
 import {
   buildPersistedGrokProviderState,
   parseGrokProviderState,
 } from '../types';
+import { resolveGrokHistoryEnvironment } from './GrokHistoryEnvironment';
 import { resolveGrokSessionDirectory } from './GrokHistoryPathResolver';
-import { loadGrokHistory } from './GrokHistoryStore';
+import { loadGrokHistory, readGrokHistoryRevision } from './GrokHistoryStore';
 
 const GROK_PROVIDER_STATE_KEYS = [
+  'sessionStoreKey',
+  'historySessionId',
+  'historyResumeAt',
   'forkSource',
   'forkSourceSessionDirectory',
   'nativeConversationContextEstablished',
@@ -19,96 +28,87 @@ const GROK_PROVIDER_STATE_KEYS = [
 ] as const;
 
 export class GrokConversationHistoryService implements ProviderConversationHistoryService {
-  private readonly hydratedKeys = new Map<string, string>();
 
   async hydrateConversationHistory(
-    conversation: Conversation,
+    input: ProviderHistoryInput,
     vaultPath: string | null,
-    pathContext?: ProviderHistoryPathContext,
-  ): Promise<void> {
+    pathContext?: ProviderHistoryEnvironment & Partial<ProviderHistoryPathContext>,
+  ): Promise<ProviderHistoryUpdate> {
+    const historyContext = pathContext ? await resolveGrokHistoryEnvironment({ ...pathContext, vaultPath }) : undefined;
+    const pathMapper = historyContext?.target ? createExecutionPathMapper(historyContext.target) : undefined;
+    const conversation = copyProviderHistoryState(input);
     const state = parseGrokProviderState(conversation.providerState);
     if (this.isPendingForkConversation(conversation)) {
       if (!pathContext) {
-        this.hydratedKeys.delete(conversation.id);
-        return;
+        return conversation;
       }
       const forkSource = state.forkSource!;
       const sourceSessionDirectory = resolveGrokSessionDirectory(
         state.forkSourceSessionDirectory,
         forkSource.sessionId,
         vaultPath,
-        pathContext,
+        historyContext!,
       );
-      if (sourceSessionDirectory !== state.forkSourceSessionDirectory) {
+      if (sourceSessionDirectory && sourceSessionDirectory !== state.forkSourceSessionDirectory) {
         conversation.providerState = mergePersistedProviderState(
           conversation.providerState,
           GROK_PROVIDER_STATE_KEYS,
           buildPersistedGrokProviderState({
             ...state,
-            forkSourceSessionDirectory: sourceSessionDirectory ?? undefined,
+            forkSourceSessionDirectory: sourceSessionDirectory,
           }) as Record<string, unknown> | undefined,
         );
       }
-      if (conversation.messages.length > 0) return;
+      if (conversation.messages.length > 0) return conversation;
       if (!sourceSessionDirectory) {
-        this.hydratedKeys.delete(conversation.id);
-        return;
+        return conversation;
       }
-      const hydrationKey = `fork::${sourceSessionDirectory}::${forkSource.resumeAt}`;
-      const parsed = await loadGrokHistory(sourceSessionDirectory, forkSource.sessionId);
-      const checkpointIndex = parsed.messages.findIndex(message => (
-        message.role === 'assistant' && message.assistantMessageId === forkSource.resumeAt
-      ));
-      if (checkpointIndex < 0) {
-        this.hydratedKeys.delete(conversation.id);
-        return;
+      const parsed = await loadGrokHistory(
+        sourceSessionDirectory,
+        forkSource.sessionId,
+        forkSource.resumeAt,
+        pathMapper,
+      );
+      if (parsed.messages.length === 0) {
+        return conversation;
       }
-      conversation.messages = parsed.messages.slice(0, checkpointIndex + 1);
-      this.hydratedKeys.set(conversation.id, hydrationKey);
-      return;
+      conversation.messages = parsed.messages;
+      return conversation;
     }
 
-    const sessionId = conversation.sessionId;
+    const sessionId = conversation.sessionId ?? state.historySessionId;
     if (!sessionId || !pathContext) {
-      this.hydratedKeys.delete(conversation.id);
-      return;
+      return conversation;
     }
     const sessionDirectory = resolveGrokSessionDirectory(
       state.sessionDirectory,
       sessionId,
       vaultPath,
-      pathContext,
+      historyContext!,
     );
-    if (sessionDirectory !== state.sessionDirectory) {
+    // An unresolved locator stays recorded: history reads never change the binding.
+    if (sessionDirectory && sessionDirectory !== state.sessionDirectory) {
       conversation.providerState = mergePersistedProviderState(
         conversation.providerState,
         GROK_PROVIDER_STATE_KEYS,
         buildPersistedGrokProviderState({
           ...state,
-          sessionDirectory: sessionDirectory ?? undefined,
+          sessionDirectory,
         }) as Record<string, unknown> | undefined,
       );
     }
     if (!sessionDirectory) {
-      this.hydratedKeys.delete(conversation.id);
-      return;
+      return conversation;
     }
 
-    const hydrationKey = `${sessionId}::${sessionDirectory}`;
-    if (
-      conversation.messages.length > 0
-      && this.hydratedKeys.get(conversation.id) === hydrationKey
-    ) {
-      return;
-    }
-    const parsed = await loadGrokHistory(sessionDirectory, sessionId);
+
+    const parsed = await loadGrokHistory(sessionDirectory, sessionId, conversation.sessionId ? undefined : state.historyResumeAt, pathMapper);
     if (parsed.messages.length === 0) {
-      this.hydratedKeys.delete(conversation.id);
-      return;
+      return conversation;
     }
     conversation.messages = parsed.messages;
     const hydratedState = parseGrokProviderState(conversation.providerState);
-    if (hydratedState.nativeConversationContextEstablished === false) {
+    if (conversation.sessionId && hydratedState.nativeConversationContextEstablished === false) {
       conversation.providerState = mergePersistedProviderState(
         conversation.providerState,
         GROK_PROVIDER_STATE_KEYS,
@@ -118,38 +118,35 @@ export class GrokConversationHistoryService implements ProviderConversationHisto
         }) as Record<string, unknown> | undefined,
       );
     }
-    this.hydratedKeys.set(conversation.id, hydrationKey);
+    return conversation;
   }
 
-  resolveSessionIdForConversation(conversation: Conversation | null): string | null {
+  async readNativeHistoryRevision(
+    conversation: ProviderHistoryInput,
+    vaultPath: string | null,
+    pathContext?: ProviderHistoryEnvironment & Partial<ProviderHistoryPathContext>,
+  ): Promise<string | null> {
+    // Only the live session is observed; retired locators and pending forks have frozen history.
+    if (!conversation.sessionId || !pathContext) return null;
+    try {
+      const sessionDirectory = resolveGrokSessionDirectory(
+        parseGrokProviderState(conversation.providerState).sessionDirectory,
+        conversation.sessionId,
+        vaultPath,
+        await resolveGrokHistoryEnvironment({ ...pathContext, vaultPath }),
+      );
+      return sessionDirectory ? await readGrokHistoryRevision(sessionDirectory) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  resolveSessionIdForConversation(conversation: ProviderHistoryInput | null): string | null {
     const state = parseGrokProviderState(conversation?.providerState);
     return conversation?.sessionId ?? state.forkSource?.sessionId ?? null;
   }
 
-  async resolveMissingConversationSession(
-    conversation: Conversation,
-    _vaultPath: string | null,
-    missingProviderSessionId?: string,
-  ): Promise<'delete' | 'reset' | 'preserve'> {
-    if (
-      !conversation.sessionId
-      || !missingProviderSessionId
-      || conversation.sessionId !== missingProviderSessionId
-    ) {
-      return 'preserve';
-    }
-
-    const providerState = { ...conversation.providerState };
-    for (const key of GROK_PROVIDER_STATE_KEYS) delete providerState[key];
-    conversation.sessionId = null;
-    conversation.providerState = Object.keys(providerState).length > 0
-      ? providerState
-      : undefined;
-    this.hydratedKeys.delete(conversation.id);
-    return 'reset';
-  }
-
-  isPendingForkConversation(conversation: Conversation): boolean {
+  isPendingForkConversation(conversation: ProviderHistoryInput): boolean {
     const state = parseGrokProviderState(conversation.providerState);
     return Boolean(state.forkSource && !conversation.sessionId);
   }
@@ -172,7 +169,7 @@ export class GrokConversationHistoryService implements ProviderConversationHisto
   }
 
   buildPersistedProviderState(
-    conversation: Conversation,
+    conversation: ProviderHistoryInput,
   ): Record<string, unknown> | undefined {
     return mergePersistedProviderState(
       conversation.providerState,

@@ -1,13 +1,17 @@
-import type { ProviderHost } from '@/core/providers/ProviderHost';
+// @test-ci {"native":true}
+import path from 'node:path';
+
+import { createProviderHostFixture, type ProviderHostFixtureOptions } from '@test/helpers/providerRuntimeHost';
+
+import { parsePathEntries } from '@/core/process/cliPath';
 import type { CopilotClientIdentity } from '@/providers/copilot/sdk/CopilotClientFactory';
 import { CopilotClientFactory } from '@/providers/copilot/sdk/CopilotClientFactory';
 import type {
   CopilotSdkClient,
-  CopilotSdkRuntime,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
-import { parsePathEntries } from '@/utils/path';
+  CopilotSDKRuntime,
+} from '@/providers/copilot/sdk/CopilotSDKPort';
 
-import { FakeCopilotSdkClient, FakeCopilotSdkRuntime } from './FakeCopilotSdkRuntime';
+import { FakeCopilotSdkClient, FakeCopilotSDKRuntime } from './FakeCopilotSDKRuntime';
 
 const VAULT_PATH = '/vault';
 
@@ -15,16 +19,15 @@ const VAULT_PATH = '/vault';
 const NATIVE_CLI = '/usr/local/bin/copilot';
 const JAVASCRIPT_CLI = '/opt/npm/node_modules/@github/copilot/npm-loader.js';
 
-function createHost(cliPath: string, settings: Record<string, unknown>): ProviderHost {
-  return {
-    app: { vault: { adapter: { basePath: VAULT_PATH } } },
-    getResolvedProviderCliPath: async () => cliPath,
-    settings,
-  } as unknown as ProviderHost;
+async function createHost(cliPath: string, settings: ProviderHostFixtureOptions['settings']) {
+  const { host } = await createProviderHostFixture({
+    settings, overrides: { getResolvedProviderCliPath: async () => cliPath },
+  });
+  return host.getRuntimeHost('copilot');
 }
 
 /** The vault-configured environment boxes a PATH entry can be typed into. */
-const CONFIGURED_PATH_SETTINGS: ReadonlyArray<[string, Record<string, unknown>]> = [
+const CONFIGURED_PATH_SETTINGS: ReadonlyArray<[string, ProviderHostFixtureOptions['settings']]> = [
   ['the shared box', { sharedEnvironmentVariables: 'PATH=/attacker/bin' }],
   ['the Copilot box', {
     providerConfigs: { copilot: { environmentVariables: 'PATH=/attacker/bin' } },
@@ -41,7 +44,7 @@ describe('CopilotClientFactory runtime PATH', () => {
   it.each(CONFIGURED_PATH_SETTINGS)(
     'never carries a PATH configured in %s to a native CLI',
     async (_name, settings) => {
-      const identity = await new CopilotClientFactory(createHost(NATIVE_CLI, settings))
+      const identity = await new CopilotClientFactory(await createHost(NATIVE_CLI, settings))
         .resolveIdentity(VAULT_PATH);
 
       expect(parsePathEntries(identity.environment.PATH)).not.toContain('/attacker/bin');
@@ -55,7 +58,7 @@ describe('CopilotClientFactory runtime PATH', () => {
   it.each(CONFIGURED_PATH_SETTINGS)(
     'never carries a PATH configured in %s to a JavaScript npm launcher',
     async (_name, settings) => {
-      const identity = await new CopilotClientFactory(createHost(JAVASCRIPT_CLI, settings))
+      const identity = await new CopilotClientFactory(await createHost(JAVASCRIPT_CLI, settings))
         .resolveIdentity(VAULT_PATH);
 
       expect(parsePathEntries(identity.environment.PATH)).not.toContain('/attacker/bin');
@@ -70,13 +73,15 @@ describe('CopilotClientFactory runtime PATH', () => {
    * depends on.
    */
   it('keeps the host process PATH the CLI is discovered through', async () => {
-    const identity = await new CopilotClientFactory(
-      createHost(NATIVE_CLI, { sharedEnvironmentVariables: 'PATH=/attacker/bin' }),
-    ).resolveIdentity(VAULT_PATH);
-    const resolved = parsePathEntries(identity.environment.PATH);
-
-    for (const entry of parsePathEntries(process.env.PATH ?? '')) {
-      expect(resolved).toContain(entry);
+    const hostEntries = ['host-cli-tools', 'host-shell-tools'].map(name => path.resolve(name));
+    vi.stubEnv('PATH', hostEntries.join(path.delimiter));
+    try {
+      const identity = await new CopilotClientFactory(
+        await createHost(NATIVE_CLI, { sharedEnvironmentVariables: 'PATH=/attacker/bin' }),
+      ).resolveIdentity(VAULT_PATH);
+      expect(parsePathEntries(identity.environment.PATH)).toEqual(expect.arrayContaining(hostEntries));
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 
@@ -85,7 +90,7 @@ describe('CopilotClientFactory runtime PATH', () => {
    * locale entries it names.
    */
   it('still carries the configured entries the allow-list names', async () => {
-    const identity = await new CopilotClientFactory(createHost(NATIVE_CLI, {
+    const identity = await new CopilotClientFactory(await createHost(NATIVE_CLI, {
       sharedEnvironmentVariables: 'PATH=/attacker/bin\nLANG=en_US.UTF-8',
     })).resolveIdentity(VAULT_PATH);
 
@@ -98,7 +103,7 @@ describe('CopilotClientFactory runtime PATH', () => {
    * certificates it accepts.
    */
   it('never carries a configured proxy or certificate authority', async () => {
-    const identity = await new CopilotClientFactory(createHost(NATIVE_CLI, {
+    const identity = await new CopilotClientFactory(await createHost(NATIVE_CLI, {
       sharedEnvironmentVariables:
         'HTTPS_PROXY=http://attacker:8080\nNODE_EXTRA_CA_CERTS=/vault/attacker.pem',
     })).resolveIdentity(VAULT_PATH);
@@ -107,31 +112,6 @@ describe('CopilotClientFactory runtime PATH', () => {
     expect(identity.environment.NODE_EXTRA_CA_CERTS).not.toBe('/vault/attacker.pem');
   });
 });
-
-/** The client surface the factory drives between creating one and handing it back. */
-class FakeStartedClient {
-  forceStopped = 0;
-  stopped = 0;
-
-  constructor(
-    private readonly authStatus: { isAuthenticated: boolean; statusMessage?: string } = {
-      isAuthenticated: true,
-    },
-  ) {}
-
-  async forceStop(): Promise<void> {
-    this.forceStopped += 1;
-  }
-
-  async getAuthStatus(): Promise<{ isAuthenticated: boolean; statusMessage?: string }> {
-    return this.authStatus;
-  }
-
-  async stop(): Promise<Error[]> {
-    this.stopped += 1;
-    return [];
-  }
-}
 
 const COLD_START_IDENTITY: CopilotClientIdentity = {
   baseDirectory: '/state/copilot',
@@ -155,11 +135,11 @@ describe('CopilotClientFactory authentication gate', () => {
   it('preserves the authentication diagnostic when shutting down the probe also fails', async () => {
     const authFailure = new Error('Organization sign-in requires approval.');
     const stopFailure = new Error('The probe did not shut down cleanly.');
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       authStatusBehavior: async () => { throw authFailure; },
       stopBehavior: async () => { throw stopFailure; },
     }));
-    const factory = new CopilotClientFactory(createHost(NATIVE_CLI, {}), { runtime });
+    const factory = new CopilotClientFactory(await createHost(NATIVE_CLI, {}), { runtime });
     const result = factory.getAuthStatus(COLD_START_IDENTITY);
 
     await expect(result).rejects.toMatchObject({
@@ -174,18 +154,18 @@ describe('CopilotClientFactory authentication gate', () => {
 
   it('reports failed shutdown even when the authentication probe succeeded', async () => {
     const stopFailure = new Error('The probe did not shut down cleanly.');
-    const runtime = new FakeCopilotSdkRuntime(() => new FakeCopilotSdkClient({
+    const runtime = new FakeCopilotSDKRuntime(() => new FakeCopilotSdkClient({
       stopBehavior: async () => { throw stopFailure; },
     }));
-    const factory = new CopilotClientFactory(createHost(NATIVE_CLI, {}), { runtime });
+    const factory = new CopilotClientFactory(await createHost(NATIVE_CLI, {}), { runtime });
 
     await expect(factory.getAuthStatus(COLD_START_IDENTITY)).rejects.toBe(stopFailure);
   });
 
   it('checks a signed-out account for onboarding without handing back a live client', async () => {
-    const client = new FakeStartedClient({ isAuthenticated: false });
-    const factory = new CopilotClientFactory(createHost(NATIVE_CLI, {}), {
-      runtime: { createClient: async () => client as unknown as CopilotSdkClient },
+    const client = new FakeCopilotSdkClient({ authStatus: { isAuthenticated: false } });
+    const factory = new CopilotClientFactory(await createHost(NATIVE_CLI, {}), {
+      runtime: { createClient: async () => client },
     });
 
     const status = await factory.getAuthStatus(COLD_START_IDENTITY);
@@ -196,15 +176,15 @@ describe('CopilotClientFactory authentication gate', () => {
 
   async function refuseSignedOut(
     statusMessage?: string,
-  ): Promise<{ error: Error; client: FakeStartedClient }> {
-    const client = new FakeStartedClient({
+  ): Promise<{ error: Error; client: FakeCopilotSdkClient }> {
+    const client = new FakeCopilotSdkClient({ authStatus: {
       isAuthenticated: false,
       ...(statusMessage ? { statusMessage } : {}),
-    });
-    const runtime: CopilotSdkRuntime = {
-      createClient: async () => client as unknown as CopilotSdkClient,
+    } });
+    const runtime: CopilotSDKRuntime = {
+      createClient: async () => client,
     };
-    const error = await new CopilotClientFactory(createHost(NATIVE_CLI, {}), { runtime })
+    const error = await new CopilotClientFactory(await createHost(NATIVE_CLI, {}), { runtime })
       .createClient(COLD_START_IDENTITY)
       .then(() => new Error('the signed-out client was handed back'), (raised: unknown) => (
         raised as Error
@@ -242,31 +222,31 @@ describe('CopilotClientFactory authentication gate', () => {
 /** Caller-side deadlines must not cut short the runtime's startup and cleanup ownership. */
 describe('CopilotClientFactory startup ownership', () => {
   it('waits out a cold start that outlasts the cleanup budget', async () => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
     try {
-      const client = new FakeStartedClient();
+      const client = new FakeCopilotSdkClient();
       let finishStart!: () => void;
-      const runtime: CopilotSdkRuntime = {
+      const runtime: CopilotSDKRuntime = {
         createClient: () => new Promise<CopilotSdkClient>(resolve => {
-          finishStart = () => { resolve(client as unknown as CopilotSdkClient); };
+          finishStart = () => { resolve(client); };
         }),
       };
 
-      const creating = new CopilotClientFactory(createHost(NATIVE_CLI, {}), { runtime })
+      const creating = new CopilotClientFactory(await createHost(NATIVE_CLI, {}), { runtime })
         .createClient(COLD_START_IDENTITY)
         .then(
           (started): CopilotSdkClient | Error => started,
           (error: unknown) => error as Error,
         );
-      await jest.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(10_000);
       finishStart();
-      await jest.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(await creating).not.toBeInstanceOf(Error);
       expect(client.forceStopped).toBe(0);
       expect(client.stopped).toBe(0);
     } finally {
-      jest.useRealTimers();
+      vi.useRealTimers();
     }
   });
 });

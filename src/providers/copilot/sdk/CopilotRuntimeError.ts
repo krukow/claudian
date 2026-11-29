@@ -52,17 +52,15 @@ export function resolveCopilotNativeReset(
  */
 export class CopilotRuntimeError extends Error {
   readonly recoverable: boolean;
-  readonly missingProviderSessionId: string | undefined;
 
   constructor(
     readonly category: ProviderExecutionErrorCategory,
     message: string,
-    options?: { readonly cause?: unknown; readonly missingProviderSessionId?: string },
+    options?: ErrorOptions,
   ) {
-    super(message, options?.cause === undefined ? undefined : { cause: options.cause });
+    super(message, options);
     this.name = 'CopilotRuntimeError';
     this.recoverable = isCopilotRecoverableCategory(category);
-    this.missingProviderSessionId = options?.missingProviderSessionId;
   }
 
   get nativeReset(): CopilotNativeReset {
@@ -76,15 +74,6 @@ export function copilotAuthenticationError(message: string): CopilotRuntimeError
 
 export function copilotConfigurationError(message: string): CopilotRuntimeError {
   return new CopilotRuntimeError('configuration', message);
-}
-
-export function copilotMissingSessionError(
-  message: string,
-  providerSessionId: string,
-): CopilotRuntimeError {
-  return new CopilotRuntimeError('provider-session-missing', message, {
-    missingProviderSessionId: providerSessionId,
-  });
 }
 
 const MISSING_SESSION_PATTERN = /session\b[^.]*\b(?:not found|does not exist|missing|unknown)/i;
@@ -120,6 +109,8 @@ const CLI_PATH_MISSING_PATTERN =
 // The native OAuth RPC has no typed code for this host-capability failure.
 const ENTRA_HOST_CONFIGURATION_PATTERN =
   /^(?:Request session\.mcp\.oauth\.login failed with message: )?Microsoft Entra authentication requires the host to configure an Entra client ID$/;
+const ENTRA_BROKER_SCOPE_PATTERN =
+  /^Request session\.mcp\.oauth\.login failed with message: Microsoft Entra sign-in for https?:\/\/\S+ failed: this server's advertised scopes could not be safely validated for the account broker$/;
 
 /**
  * Maps a `send` failure onto the provider contract.
@@ -154,6 +145,14 @@ export function toCopilotRuntimeError(
   }
 
   const message = describeError(error);
+  if (ENTRA_BROKER_SCOPE_PATTERN.test(message)) {
+    return new CopilotRuntimeError(
+      'configuration',
+      'Claudian cannot sign in to this Microsoft MCP server: the Copilot account broker '
+      + 'could not validate the server\'s OAuth scopes. Ask the server administrator to check its advertised OAuth scopes before retrying.',
+      { cause: error },
+    );
+  }
   if (ENTRA_HOST_CONFIGURATION_PATTERN.test(message)) {
     return new CopilotRuntimeError(
       'configuration',

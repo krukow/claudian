@@ -1,3 +1,4 @@
+// @test-ci {"native":true,"inputs":["tests/integration/providers/copilot/native-fixtures/ResourceMcpServer.mjs"]}
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -9,7 +10,7 @@ import { CopilotInteractionHandler } from '@/providers/copilot/execution/Copilot
 import { encodeToolSelection } from '@/providers/copilot/execution/CopilotRequestEncoder';
 import { resolveCopilotSelectedResources } from '@/providers/copilot/resources/CopilotResourceResolver';
 import { normalizeCopilotResourceSettings } from '@/providers/copilot/resources/CopilotResourceSettings';
-import { CopilotCliResolver } from '@/providers/copilot/runtime/CopilotCliResolver';
+import { CopilotCLIResolver } from '@/providers/copilot/runtime/CopilotCLIResolver';
 import { buildCopilotRuntimeEnvironment } from '@/providers/copilot/runtime/CopilotRuntimeEnvironment';
 import type {
   CopilotSdkClient,
@@ -17,22 +18,22 @@ import type {
   CopilotSdkPermissionRequest,
   CopilotSdkPermissionResult,
   CopilotSdkSessionConfig,
-} from '@/providers/copilot/sdk/CopilotSdkPort';
-import { copilotSdkRuntime } from '@/providers/copilot/sdk/CopilotSdkRuntime';
+} from '@/providers/copilot/sdk/CopilotSDKPort';
+import { copilotSDKRuntime } from '@/providers/copilot/sdk/CopilotSDKRuntime';
 
 import { type LocalModelServer, startLocalModelServer } from './native-fixtures/LocalModelServer';
 
 let mockModelProvider: CopilotSdk.NamedProviderConfig | undefined;
 let mockHomeDirectory = '/synthetic-copilot-home';
 
-jest.mock('node:os', () => ({
-  ...jest.requireActual<typeof os>('node:os'),
+vi.mock('node:os', async (importOriginal) => ({
+  ...await importOriginal<typeof os>(),
   homedir: () => mockHomeDirectory,
 }));
 
 // Only the external model endpoint is replaced; SDK transport and native sessions stay real.
-jest.mock('@microsoft/copilot-sdk', () => {
-  const actual = jest.requireActual<typeof CopilotSdk>('@microsoft/copilot-sdk');
+vi.mock('@microsoft/copilot-sdk', async (importOriginal) => {
+  const actual = await importOriginal<typeof CopilotSdk>();
   function withLocalModel(config: CopilotSdk.SessionOptionsBase): CopilotSdk.SessionOptionsBase {
     if (!mockModelProvider) return config;
     const id = config.model;
@@ -66,9 +67,7 @@ const configuredCliPath = process.env.CLAUDIAN_COPILOT_RESOURCE_SMOKE_CLI_PATH?.
 const describeWithCli = configuredCliPath ? describe : describe.skip;
 const fixtureScript = path.join(__dirname, 'native-fixtures', 'ResourceMcpServer.mjs');
 
-describeWithCli('Copilot native resource isolation', () => {
-  jest.setTimeout(90_000);
-
+describeWithCli('Copilot native resource isolation', { timeout: 90_000 }, () => {
   let root = '';
   let vault = '';
   let home = '';
@@ -77,7 +76,7 @@ describeWithCli('Copilot native resource isolation', () => {
   let modelServer: LocalModelServer | undefined;
 
   beforeEach(() => {
-    const cliPath = new CopilotCliResolver().resolve(undefined, configuredCliPath, '');
+    const cliPath = new CopilotCLIResolver().resolve(undefined, configuredCliPath, '');
     if (!cliPath) {
       throw new Error('The configured Copilot smoke CLI could not be resolved.');
     }
@@ -91,7 +90,7 @@ describeWithCli('Copilot native resource isolation', () => {
   });
 
   async function startClient(): Promise<CopilotSdkClient> {
-    client = await copilotSdkRuntime.createClient({
+    client = await copilotSDKRuntime.createClient({
       baseDirectory: home,
       cliPath: nativeCliPath,
       environment: {
@@ -526,11 +525,10 @@ describeWithCli('Copilot native resource isolation', () => {
     const interactionPort: ProviderInteractionPort = {
       requestApproval: async request => {
         approvals.push(request);
-        return { decision: 'deny', interactionId: request.interactionId };
+        return { value: 'reject', interactionId: request.interactionId };
       },
       askUserQuestion: async request => ({ answers: {}, interactionId: request.interactionId }),
       dismissInteraction: () => {},
-      requestPlanDecision: async request => ({ decision: null, interactionId: request.interactionId }),
     };
     const active = { signal: new AbortController().signal, turnId: 'judge-smoke' };
     const handler = new CopilotInteractionHandler({

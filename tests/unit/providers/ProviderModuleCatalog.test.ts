@@ -13,9 +13,11 @@ function getProviderConfig(
 describe('built-in ProviderModule catalog', () => {
   it('is the single ordered source for chat, workspace, and settings composition', () => {
     expect(BUILT_IN_PROVIDER_MODULES.map(module => module.id)).toEqual([
+      'antigravity',
       'claude',
       'codex',
       'copilot',
+      'deepseek',
       'grok',
       'opencode',
       'pi',
@@ -41,11 +43,8 @@ describe('built-in ProviderModule catalog', () => {
     Object.assign(getProviderConfig(malformedSettings, 'claude'), {
       customModels: {},
       defaultModel: {},
-      enableBangBash: 1,
       enableChrome: 'true',
-      lastModel: [],
       loadUserSettings: 'false',
-      safeMode: 'unknown',
     });
     Object.assign(getProviderConfig(malformedSettings, 'codex'), {
       catalogFingerprint: [],
@@ -54,20 +53,19 @@ describe('built-in ProviderModule catalog', () => {
       reasoningSummary: 'verbose',
       safeMode: 'danger-full-access',
     });
-    Object.assign(getProviderConfig(malformedSettings, 'opencode'), {
-      selectedMode: 123,
-    });
     Object.assign(getProviderConfig(malformedSettings, 'pi'), {
       toolMode: 'danger-full-access',
     });
 
     const defaultEnabled: Record<string, boolean> = {
+      antigravity: false,
       claude: true,
       codex: false,
       copilot: false,
       grok: false,
       opencode: false,
       pi: false,
+      deepseek: false,
     };
 
     for (const module of BUILT_IN_PROVIDER_MODULES) {
@@ -88,42 +86,34 @@ describe('built-in ProviderModule catalog', () => {
       expect(config.environmentVariables).toEqual(expect.any(String));
     }
 
+    expect(getProviderConfig(normalizedSettings, 'claude')).not.toHaveProperty('defaultModel');
     expect(getProviderConfig(normalizedSettings, 'claude')).toMatchObject({
-      customModels: expect.any(String),
-      defaultModel: expect.any(String),
-      enableBangBash: false,
+      discoveredModels: [],
       enableChrome: false,
-      lastModel: expect.any(String),
       loadUserSettings: true,
-      safeMode: 'default',
     });
+    expect(getProviderConfig(normalizedSettings, 'codex')).not.toHaveProperty('customModels');
     expect(getProviderConfig(normalizedSettings, 'codex')).toMatchObject({
       catalogFingerprint: expect.any(String),
       catalogTimestamp: 0,
-      customModels: expect.any(String),
       reasoningSummary: 'detailed',
       safeMode: 'read-only',
     });
-    expect(getProviderConfig(normalizedSettings, 'opencode')).toMatchObject({
-      selectedMode: 'claudian-safe',
-    });
-    expect(getProviderConfig(normalizedSettings, 'pi')).toMatchObject({
-      toolMode: 'readonly',
-    });
+    expect(getProviderConfig(normalizedSettings, 'pi')).not.toHaveProperty('toolMode');
   });
 
-  it('keeps ephemeral OpenCode plan-mode normalization provider-owned', () => {
+  it('drops the retired OpenCode selected mode through provider storage', () => {
     const opencodeModule = BUILT_IN_PROVIDER_MODULES.find(module => module.id === 'opencode');
     const normalizedSettings: Record<string, unknown> = {};
 
-    expect(opencodeModule?.settingsStorage.normalizeStored(normalizedSettings, {
+    opencodeModule?.settingsStorage.normalizeStored(normalizedSettings, {
       providerConfigs: {
         opencode: {
-          selectedMode: 'plan',
+          selectedMode: 'claudian-yolo',
         },
       },
-    })).toBe(true);
-    expect(getProviderConfig(normalizedSettings, 'opencode').selectedMode).toBe('claudian-safe');
+    });
+    expect(getProviderConfig(normalizedSettings, 'opencode')).not.toHaveProperty('selectedMode');
   });
 
   it('does not report canonical provider defaults as changed', () => {

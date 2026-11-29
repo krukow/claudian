@@ -1,79 +1,26 @@
-import type { Component } from 'obsidian';
-
-import type { ProviderId } from '@/core/providers/types';
-import type { Conversation } from '@/core/types';
-import type { TabAttention, TabReviewOutcome } from '@/features/chat/state/types';
-import type { FeatureHost } from '@/features/FeatureHost';
-
+import type { ChatFeatureHost } from '@/features/chat/ChatFeatureHost';
 import type {
   PublishedTabRuntimeRef,
   TabRuntimeCleanup,
-  TabRuntimeConstructionContext,
   TabRuntimeControllerBundle,
-  TabRuntimeShellBundle,
-} from './runtime/TabRuntimeConstruction';
-import { buildTabRuntimeControllers } from './runtime/TabRuntimeControllers';
-import { buildTabRuntimeInputBindings } from './runtime/TabRuntimeInputBindings';
-import { buildTabRuntimeServices } from './runtime/TabRuntimeServices';
-import { buildTabRuntimeShell } from './runtime/TabRuntimeShell';
-import { buildTabRuntimeUI } from './runtime/TabRuntimeUI';
-import type { ForkContext } from './TabForking';
-import { registerTabRuntimeResourceOwner } from './TabLifecycle';
+  TabRuntimeCore,
+  TabRuntimeFactoryOptions,
+} from '@/features/chat/tabs/runtime/TabRuntimeConstruction';
+import { buildTabRuntimeControllers } from '@/features/chat/tabs/runtime/TabRuntimeControllers';
+import { buildTabRuntimeCore } from '@/features/chat/tabs/runtime/TabRuntimeCore';
+import { buildTabRuntimeInputBindings } from '@/features/chat/tabs/runtime/TabRuntimeInputBindings';
+import { buildTabRuntimePorts } from '@/features/chat/tabs/runtime/TabRuntimePorts';
+import { buildTabRuntimeUI } from '@/features/chat/tabs/runtime/TabRuntimeUI';
 import {
-  applyProviderUIGating,
-  refreshTabProviderUI,
-} from './TabProviderState';
-import type {
-  AssembledTabRuntime,
-  ProviderCatalogInfo,
-  TabId,
-  TabInputBindings,
-  TabProviderCatalogContext,
-  TabRuntimeCleanupFailure,
-  TabRuntimeResourceOwner,
-  TabServices,
-  TabUIComponents,
-} from './types';
+  registerTabRuntimeResourceOwner,
+  type TabRuntimeCleanupFailure,
+  type TabRuntimeResourceOwner,
+} from '@/features/chat/tabs/TabLifecycle';
+import { applyProviderUIGating, refreshTabProviderUI } from '@/features/chat/tabs/tabProviderUI';
+import type { AssembledTabRuntime, TabUIComponents } from '@/features/chat/tabs/types';
 
-export interface TabRuntimeFactoryOptions {
-  plugin: FeatureHost;
-  containerEl: HTMLElement;
-  component: Component;
-  conversation?: Conversation;
-  tabId?: TabId;
-  draftModel?: string | null;
-  lifecycleState?: Extract<
-    AssembledTabRuntime['lifecycleState'],
-    'provisional' | 'cold'
-  >;
-  getProviderCatalogConfig: (
-    tab: TabProviderCatalogContext,
-  ) => ProviderCatalogInfo;
-  isRuntimeLive: (tab: AssembledTabRuntime) => boolean;
-  forkRequestCallback?: (forkContext: ForkContext) => Promise<void>;
-  openConversation?: (conversationId: string) => Promise<void>;
-  onStreamingChanged?: (tab: AssembledTabRuntime, isStreaming: boolean) => void;
-  onWorkChanged?: (tab: AssembledTabRuntime) => void;
-  onRewindingChanged?: (tab: AssembledTabRuntime, isRewinding: boolean) => void;
-  onAttentionChanged?: (tab: AssembledTabRuntime, attention: TabAttention) => void;
-  onConversationIdChanged?: (
-    tab: AssembledTabRuntime,
-    conversationId: string | null,
-  ) => void;
-  onDraftModelChanged?: (
-    tab: AssembledTabRuntime,
-    draftModel: string | null,
-  ) => void;
-  onProviderChanged?: (
-    tab: AssembledTabRuntime,
-    providerId: ProviderId,
-  ) => void | Promise<void>;
-  onCommandContextChanged?: (tab: AssembledTabRuntime) => void;
-  captureReviewableSettlement?: (
-    tab: AssembledTabRuntime,
-    outcome: TabReviewOutcome,
-  ) => () => void;
-}
+/** The factory is the only public entry to runtime construction, including its option type. */
+export type { TabRuntimeFactoryOptions };
 
 interface CleanupEntry {
   readonly cleanup: TabRuntimeCleanup;
@@ -84,10 +31,6 @@ class RuntimeResourceOwner implements TabRuntimeResourceOwner {
   private readonly entries: CleanupEntry[] = [];
   private disposal: Promise<readonly TabRuntimeCleanupFailure[]> | null = null;
   private sealed = false;
-
-  get isDisposed(): boolean {
-    return this.disposal !== null;
-  }
 
   register(resource: string, cleanup: TabRuntimeCleanup): void {
     if (this.sealed || this.disposal) {
@@ -103,12 +46,12 @@ class RuntimeResourceOwner implements TabRuntimeResourceOwner {
   dispose(): Promise<readonly TabRuntimeCleanupFailure[]> {
     if (!this.disposal) {
       this.sealed = true;
-      this.disposal = this.disposeEntries();
+      this.disposal = this.#disposeEntries();
     }
     return this.disposal;
   }
 
-  private async disposeEntries(): Promise<readonly TabRuntimeCleanupFailure[]> {
+  async #disposeEntries(): Promise<readonly TabRuntimeCleanupFailure[]> {
     const failures: TabRuntimeCleanupFailure[] = [];
     const entries = this.entries.splice(0).reverse();
     for (const entry of entries) {
@@ -153,99 +96,69 @@ function createPublishedTabRuntimeRef(): PublishedTabRuntimeRef {
 }
 
 function composeTabRuntime(
-  shell: TabRuntimeShellBundle,
-  services: TabServices,
+  core: TabRuntimeCore,
   ui: TabUIComponents,
   controllerBundle: TabRuntimeControllerBundle,
-  inputBindings: TabInputBindings,
-  resourceOwner: TabRuntimeResourceOwner,
+  plugin: ChatFeatureHost,
 ): AssembledTabRuntime {
-  return {
-    session: shell.session,
+  const ports = buildTabRuntimePorts(core.dom, ui, controllerBundle, plugin, () => runtime);
+  const runtime: AssembledTabRuntime = {
+    session: core.session,
     get id() {
-      return shell.id;
+      return core.id;
     },
     get lifecycleState() {
-      return shell.lifecycleState;
-    },
-    set lifecycleState(value) {
-      shell.lifecycleState = value;
+      return core.lifecycleState;
     },
     get hydrationState() {
-      return shell.hydrationState;
-    },
-    set hydrationState(value) {
-      shell.hydrationState = value;
+      return core.hydrationState;
     },
     get draftModel() {
-      return shell.draftModel;
+      return core.draftModel;
     },
-    set draftModel(value) {
-      shell.draftModel = value;
+    get label() {
+      return core.session.label ?? undefined;
     },
     get providerId() {
-      return shell.providerId;
-    },
-    set providerId(value) {
-      shell.providerId = value;
+      return core.providerId;
     },
     get conversationId() {
-      return shell.conversationId;
+      return core.conversationId;
     },
-    set conversationId(value) {
-      shell.conversationId = value;
-    },
-    executionCoordinator: shell.executionCoordinator,
-    providerCatalogResolver: shell.providerCatalogResolver,
-    captureReviewableSettlement: shell.captureReviewableSettlement,
-    state: shell.state,
+    executionCoordinator: core.executionCoordinator,
+    providerCatalogResolver: core.providerCatalogResolver,
+    captureReviewableSettlement: core.captureReviewableSettlement,
+    state: core.state,
     controllers: controllerBundle.controllers,
-    services,
+    services: core.services,
     ui,
-    dom: shell.dom,
+    dom: core.dom,
     renderer: controllerBundle.renderer,
-    inputBindings,
-    resources: {
-      get isDisposed() {
-        return resourceOwner.isDisposed;
-      },
-    },
+    ...ports,
   };
+  return runtime;
 }
 
 function assembleTabRuntime(
-  options: TabRuntimeConstructionContext,
+  options: TabRuntimeFactoryOptions,
+  resourceOwner: RuntimeResourceOwner,
 ): AssembledTabRuntime {
+  const context = {
+    ...options,
+    registerCleanup: (resource: string, cleanup: TabRuntimeCleanup) => resourceOwner.register(resource, cleanup),
+  };
   const runtimeRef = createPublishedTabRuntimeRef();
-  const shell = buildTabRuntimeShell(options, runtimeRef);
-  const services = buildTabRuntimeServices(shell, options, runtimeRef);
-  const ui = buildTabRuntimeUI(shell, services, options, runtimeRef);
-  const controllerBundle = buildTabRuntimeControllers(
-    shell,
-    services,
-    ui,
-    options,
-    runtimeRef,
-  );
-  const inputBindings = buildTabRuntimeInputBindings(
-    shell,
-    ui,
-    controllerBundle.controllers,
-    options,
-    runtimeRef,
-  );
-  const runtime = composeTabRuntime(
-    shell,
-    services,
-    ui,
-    controllerBundle,
-    inputBindings,
-    options.resourceOwner,
-  );
-  registerTabRuntimeResourceOwner(runtime, options.resourceOwner);
+  const core = buildTabRuntimeCore(context);
+  const ui = buildTabRuntimeUI(core, context, runtimeRef);
+  const controllerBundle = buildTabRuntimeControllers(core, ui, context, runtimeRef);
+  const runtime = composeTabRuntime(core, ui, controllerBundle, options.plugin);
+  registerTabRuntimeResourceOwner(runtime, resourceOwner);
   runtimeRef.publish(runtime);
+  core.session.runtime.model.attach(controllerBundle.presentation);
+  resourceOwner.register('tab session presentation', () => core.session.runtime.peekModel?.detach(controllerBundle.presentation));
+  buildTabRuntimeInputBindings(runtime, context);
 
-  refreshTabProviderUI(runtime, options.plugin);
+  refreshTabProviderUI(runtime);
   applyProviderUIGating(runtime, options.plugin);
   return runtime;
 }
@@ -254,14 +167,15 @@ function assembleTabRuntime(
 export async function createTabRuntime(
   options: TabRuntimeFactoryOptions,
 ): Promise<AssembledTabRuntime> {
+  const conversationId = options.initialState ? options.initialState.conversationId : options.conversation?.id;
+  // A cached session whose native history changed elsewhere is dropped first, so this tab loads it fresh.
+  // Without one to check, assembly stays synchronous up to its attachment reservation.
+  const revalidation = conversationId ? options.plugin.sessionRuntimes.revalidate(conversationId) : null;
+  if (revalidation) await revalidation;
   const resourceOwner = new RuntimeResourceOwner();
 
   try {
-    const runtime = assembleTabRuntime({
-      ...options,
-      registerCleanup: (resource, cleanup) => resourceOwner.register(resource, cleanup),
-      resourceOwner,
-    });
+    const runtime = assembleTabRuntime(options, resourceOwner);
     resourceOwner.seal();
     return runtime;
   } catch (error) {

@@ -4,37 +4,46 @@ import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 import type { App, Component, Editor, MarkdownView } from 'obsidian';
 import { Notice } from 'obsidian';
 
-import { getHiddenProviderCommandSet } from '../../../core/providers/commands/hiddenCommands';
-import { normalizeProviderCommandDiscoveryItems } from '../../../core/providers/commands/ProviderCommandDiscoveryResult';
-import { ProviderCommandDiscoveryStore } from '../../../core/providers/commands/ProviderCommandDiscoveryStore';
-import { resolveConversationModel } from '../../../core/providers/conversationModel';
-import { ProviderRegistry } from '../../../core/providers/ProviderRegistry';
-import { ProviderWorkspaceRegistry } from '../../../core/providers/ProviderWorkspaceRegistry';
-import { type InlineEditMode, type InlineEditService, type ProviderId } from '../../../core/providers/types';
-import { hideSelectionHighlight, showSelectionHighlight } from '../../../shared/components/SelectionHighlight';
+import type { InlineEditService } from '@/core/auxiliary/InlineEditService';
+import type { CursorContext } from '@/core/prompt/editorContext';
+import type { InlineEditMode, InlineEditRequest } from '@/core/prompt/inlineEdit';
+import { createCatalogCommandDiscoveryStore, discoverSessionlessCommands } from '@/core/providers/commands/catalogCommandDiscovery';
+import { getHiddenCommandSet } from '@/core/providers/commands/hiddenCommands';
+import { getProviderSettingsSnapshotWithModel } from '@/core/providers/conversationModel';
+import { getEnabledProviderForModel } from '@/core/providers/modelRouting';
+import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
+import { ProviderWorkspaceRegistry } from '@/core/providers/ProviderWorkspaceRegistry';
+import type { ProviderChatUIConfig, ProviderId, ProviderUIOption } from '@/core/providers/types';
+import type { FeatureHost } from '@/features/FeatureHost';
+import type { InlineEditSessionOwner } from '@/features/inline-edit/InlineEditSessionOwner';
+import { resolveContextFiles } from '@/features/inline-edit/ui/contextMentionResolver';
+import { onInlineEditEditorDestroyed } from '@/features/inline-edit/ui/InlineEditEditorLifetime';
+import { renderInlineEditMarkdownPreview } from '@/features/inline-edit/ui/inlineEditMarkdownPreview';
+import {
+  buildMarkdownDiffDocuments,
+  computeMarkdownDiff,
+  countDiffLines,
+  type DiffOp,
+  diffOpsEqual,
+} from '@/features/inline-edit/ui/markdownLineDiff';
+import { normalizeInsertionText } from '@/features/inline-edit/ui/normalizeInsertionText';
+import { highlightRenderedTextChanges } from '@/features/inline-edit/ui/renderedTextDiff';
+import { t } from '@/i18n/i18n';
+import { MarkdownRenderScope } from '@/shared/components/MarkdownRenderScope';
+import { hideSelectionHighlight, showSelectionHighlight } from '@/shared/components/SelectionHighlight';
 import {
   ComposerDropdownController,
   MentionSource,
   SlashCommandSource,
-} from '../../../shared/composer-dropdown';
-import { VaultMentionDataProvider } from '../../../shared/mention/VaultMentionDataProvider';
-import {
-  createExternalContextLookupGetter,
-  findBestMentionLookupMatch,
-  isMentionStart,
-  normalizeForPlatformLookup,
-  normalizeMentionPath,
-  resolveExternalMentionAtIndex,
-} from '../../../utils/contextMentionResolver';
-import { type CursorContext, getEditorView } from '../../../utils/editor';
-import { buildExternalContextDisplayEntries } from '../../../utils/externalContext';
-import { externalContextScanner } from '../../../utils/externalContextScanner';
-import { normalizeInsertionText } from '../../../utils/inlineEdit';
-import { getVaultPath, normalizePathForVault as normalizePathForVaultUtil } from '../../../utils/path';
-import type { FeatureHost } from '../../FeatureHost';
-import { renderInlineEditMarkdownPreview } from './inlineEditMarkdownPreview';
-
-type InlineEditHost = FeatureHost & Component;
+} from '@/shared/composer-dropdown';
+import { VaultMentionDataProvider } from '@/shared/mention/VaultMentionDataProvider';
+import { EffortSelector } from '@/shared/toolbar/EffortSelector';
+import { ModelSelector } from '@/shared/toolbar/ModelSelector';
+import { getProviderPickerModelOptions } from '@/shared/toolbar/providerPickerModelOptions';
+import { ToolbarMenuGroup } from '@/shared/toolbar/ToolbarMenu';
+import type { ModelPickerCallbacks, ModelPickerSettings } from '@/shared/toolbar/types';
+import { registerFileLinkHandler } from '@/utils/fileLink';
+import { getEditorView } from '@/utils/obsidianCompat';
 
 export type InlineEditContext =
   | { mode: 'selection'; selectedText: string }
@@ -47,28 +56,14 @@ const showInlineEdit = StateEffect.define<{
   widget: InlineEditSession;
   isInbetween?: boolean;
 }>();
-const showDiff = StateEffect.define<{
-  from: number;
-  to: number;
-  diffOps: DiffOp[];
-  previewPos: number;
-  widget: InlineEditSession;
-}>();
-const showInsertion = StateEffect.define<{
+const showReview = StateEffect.define<{
+  /** The source the preview stands in for, or null when the source stays visible. */
+  hidden: { from: number; to: number } | null;
   diffOps: DiffOp[];
   previewPos: number;
   widget: InlineEditSession;
 }>();
 const hideInlineEdit = StateEffect.define<null>();
-
-let activeController: InlineEditSession | null = null;
-
-function rejectActiveController(): boolean {
-  const controller = activeController;
-  if (!controller) return false;
-  controller.reject();
-  return true;
-}
 
 class InputWidget extends WidgetType {
   constructor(private controller: InlineEditSession) {
@@ -76,6 +71,9 @@ class InputWidget extends WidgetType {
   }
   toDOM(): HTMLElement {
     return this.controller.createInputDOM();
+  }
+  destroy(dom: HTMLElement): void {
+    this.controller.destroyInputDOM(dom);
   }
   eq(): boolean {
     return false;
@@ -92,6 +90,9 @@ class MarkdownDiffWidget extends WidgetType {
   toDOM(): HTMLElement {
     return this.controller.createDiffPreviewDOM(this.diffOps);
   }
+  destroy(dom: HTMLElement): void {
+    this.controller.destroyDiffPreviewDOM(dom);
+  }
   eq(other: MarkdownDiffWidget): boolean {
     return diffOpsEqual(this.diffOps, other.diffOps);
   }
@@ -100,7 +101,7 @@ class MarkdownDiffWidget extends WidgetType {
   }
 }
 
-export function buildInlineEditInputDecorations(options: {
+function buildInlineEditInputDecorations(options: {
   doc: Text;
   inputPos: number;
   isInbetween?: boolean;
@@ -135,22 +136,17 @@ const inlineEditField = StateField.define<DecorationSet>({
           isInbetween: e.value.isInbetween,
           widget: new InputWidget(e.value.widget),
         });
-      } else if (e.is(showDiff)) {
+      } else if (e.is(showReview)) {
+        // The composer stays above the preview (the lower side sorts first) for follow-up instructions.
+        const { diffOps, hidden, previewPos, widget } = e.value;
         deco = Decoration.set([
+          Decoration.widget({ widget: new InputWidget(widget), block: true, side: -2 }).range(previewPos),
           Decoration.widget({
-            widget: new MarkdownDiffWidget(e.value.diffOps, e.value.widget),
+            widget: new MarkdownDiffWidget(diffOps, widget),
             block: true,
             side: -1,
-          }).range(e.value.previewPos),
-          Decoration.replace({}).range(e.value.from, e.value.to),
-        ], true);
-      } else if (e.is(showInsertion)) {
-        deco = Decoration.set([
-          Decoration.widget({
-            widget: new MarkdownDiffWidget(e.value.diffOps, e.value.widget),
-            block: true,
-            side: -1,
-          }).range(e.value.previewPos),
+          }).range(previewPos),
+          ...(hidden ? [Decoration.replace({}).range(hidden.from, hidden.to)] : []),
         ], true);
       } else if (e.is(hideInlineEdit)) {
         deco = Decoration.none;
@@ -160,60 +156,6 @@ const inlineEditField = StateField.define<DecorationSet>({
   },
   provide: (f) => EditorView.decorations.from(f),
 });
-
-const installedEditors = new WeakSet<EditorView>();
-
-interface DiffOp { type: 'equal' | 'insert' | 'delete'; text: string; }
-
-function splitLinesPreservingEndings(text: string): string[] {
-  if (!text) return [];
-  return text.match(/[^\n]*(?:\n|$)/g)?.filter(line => line.length > 0) ?? [];
-}
-
-function computeMarkdownDiff(oldText: string, newText: string): DiffOp[] {
-  const oldLines = splitLinesPreservingEndings(oldText);
-  const newLines = splitLinesPreservingEndings(newText);
-  const m = oldLines.length, n = newLines.length;
-  const dp: number[][] = Array.from({ length: m + 1 }, () => Array<number>(n + 1).fill(0));
-
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      dp[i][j] = oldLines[i-1] === newLines[j-1]
-        ? dp[i-1][j-1] + 1
-        : Math.max(dp[i-1][j], dp[i][j-1]);
-    }
-  }
-
-  const temp: DiffOp[] = [];
-  let i = m, j = n;
-
-  while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && oldLines[i-1] === newLines[j-1]) {
-      temp.push({ type: 'equal', text: oldLines[i-1] });
-      i--; j--;
-    } else if (j > 0 && (i === 0 || dp[i][j-1] >= dp[i-1][j])) {
-      temp.push({ type: 'insert', text: newLines[j-1] });
-      j--;
-    } else {
-      temp.push({ type: 'delete', text: oldLines[i-1] });
-      i--;
-    }
-  }
-
-  return mergeAdjacentDiffOps(temp.reverse());
-}
-
-function mergeAdjacentDiffOps(ops: DiffOp[]): DiffOp[] {
-  const merged: DiffOp[] = [];
-  for (const op of ops) {
-    if (merged.length > 0 && merged[merged.length-1].type === op.type) {
-      merged[merged.length-1].text += op.text;
-    } else {
-      merged.push({ ...op });
-    }
-  }
-  return merged;
-}
 
 function getDiffBlockClass(type: DiffOp['type']): string {
   switch (type) {
@@ -226,73 +168,68 @@ function getDiffBlockClass(type: DiffOp['type']): string {
   }
 }
 
-function buildMarkdownDiffDocuments(diffOps: DiffOp[]): Array<{ type: DiffOp['type']; markdown: string }> {
-  const oldMarkdown = diffOps
-    .filter(op => op.type !== 'insert')
-    .map(op => op.text)
-    .join('');
-  const newMarkdown = diffOps
-    .filter(op => op.type !== 'delete')
-    .map(op => op.text)
-    .join('');
-  const hasDeletion = diffOps.some(op => op.type === 'delete');
-  const hasInsertion = diffOps.some(op => op.type === 'insert');
-
-  const documents: Array<{ type: DiffOp['type']; markdown: string }> = [];
-
-  if (hasDeletion && oldMarkdown) {
-    documents.push({ type: 'delete', markdown: oldMarkdown });
-  }
-
-  if (hasInsertion && newMarkdown) {
-    documents.push({ type: 'insert', markdown: newMarkdown });
-  }
-
-  if (documents.length === 0 && newMarkdown) {
-    documents.push({ type: 'equal', markdown: newMarkdown });
-  }
-
-  return documents;
-}
-
-function diffOpsEqual(left: DiffOp[], right: DiffOp[]): boolean {
-  if (left.length !== right.length) return false;
-  return left.every((op, index) => {
-    const other = right[index];
-    return op.type === other.type && op.text === other.text;
-  });
-}
-
 export type InlineEditDecision = 'accept' | 'edit' | 'reject';
 
-interface InlineEditSourceSnapshot {
-  doc: Text;
-  from: number;
+/**
+ * The edit under review; accepting writes its text over the source range. A selection's proposal
+ * previews in place of the selection; a cursor's previews above the cursor.
+ */
+interface InlineEditProposal {
   text: string;
-  to: number;
+  diffOps: DiffOp[];
 }
+
+/**
+ * `generating` while a request runs; `settled` once the edit resolved, which ends every phase. A proposal
+ * stays under review while follow-ups are drafted and run, until a newer one replaces it.
+ */
+type InlineEditPhase =
+  | { name: 'editing' | 'generating'; proposal: InlineEditProposal | null }
+  | { name: 'settled' };
 
 interface InlineEditProviderContext {
   modelOverride?: string;
+  reasoningOverride?: string;
   providerId: ProviderId;
 }
 
-function resolveInlineEditProviderContext(plugin: InlineEditHost): InlineEditProviderContext {
-  const activeView = typeof plugin.getView === 'function' ? plugin.getView() : null;
-  const activeTab = activeView?.getActiveTab();
-  const conversation = activeTab?.conversationId
-    ? plugin.getConversationSync(activeTab.conversationId)
-    : null;
-  const activeProviderId = conversation?.providerId ?? activeTab?.providerId;
-  const providerId = activeProviderId
-    && ProviderRegistry.isEnabled(activeProviderId, plugin.settings)
-    ? activeProviderId
-    : ProviderRegistry.resolveSettingsProviderId(plugin.settings);
-  const modelOverride = conversation?.providerId === providerId
-    ? resolveConversationModel(plugin.settings, providerId, conversation).model
-    : activeTab?.providerId === providerId
-    ? activeTab.draftModel
-    : null;
+/** A provider's settings for listing the models inline edit offers from it. */
+function getInlineModelOptionSettings(host: FeatureHost, providerId: ProviderId): Record<string, unknown> {
+  return {
+    ...getProviderSettingsSnapshotWithModel({ ...host.settings }, providerId),
+    environmentVariables: host.getActiveEnvironmentVariables(providerId),
+  };
+}
+
+/** The saved inline default, while its provider is enabled and still offers its model and effort. */
+function resolveSavedInlineEditModel(host: FeatureHost): InlineEditProviderContext | null {
+  const saved = host.settings.inlineEditModel;
+  if (!saved
+    || !ProviderRegistry.getRegisteredProviderIds().includes(saved.providerId)
+    || !ProviderRegistry.isEnabled(saved.providerId, host.settings)) {
+    return null;
+  }
+  const settings = getProviderSettingsSnapshotWithModel({ ...host.settings }, saved.providerId);
+  const uiConfig = ProviderRegistry.getChatUIConfig(saved.providerId);
+  const offered = uiConfig.getModelOptions(getInlineModelOptionSettings(host, saved.providerId))
+    .some(option => option.value === saved.model);
+  if (!offered) return null;
+  const reasoningOffered = uiConfig.getReasoningOptions(saved.model, settings)
+    .some(option => option.value === saved.reasoning);
+  return {
+    modelOverride: saved.model,
+    reasoningOverride: reasoningOffered ? saved.reasoning : undefined,
+    providerId: saved.providerId,
+  };
+}
+
+function resolveInlineEditProviderContext(host: FeatureHost): InlineEditProviderContext {
+  const saved = resolveSavedInlineEditModel(host);
+  if (saved) return saved;
+  const selection = host.getActiveModelSelection?.();
+  const providerId = selection && ProviderRegistry.isEnabled(selection.providerId, host.settings)
+    ? selection.providerId : ProviderRegistry.resolveSettingsProviderId(host.settings);
+  const modelOverride = selection?.providerId === providerId ? selection.model : null;
 
   return {
     modelOverride: modelOverride ?? undefined,
@@ -301,23 +238,19 @@ function resolveInlineEditProviderContext(plugin: InlineEditHost): InlineEditPro
 }
 
 export class InlineEditModal {
-  private controller: InlineEditSession | null = null;
-
   constructor(
     private app: App,
-    private plugin: InlineEditHost,
+    private host: FeatureHost,
+    /** Owns the lifetime of rendered previews. */
+    private component: Component,
     private editor: Editor,
     private view: MarkdownView,
     private editContext: InlineEditContext,
     private notePath: string,
-    private getExternalContexts: () => string[] = () => []
+    private readonly owner: InlineEditSessionOwner,
   ) {}
 
   async openAndWait(): Promise<{ decision: InlineEditDecision; editedText?: string }> {
-    if (rejectActiveController()) {
-      return { decision: 'reject' };
-    }
-
     // Use the editor/view provided by Obsidian's editorCallback.
     // This avoids timing issues during leaf/view transitions (e.g., navigating via Search in the same tab).
     let editor = this.editor;
@@ -330,40 +263,67 @@ export class InlineEditModal {
     }
 
     if (!editorView) {
-      new Notice('Inline edit unavailable: could not access the active editor. Try reopening the note.');
+      new Notice(t('inlineEdit.editorUnavailable'));
       return { decision: 'reject' };
     }
 
-    const providerContext = resolveInlineEditProviderContext(this.plugin);
-    try {
-      await ProviderWorkspaceRegistry.ensureInitialized(
-        this.plugin.providerHost,
+    const sourceDoc = editorView.state.doc;
+    const providerContext = resolveInlineEditProviderContext(this.host);
+    return new Promise((resolve) => {
+      let settled = false;
+      let session: InlineEditSession | null = null;
+      let releaseOwner: (() => void) | null = null;
+      let releaseEditor: (() => void) | null = null;
+      const finish = (result: { decision: InlineEditDecision; editedText?: string }) => {
+        if (settled) return;
+        settled = true;
+        releaseEditor?.();
+        releaseOwner?.();
+        resolve(result);
+      };
+      const close = () => {
+        try {
+          session?.close();
+        } finally {
+          finish({ decision: 'reject' });
+        }
+      };
+      releaseOwner = this.owner.claim(close);
+      if (!releaseOwner) {
+        finish({ decision: 'reject' });
+        return;
+      }
+      releaseEditor = onInlineEditEditorDestroyed(editorView, close);
+      void ProviderWorkspaceRegistry.ensureInitialized(
+        this.host.providerHost,
         providerContext.providerId,
         'inline-edit',
-      );
-    } catch {
-      new Notice(`Inline edit unavailable: failed to initialize the ${providerContext.providerId} provider.`);
-      return { decision: 'reject' };
-    }
-
-    if (rejectActiveController()) {
-      return { decision: 'reject' };
-    }
-
-    return new Promise((resolve) => {
-      this.controller = new InlineEditSession(
-        this.app,
-        this.plugin,
-        editorView,
-        editor,
-        this.editContext,
-        this.notePath,
-        this.getExternalContexts,
-        resolve,
-        providerContext,
-      );
-      activeController = this.controller;
-      this.controller.show();
+      ).then(() => {
+        if (settled) return;
+        if (editorView.state.doc !== sourceDoc) {
+          new Notice(t('inlineEdit.stale'));
+          close();
+          return;
+        }
+        session = new InlineEditSession(
+          this.app,
+          this.host,
+          this.component,
+          editorView,
+          editor,
+          this.editContext,
+          this.notePath,
+          finish,
+          providerContext,
+        );
+        releaseEditor?.();
+        releaseEditor = null;
+        session.show();
+      }).catch(() => {
+        if (settled) return;
+        new Notice(t('inlineEdit.initialProviderFailed', { provider: providerContext.providerId }));
+        close();
+      });
     });
   }
 }
@@ -371,52 +331,75 @@ export class InlineEditModal {
 export class InlineEditSession {
   private inputEl: HTMLInputElement | null = null;
   private spinnerEl: HTMLElement | null = null;
+  private modelToolbarEl: HTMLElement | null = null;
   private agentReplyEl: HTMLElement | null = null;
-  private containerEl: HTMLElement | null = null;
-  private editedText: string | null = null;
-  private insertedText: string | null = null;
+  private composerEl: HTMLElement | null = null;
+  private previewEl: HTMLElement | null = null;
+  /** The agent's latest text reply and the instruction it answers, until a new proposal replaces it. */
+  private reply: { instruction: string; markdown: string } | null = null;
+  private agentReplyRenderVersion = 0;
   private selFrom = 0;
   private selTo = 0;
   private selectedText: string;
   private startLine: number = 0; // 1-indexed
   private mode: InlineEditMode;
   private cursorContext: CursorContext | null = null;
-  private inlineEditService: InlineEditService;
-  private escHandler: ((e: KeyboardEvent) => void) | null = null;
+  /** The service requests run on, and the provider it was started for. */
+  #inlineEdit: { providerId: ProviderId; service: InlineEditService };
+  /** Removes the session's key listeners, including the review's Enter/Escape handling once installed. */
+  private releaseKeyHandler: (() => void) | null = null;
   private selectionListener: ((e: Event) => void) | null = null;
-  private isConversing = false;
-  private resolvedProviderId: ProviderId;
-  private composerDropdown: ComposerDropdownController | null = null;
-  private mentionSource: MentionSource | null = null;
-  private slashSource: SlashCommandSource | null = null;
+  private instructionDraft = '';
+  private inputPlaceholder: string | null = null;
+  /** The provider the model chip shows; requests wait until its service runs. */
+  private pickedProviderId: ProviderId;
+  private inputResources: {
+    container: HTMLElement;
+    dropdown: ComposerDropdownController;
+    effortSelector: EffortSelector;
+    modelSelector: ModelSelector;
+    menus: ToolbarMenuGroup;
+    dispose(): void;
+  } | null = null;
+  /** This edit's model and effort; undefined follows the provider's saved selection. */
+  private modelOverride: string | undefined;
+  private reasoningOverride: string | undefined;
   private mentionDataProvider: VaultMentionDataProvider;
-  private agentReplyRenderVersion = 0;
-  private sourceSnapshot: InlineEditSourceSnapshot | null = null;
-  private settled = false;
-  private generation = 0;
+  private releaseMentionCacheEvents: (() => void) | null = null;
+  private readonly previewScopes = new Map<HTMLElement, MarkdownRenderScope>();
+  /** The document the edit was computed against; CodeMirror documents are immutable. */
+  private sourceDoc: Text | null = null;
+  #phase: InlineEditPhase = { name: 'editing', proposal: null };
+
+  get #isSettled(): boolean {
+    return this.#phase.name === 'settled';
+  }
+
+  get #proposal(): InlineEditProposal | null {
+    return this.#phase.name === 'settled' ? null : this.#phase.proposal;
+  }
+  private releaseEditorLifetime: (() => void) | null = null;
+  private editorDestroyed = false;
 
   constructor(
     private app: App,
-    private plugin: InlineEditHost,
+    private host: FeatureHost,
+    private component: Component,
     private editorView: EditorView,
     private editor: Editor,
     editContext: InlineEditContext,
     private notePath: string,
-    private getExternalContexts: () => string[],
     private resolve: (result: { decision: InlineEditDecision; editedText?: string }) => void,
-    providerContext?: InlineEditProviderContext,
+    providerContext: InlineEditProviderContext,
   ) {
-    const resolvedProviderContext = providerContext ?? resolveInlineEditProviderContext(plugin);
-    const providerId = resolvedProviderContext.providerId;
-    this.inlineEditService = ProviderRegistry.createInlineEditService(
-      plugin.providerHost,
-      providerId,
-    );
-    this.inlineEditService.setModelOverride?.(resolvedProviderContext.modelOverride);
-    this.resolvedProviderId = providerId;
+    const { modelOverride, providerId, reasoningOverride } = providerContext;
+    this.#inlineEdit = { providerId, service: ProviderRegistry.createInlineEditService(host.providerHost, providerId) };
+    this.modelOverride = modelOverride;
+    this.reasoningOverride = reasoningOverride;
+    this.pickedProviderId = providerId;
     this.mentionDataProvider = new VaultMentionDataProvider(this.app, {
       onFileLoadError: () => {
-        new Notice('Failed to load vault files. Vault @-mentions may be unavailable.');
+        new Notice(t('inlineEdit.vaultFailed'));
       },
     });
     this.mentionDataProvider.initializeInBackground();
@@ -428,14 +411,14 @@ export class InlineEditSession {
       this.selectedText = editContext.selectedText;
     }
 
-    this.updatePositionsFromEditor();
+    this.#updatePositionsFromEditor();
   }
 
   getOwnerDocument(): Document {
     return this.editorView.dom.ownerDocument ?? window.document;
   }
 
-  private updatePositionsFromEditor() {
+  #updatePositionsFromEditor() {
     const doc = this.editorView.state.doc;
 
     if (this.mode === 'cursor') {
@@ -453,32 +436,41 @@ export class InlineEditSession {
       this.selectedText = this.editor.getSelection() || this.selectedText;
       this.startLine = from.line + 1; // 1-indexed
     }
+    this.sourceDoc = doc;
   }
 
   show() {
-    if (!installedEditors.has(this.editorView)) {
+    this.releaseMentionCacheEvents ??= this.mentionDataProvider.register(this.app.vault);
+    this.releaseEditorLifetime = onInlineEditEditorDestroyed(this.editorView, () => {
+      this.editorDestroyed = true;
+      this.close();
+    });
+    if (this.editorView.state.field(inlineEditField, false) === undefined) {
       this.editorView.dispatch({
         effects: StateEffect.appendConfig.of(inlineEditField),
       });
-      installedEditors.add(this.editorView);
     }
 
-    this.updateHighlight();
+    this.#updateHighlight();
 
     if (this.mode === 'selection') {
-      this.attachSelectionListeners();
+      this.#attachSelectionListeners();
     }
 
     // !e.isComposing: skip during IME composition (Chinese, Japanese, Korean, etc.)
-    this.escHandler = (e: KeyboardEvent) => {
+    // Bubble phase, so the instruction's suggestion menu and the model menu close on Escape first and
+    // stop it there. The note editor's own keymap also handles Escape, so a handled event still rejects.
+    const ownerDocument = this.getOwnerDocument();
+    const onKeydown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.isComposing && this.isKeyboardEventInContext(e)) {
         this.reject();
       }
     };
-    this.getOwnerDocument().addEventListener('keydown', this.escHandler);
+    ownerDocument.addEventListener('keydown', onKeydown);
+    this.releaseKeyHandler = () => ownerDocument.removeEventListener('keydown', onKeydown);
   }
 
-  private updateHighlight() {
+  #updateHighlight() {
     const doc = this.editorView.state.doc;
     const line = doc.lineAt(this.selFrom);
     const isInbetween = this.mode === 'cursor' && this.cursorContext?.isInbetween;
@@ -492,10 +484,10 @@ export class InlineEditSession {
         isInbetween,
       }),
     });
-    this.updateSelectionHighlight();
+    this.#updateSelectionHighlight();
   }
 
-  private updateSelectionHighlight(): void {
+  #updateSelectionHighlight(): void {
     if (this.mode === 'selection' && this.selFrom !== this.selTo) {
       showSelectionHighlight(this.editorView, this.selFrom, this.selTo);
     } else {
@@ -503,8 +495,8 @@ export class InlineEditSession {
     }
   }
 
-  private attachSelectionListeners() {
-    this.removeSelectionListeners();
+  #attachSelectionListeners() {
+    this.#removeSelectionListeners();
     this.selectionListener = (e: Event) => {
       const target = e.target as Node | null;
       if (target && this.inputEl && (target === this.inputEl || this.inputEl.contains(target))) {
@@ -514,9 +506,9 @@ export class InlineEditSession {
       const prevTo = this.selTo;
       const newSelection = this.editor.getSelection();
       if (newSelection && newSelection.length > 0) {
-        this.updatePositionsFromEditor();
+        this.#updatePositionsFromEditor();
         if (prevFrom !== this.selFrom || prevTo !== this.selTo) {
-          this.updateHighlight();
+          this.#updateHighlight();
         }
       }
     };
@@ -524,84 +516,316 @@ export class InlineEditSession {
     this.editorView.dom.addEventListener('keyup', this.selectionListener);
   }
 
+  destroyInputDOM(container: HTMLElement): void {
+    if (this.inputResources?.container !== container) return;
+    this.releasePreviews(container);
+    this.instructionDraft = this.inputEl?.value ?? this.instructionDraft;
+    this.inputResources.dispose();
+    this.inputResources = null;
+    this.agentReplyRenderVersion += 1;
+    this.inputEl = null;
+    this.spinnerEl = null;
+    this.modelToolbarEl = null;
+    this.agentReplyEl = null;
+    if (this.composerEl === container) this.composerEl = null;
+  }
+
   createInputDOM(): HTMLElement {
+    if (this.inputResources) this.destroyInputDOM(this.inputResources.container);
     const ownerDocument = this.getOwnerDocument();
-    const container = createDiv({ cls: 'claudian-inline-input-container' });
-    this.containerEl = container;
+    const container = createDiv({
+      cls: 'claudian-inline-input-container',
+      attr: { 'data-provider': this.#inlineEdit.providerId },
+    });
+    this.composerEl = container;
 
-    this.agentReplyEl = container.createDiv({ cls: 'claudian-inline-agent-reply claudian-hidden' });
+    // The widget root only spaces the card: Obsidian zeroes editor widget margins.
+    const cardEl = container.createDiv({ cls: 'claudian-inline-composer' });
+    this.agentReplyEl = cardEl.createDiv({ cls: 'claudian-inline-agent-reply claudian-hidden' });
 
-    const inputWrap = container.createDiv({ cls: 'claudian-inline-input-wrap' });
+    const inputWrap = cardEl.createDiv({ cls: 'claudian-inline-input-wrap' });
 
     const inputEl = inputWrap.createEl('input', {
       cls: 'claudian-inline-input',
       attr: {
         type: 'text',
-        placeholder: this.mode === 'cursor' ? 'Insert instructions...' : 'Edit instructions...',
+        'aria-label': this.mode === 'cursor' ? t('inlineEdit.insertLabel') : t('inlineEdit.editLabel'),
+        placeholder: this.inputPlaceholder
+          ?? (this.mode === 'cursor' ? t('inlineEdit.insertPlaceholder') : t('inlineEdit.editPlaceholder')),
         spellcheck: 'false',
       },
     });
     this.inputEl = inputEl;
+    inputEl.value = this.instructionDraft;
 
     this.spinnerEl = inputWrap.createDiv({ cls: 'claudian-inline-spinner claudian-hidden' });
+    this.modelToolbarEl = inputWrap.createDiv({ cls: 'claudian-input-toolbar claudian-inline-model-toolbar' });
+    const menus = new ToolbarMenuGroup();
+    // Obsidian clips editor widgets, so the open model menu floats in a layer outside the editor.
+    const menuLayer = ownerDocument.body.createDiv({
+      cls: 'claudian-inline-menu-layer',
+      attr: { 'data-provider': this.#inlineEdit.providerId },
+    });
+    const modelSelector = new ModelSelector(this.modelToolbarEl, this.#modelPickerCallbacks(), menus, menuLayer);
+    const effortSelector = new EffortSelector(modelSelector, this.#modelPickerCallbacks());
+    this.#showGenerating(this.#phase.name === 'generating');
 
-    const inlineCatalog = ProviderWorkspaceRegistry.getCommandCatalog(this.resolvedProviderId);
-    this.slashSource = new SlashCommandSource({
+    // The composer's commands and brand belong to the provider requests run on.
+    const commandProviderId = this.#inlineEdit.providerId;
+    const inlineCatalog = ProviderWorkspaceRegistry.getCommandCatalog(commandProviderId);
+    const discovery = inlineCatalog
+      ? createCatalogCommandDiscoveryStore(inlineCatalog, discoverSessionlessCommands(this.host.providerHost, commandProviderId))
+      : null;
+    const slashSource = new SlashCommandSource({
       includeBuiltIns: false,
-      providerId: this.resolvedProviderId,
-      hiddenCommands: getHiddenProviderCommandSet(this.plugin.settings, this.resolvedProviderId),
-      ...(inlineCatalog ? {
+      providerId: commandProviderId,
+      hiddenCommands: getHiddenCommandSet(this.host.settings),
+      ...(inlineCatalog && discovery ? {
         providerConfig: inlineCatalog.getDropdownConfig(),
-        providerDiscovery: new ProviderCommandDiscoveryStore(async signal =>
-          normalizeProviderCommandDiscoveryItems(
-            await inlineCatalog.listDropdownEntries({
-              includeBuiltIns: false,
-              signal,
-            }),
-          ),
-        ),
+        providerDiscovery: discovery,
       } : {}),
     });
-    this.mentionSource = new MentionSource({
+    const mentionSource = new MentionSource({
       // Inline Edit resolves @mentions at send time from input text.
-      onAttachFile: () => {},
-      getExternalContexts: this.getExternalContexts,
       getCachedVaultFolders: () => this.mentionDataProvider.getCachedVaultFolders(),
       getCachedVaultFiles: () => this.mentionDataProvider.getCachedVaultFiles(),
-      normalizePathForVault: (rawPath) => this.normalizePathForVault(rawPath),
     });
-    this.composerDropdown = new ComposerDropdownController(
+    const dropdown = new ComposerDropdownController(
       ownerDocument.body,
       inputEl,
-      [this.slashSource, this.mentionSource],
+      [slashSource, mentionSource],
       { fixed: true },
     );
-
-    inputEl.addEventListener('keydown', (e) => this.handleKeydown(e));
-    inputEl.addEventListener('input', () => this.composerDropdown?.handleInputChange());
-
-    window.setTimeout(() => inputEl.focus(), 50);
+    const onKeydown = (event: KeyboardEvent) => this.handleKeydown(event);
+    const onInput = () => {
+      this.instructionDraft = inputEl.value;
+      dropdown.handleInputChange();
+    };
+    inputEl.addEventListener('keydown', onKeydown);
+    inputEl.addEventListener('input', onInput);
+    const focusTimer = window.setTimeout(() => {
+      // A model menu opened before this fires keeps focus; moving it would close the menu.
+      const active = ownerDocument.activeElement;
+      if (active && (container.contains(active) || menuLayer.contains(active))) return;
+      inputEl.focus();
+    }, 50);
+    this.inputResources = {
+      container,
+      dropdown,
+      effortSelector,
+      modelSelector,
+      menus,
+      dispose: () => {
+        window.clearTimeout(focusTimer);
+        menus.destroy();
+        menuLayer.remove();
+        inputEl.removeEventListener('keydown', onKeydown);
+        inputEl.removeEventListener('input', onInput);
+        dropdown.destroy();
+        slashSource.destroy();
+        mentionSource.destroy();
+        discovery?.invalidate();
+      },
+    };
+    if (this.reply) this.#showAgentReply();
     return container;
+  }
+
+  #modelPickerCallbacks(): ModelPickerCallbacks {
+    return {
+      getSettings: () => this.#getModelPickerSettings(),
+      getUIConfig: () => this.#getModelPickerUIConfig(),
+      getCapabilities: () => ProviderRegistry.getCapabilities(this.pickedProviderId),
+      getEnvironmentVariables: () => this.host.getActiveEnvironmentVariables(this.pickedProviderId),
+      onModelChange: async (model) => {
+        const providerId = this.#getModelProvider(model);
+        if (!providerId) {
+          new Notice(t('inlineEdit.modelUnavailable'));
+          return;
+        }
+        // The chip shows the pick at once; another provider starts behind it.
+        if (providerId !== this.pickedProviderId) {
+          this.pickedProviderId = providerId;
+          this.reasoningOverride = undefined;
+        }
+        this.modelOverride = model;
+        // An effort the new model does not offer falls back to the saved one.
+        const settings = this.#getModelPickerSettings();
+        const offered = ProviderRegistry.getChatUIConfig(providerId)
+          .getReasoningOptions(settings.model, settings)
+          .some(option => option.value === this.reasoningOverride);
+        if (!offered) {
+          this.reasoningOverride = undefined;
+        }
+        this.#showPick();
+        void this.#preparePickedModel(providerId, model);
+        await this.#saveInlineEditDefault();
+      },
+      onEffortLevelChange: async (effort) => {
+        this.reasoningOverride = effort;
+        this.#showPick();
+        await this.#saveInlineEditDefault();
+      },
+    };
+  }
+
+  /** The chip shows a pick at once; saving it as the inline default does not hold it back. */
+  #showPick(): void {
+    const resources = this.inputResources;
+    if (!resources) return;
+    resources.modelSelector.updateDisplay();
+    resources.modelSelector.renderOptions();
+    resources.effortSelector.updateDisplay();
+  }
+
+  /** Until a request starts a conversation, the picker offers every enabled provider's models. */
+  #getModelPickerUIConfig(): ProviderChatUIConfig {
+    const uiConfig = ProviderRegistry.getChatUIConfig(this.pickedProviderId);
+    if (this.#inlineEdit.service.isConversing) return uiConfig;
+    return { ...uiConfig, getModelOptions: () => this.#getProviderPickerModelOptions() };
+  }
+
+  #getProviderPickerModelOptions(): ProviderUIOption[] {
+    return getProviderPickerModelOptions(providerId => getInlineModelOptionSettings(this.host, providerId));
+  }
+
+  /** A conversation keeps its provider; before one, the model's provider resolves as in a new chat. */
+  #getModelProvider(model: string): ProviderId | null {
+    if (this.#inlineEdit.service.isConversing) return this.pickedProviderId;
+    return getEnabledProviderForModel(model, this.host.settings);
+  }
+
+  /**
+   * Starts a picked provider ahead of the request, then lets it fetch metadata the model needs, such
+   * as its effort levels, as chat does.
+   */
+  async #preparePickedModel(providerId: ProviderId, model: string): Promise<void> {
+    if (!await this.#runPickedProvider()) return;
+    try {
+      await ProviderRegistry.getChatUIConfig(providerId).prepareModelMetadata?.(
+        model,
+        getProviderSettingsSnapshotWithModel({ ...this.host.settings }, providerId, model),
+        { plugin: this.host.providerHost },
+      );
+    } catch {
+      // Metadata is opportunistic; the request still runs with the efforts already known.
+      return;
+    }
+    if (!this.#isSettled) this.inputResources?.effortSelector.updateDisplay();
+  }
+
+  /**
+   * Moves requests onto the chip's provider, starting it first, and rebuilds the composer for its
+   * commands and brand. Follows the chip if it changes meanwhile; false when the provider cannot start.
+   */
+  async #runPickedProvider(): Promise<boolean> {
+    const providerId = this.pickedProviderId;
+    if (providerId === this.#inlineEdit.providerId) return true;
+    // The registry shares a start in flight and retries a failed one.
+    const started = await this.#startProvider(providerId);
+    if (this.#isSettled) return false;
+    if (providerId !== this.pickedProviderId) return this.#runPickedProvider();
+    if (!started) return false;
+    if (providerId !== this.#inlineEdit.providerId) {
+      this.#inlineEdit.service.end();
+      this.#inlineEdit = { providerId, service: ProviderRegistry.createInlineEditService(this.host.providerHost, providerId) };
+      this.#render();
+    }
+    return true;
+  }
+
+  async #startProvider(providerId: ProviderId): Promise<boolean> {
+    try {
+      await ProviderWorkspaceRegistry.ensureInitialized(this.host.providerHost, providerId, 'inline-edit');
+      return true;
+    } catch {
+      if (!this.#isSettled && providerId === this.pickedProviderId) {
+        new Notice(t('inlineEdit.providerFailed', { provider: ProviderRegistry.getProviderDisplayName(providerId) }));
+      }
+      return false;
+    }
+  }
+
+  /** A choice on the chip becomes the model later inline edits start from; chat keeps its own. */
+  async #saveInlineEditDefault(): Promise<void> {
+    const { model, reasoning } = this.#getModelPickerSettings();
+    if (!model) return;
+    const selection = {
+      providerId: this.pickedProviderId,
+      model,
+      ...(reasoning ? { reasoning } : {}),
+    };
+    await this.host.mutateSettings((settings) => {
+      settings.inlineEditModel = selection;
+    });
+  }
+
+  /**
+   * The model and effort this edit runs with: the provider's saved selection projected with the chip's
+   * choices. The chip displays it, requests send it and the inline default saves it; nothing else may
+   * derive a model or effort.
+   */
+  #getModelPickerSettings(): ModelPickerSettings {
+    const snapshot = getProviderSettingsSnapshotWithModel(
+      { ...this.host.settings },
+      this.pickedProviderId,
+      this.modelOverride,
+    );
+    const model = typeof snapshot.model === 'string' ? snapshot.model : '';
+    const offersReasoning = ProviderRegistry.getChatUIConfig(this.pickedProviderId)
+      .getReasoningOptions(model, snapshot).length > 0;
+    const reasoning = this.reasoningOverride
+      ?? (typeof snapshot.effortLevel === 'string' ? snapshot.effortLevel : null);
+    return { ...snapshot, model, reasoning: offersReasoning && reasoning ? reasoning : null };
+  }
+
+  /** While a request runs, a spinner takes the model chip's place. */
+  #showGenerating(generating: boolean): void {
+    if (this.inputEl) this.inputEl.disabled = generating;
+    if (generating) this.inputResources?.menus.closeOpenMenu();
+    this.spinnerEl?.toggleClass('claudian-hidden', !generating);
+    this.modelToolbarEl?.toggleClass('claudian-hidden', generating);
+  }
+
+  destroyDiffPreviewDOM(container: HTMLElement): void {
+    this.releasePreviews(container);
+    if (this.previewEl === container) this.previewEl = null;
+  }
+
+  private releasePreviews(container?: HTMLElement): void {
+    for (const [element, scope] of this.previewScopes) {
+      if (container && element !== container && !container.contains(element)) continue;
+      this.previewScopes.delete(element);
+      this.component.removeChild(scope);
+    }
   }
 
   createDiffPreviewDOM(diffOps: DiffOp[]): HTMLElement {
     const previewEl = createDiv({ cls: 'claudian-inline-diff-preview' });
+    this.previewEl = previewEl;
 
     const bodyEl = previewEl.createDiv({ cls: 'claudian-inline-diff-preview-body markdown-rendered' });
 
     const actionsEl = previewEl.createDiv({ cls: 'claudian-inline-preview-actions' });
     actionsEl.setAttribute('role', 'toolbar');
-    actionsEl.setAttribute('aria-label', 'Inline edit actions');
-    actionsEl.appendChild(this.createPreviewActionButton('Reject', 'reject', () => this.reject()));
-    actionsEl.appendChild(this.createPreviewActionButton('Accept', 'accept', () => this.accept()));
+    actionsEl.setAttribute('aria-label', t('inlineEdit.actionsLabel'));
+    const statsEl = actionsEl.createDiv({ cls: 'claudian-inline-diff-stats' });
+    const removed = countDiffLines(diffOps, 'delete');
+    const added = countDiffLines(diffOps, 'insert');
+    if (removed > 0) statsEl.createSpan({ cls: 'claudian-inline-diff-stat-del', text: `−${removed}` });
+    if (added > 0) statsEl.createSpan({ cls: 'claudian-inline-diff-stat-ins', text: `+${added}` });
+    statsEl.createSpan({ text: t(removed + added === 1 ? 'inlineEdit.lineOne' : 'inlineEdit.lineOther') });
+    actionsEl.appendChild(this.#createPreviewActionButton(t('inlineEdit.reject'), 'reject', 'Esc', () => this.reject()));
+    actionsEl.appendChild(this.#createPreviewActionButton(t('inlineEdit.accept'), 'accept', '↵', () => this.accept()));
 
-    void this.renderMarkdownDiffPreview(bodyEl, diffOps);
+    void this.#renderMarkdownDiffPreview(bodyEl, diffOps);
     return previewEl;
   }
 
-  private createPreviewActionButton(
+  #createPreviewActionButton(
     label: string,
     variant: 'accept' | 'reject',
+    keyHint: string,
     onClick: () => void
   ): HTMLButtonElement {
     const button = createEl('button', {
@@ -609,10 +833,11 @@ export class InlineEditSession {
       text: label,
       attr: {
         type: 'button',
-        'aria-label': `${label} inline edit`,
-        title: variant === 'accept' ? 'Accept (enter)' : 'Reject (esc)',
+        'aria-label': t(variant === 'accept' ? 'inlineEdit.acceptLabel' : 'inlineEdit.rejectLabel'),
+        'aria-keyshortcuts': variant === 'accept' ? 'Enter' : 'Escape',
       },
     });
+    button.createEl('kbd', { cls: 'claudian-inline-preview-key', text: keyHint, attr: { 'aria-hidden': 'true' } });
     button.addEventListener('click', (event: MouseEvent) => {
       event.preventDefault?.();
       event.stopPropagation?.();
@@ -621,231 +846,253 @@ export class InlineEditSession {
     return button;
   }
 
-  private async renderMarkdownPreview(container: HTMLElement, markdown: string): Promise<void> {
+  async #renderMarkdownPreview(container: HTMLElement, markdown: string, owner = container): Promise<void> {
+    this.releasePreviews(owner);
+    const scope = new MarkdownRenderScope();
+    this.previewScopes.set(owner, scope);
+    scope.register(() => {
+      if (this.previewScopes.get(owner) === scope) this.previewScopes.delete(owner);
+    });
+    this.component.addChild(scope);
+    scope.load();
+    scope.register(registerFileLinkHandler(this.app, owner, this.notePath));
     await renderInlineEditMarkdownPreview({
       app: this.app,
-      component: this.plugin,
+      component: scope,
       container,
       markdown,
       sourcePath: this.notePath,
-      mediaFolder: this.plugin.settings?.mediaFolder ?? '',
+      mediaFolder: this.host.settings?.mediaFolder ?? '',
     });
   }
 
-  private async renderMarkdownDiffPreview(container: HTMLElement, diffOps: DiffOp[]): Promise<void> {
+  async #renderMarkdownDiffPreview(container: HTMLElement, diffOps: DiffOp[]): Promise<void> {
     container.empty();
+    const rendered = new Map<DiffOp['type'], HTMLElement>();
     for (const document of buildMarkdownDiffDocuments(diffOps)) {
+      if (this.#isSettled || !this.previewEl?.contains(container)) return;
       if (!document.markdown) continue;
 
       const opEl = container.createDiv({ cls: `claudian-diff-block ${getDiffBlockClass(document.type)}` });
-      await this.renderMarkdownPreview(opEl, document.markdown);
+      await this.#renderMarkdownPreview(opEl, document.markdown);
+      rendered.set(document.type, opEl);
     }
-  }
-
-  private replaceRenderedPreview(target: HTMLElement, rendered: HTMLElement): void {
-    target.empty();
-
-    if (rendered.childNodes) {
-      for (const child of Array.from(rendered.childNodes)) {
-        target.appendChild(child);
-      }
-      return;
-    }
-
-    for (const child of Array.from(rendered.children)) {
-      target.appendChild(child);
+    const deleted = rendered.get('delete'), inserted = rendered.get('insert');
+    if (deleted && inserted && !this.#isSettled && this.previewEl?.contains(container)) {
+      highlightRenderedTextChanges(deleted, inserted);
     }
   }
 
   private async generate(): Promise<void> {
-    if (this.settled || !this.inputEl || !this.spinnerEl) return;
+    if (this.#phase.name !== 'editing' || !this.inputEl || !this.spinnerEl) return;
+    const { proposal } = this.#phase;
     const userMessage = this.inputEl.value.trim();
     if (!userMessage) return;
-    const generation = ++this.generation;
+    if (!this.#isSourceUnchanged()) {
+      this.#rejectStaleSource();
+      return;
+    }
+    this.#phase = { name: 'generating', proposal };
 
-    const sourceDoc = this.editorView.state.doc;
-    this.sourceSnapshot = {
-      doc: sourceDoc,
-      from: this.selFrom,
-      text: this.getDocumentSlice(sourceDoc, this.selFrom, this.selTo),
-      to: this.selTo,
-    };
+    this.#removeSelectionListeners();
 
-    // Slash commands are passed directly to SDK for handling
-
-    this.removeSelectionListeners();
-
-    this.inputEl.disabled = true;
-    this.spinnerEl.removeClass('claudian-hidden');
-
-    const contextFiles = this.resolveContextFilesFromMessage(userMessage);
+    this.#showGenerating(true);
 
     let result;
     try {
-      if (this.isConversing) {
-        result = await this.inlineEditService.continueConversation(userMessage, contextFiles);
-      } else {
-        if (this.mode === 'cursor') {
-          result = await this.inlineEditService.editText({
-            mode: 'cursor',
-            instruction: userMessage,
-            notePath: this.notePath,
-            cursorContext: this.cursorContext as CursorContext,
-            contextFiles,
-          });
-        } else {
-          const lineCount = this.selectedText.split(/\r?\n/).length;
-          result = await this.inlineEditService.editText({
-            mode: 'selection',
-            instruction: userMessage,
-            notePath: this.notePath,
-            selectedText: this.selectedText,
-            startLine: this.startLine,
-            lineCount,
-            contextFiles,
-          });
-        }
+      // A provider picked just before submitting runs the request once it has started.
+      const running = await this.#runPickedProvider();
+      if (this.#isSettled) return;
+      if (!running) {
+        // Its start failed with a notice; the instruction stays for a retry.
+        if (this.mode === 'selection' && !proposal) this.#attachSelectionListeners();
+        return;
       }
+      // Slash commands stay in the instruction for the provider to handle.
+      // The request runs with exactly what the model chip shows.
+      const { model, reasoning } = this.#getModelPickerSettings();
+      result = await this.#inlineEdit.service.send(this.#buildRequest(userMessage), {
+        model: model || undefined,
+        reasoning,
+      });
     } catch (error) {
-      if (this.isGenerationActive(generation)) {
-        this.handleError(error instanceof Error ? error.message : 'Error - try again');
+      if (!this.#isSettled) {
+        if (!this.#isSourceUnchanged()) this.#rejectStaleSource();
+        else this.#handleError(error instanceof Error ? error.message : t('inlineEdit.retryFallback'));
       }
       return;
     } finally {
-      if (this.isGenerationActive(generation)) {
-        this.spinnerEl?.addClass('claudian-hidden');
+      if (!this.#isSettled) {
+        this.#phase = { name: 'editing', proposal };
+        this.#showGenerating(false);
       }
     }
 
-    if (!this.isGenerationActive(generation)) {
+    if (this.#isSettled) {
       return;
     }
-    if (!this.isSourceUnchanged()) {
-      this.rejectStaleSource();
+    if (!this.#isSourceUnchanged()) {
+      this.#rejectStaleSource();
       return;
     }
 
     if (result.success) {
-      if (result.editedText !== undefined) {
-        this.editedText = result.editedText;
-        this.showDiffInPlace();
-      } else if (result.insertedText !== undefined) {
-        this.insertedText = result.insertedText;
-        this.showInsertionInPlace();
+      const proposedText = result.editedText ?? result.insertedText;
+      if (proposedText !== undefined) {
+        // The mode, not the wrapper the model chose, decides what accepting does: a selection is
+        // replaced and a cursor receives an insertion, so the preview must show exactly that.
+        if (this.mode === 'cursor') {
+          const text = normalizeInsertionText(proposedText);
+          this.#showProposal({ text, diffOps: [{ type: 'insert', text }] });
+        } else {
+          this.#showProposal({
+            text: proposedText,
+            diffOps: computeMarkdownDiff(this.selectedText, proposedText),
+          });
+        }
       } else if (result.clarification) {
-        this.showAgentReply(result.clarification);
-        this.isConversing = true;
-        this.inputEl.disabled = false;
-        this.inputEl.value = '';
-        this.inputEl.placeholder = 'Reply to continue...';
-        this.inputEl.focus();
+        this.#showReply(userMessage, result.clarification);
       } else {
-        this.handleError('No response from agent');
+        this.#handleError(t('inlineEdit.noResponseFallback'));
       }
     } else {
-      if (result.resetRequired) {
-        this.isConversing = false;
-        this.inlineEditService.resetConversation();
-      }
-      this.handleError(result.error || 'Error - try again');
+      this.#handleError(result.error || t('inlineEdit.retryFallback'));
     }
   }
 
-  private showAgentReply(message: string) {
-    if (!this.agentReplyEl || !this.containerEl) return;
-    const replyEl = this.agentReplyEl;
-    const renderVersion = ++this.agentReplyRenderVersion;
-    const renderedEl = this.agentReplyEl.createDiv();
-
-    replyEl.removeClass('claudian-hidden');
-    replyEl.empty();
-    void this.renderMarkdownPreview(renderedEl, message).then(() => {
-      if (renderVersion !== this.agentReplyRenderVersion || replyEl !== this.agentReplyEl) {
-        return;
-      }
-      this.replaceRenderedPreview(replyEl, renderedEl);
-    });
-    this.containerEl.classList.add('has-agent-reply');
+  #buildRequest(instruction: string): InlineEditRequest {
+    const contextFiles = resolveContextFiles(instruction, this.mentionDataProvider.getCachedVaultFiles());
+    if (this.mode === 'cursor') {
+      return {
+        mode: 'cursor',
+        instruction,
+        notePath: this.notePath,
+        cursorContext: this.cursorContext as CursorContext,
+        contextFiles,
+      };
+    }
+    return {
+      mode: 'selection',
+      instruction,
+      notePath: this.notePath,
+      selectedText: this.selectedText,
+      startLine: this.startLine,
+      lineCount: this.selectedText.split(/\r?\n/).length,
+      contextFiles,
+    };
   }
 
-  private handleError(errorMessage: string) {
+  /** A text reply replaces the previous one; a proposal under review stays pending. */
+  #showReply(instruction: string, markdown: string): void {
+    this.#clearInstruction(this.#proposal ? t('inlineEdit.followUpPlaceholder') : t('inlineEdit.replyPlaceholder'));
+    this.reply = { instruction, markdown };
+    this.#showAgentReply();
+    this.inputEl?.focus();
+  }
+
+  /** A new proposal replaces the one under review, and the reply about it; the composer stays above it. */
+  #showProposal(proposal: InlineEditProposal): void {
+    const firstProposal = this.#proposal === null;
+    this.#phase = { name: 'editing', proposal };
+    this.reply = null;
+    this.#clearInstruction(t('inlineEdit.followUpPlaceholder'));
+    this.#render();
+    if (firstProposal) this.#installReviewKeyHandler();
+  }
+
+  #clearInstruction(placeholder: string): void {
+    this.instructionDraft = '';
+    this.inputPlaceholder = placeholder;
+    if (!this.inputEl) return;
+    this.inputEl.disabled = false;
+    this.inputEl.value = '';
+    this.inputEl.placeholder = placeholder;
+  }
+
+  /** Shows the reply under the instruction it answers; a slower earlier render never overwrites it. */
+  #showAgentReply(): void {
+    const replyEl = this.agentReplyEl;
+    const reply = this.reply;
+    if (!replyEl || !reply) return;
+    const renderVersion = ++this.agentReplyRenderVersion;
+    const renderedEl = createDiv();
+    replyEl.removeClass('claudian-hidden');
+    replyEl.empty();
+    void this.#renderMarkdownPreview(renderedEl, reply.markdown, replyEl).then(() => {
+      if (renderVersion !== this.agentReplyRenderVersion || replyEl !== this.agentReplyEl) return;
+      const instructionEl = createEl('p', { cls: 'claudian-inline-reply-instruction', text: reply.instruction });
+      replyEl.replaceChildren(instructionEl, ...Array.from(renderedEl.childNodes));
+    });
+  }
+
+  /** Shows the composer alone while instructions are drafted, or above the proposal under review. */
+  #render(): void {
+    const proposal = this.#proposal;
+    if (!proposal) {
+      this.#updateHighlight();
+      return;
+    }
+    hideSelectionHighlight(this.editorView);
+    this.editorView.dispatch({
+      effects: showReview.of({
+        hidden: this.mode === 'selection' ? { from: this.selFrom, to: this.selTo } : null,
+        diffOps: proposal.diffOps,
+        previewPos: this.editorView.state.doc.lineAt(this.selFrom).from,
+        widget: this,
+      }),
+    });
+  }
+
+  #handleError(errorMessage: string) {
+    this.inputPlaceholder = errorMessage;
     if (!this.inputEl) return;
     this.inputEl.disabled = false;
     this.inputEl.placeholder = errorMessage;
-    this.updatePositionsFromEditor();
-    this.updateHighlight();
-    this.attachSelectionListeners();
+    // Until a proposal or a conversation pins the source, the edit follows the selection again.
+    if (!this.#proposal && !this.#inlineEdit.service.isConversing) {
+      this.#updatePositionsFromEditor();
+      this.#updateHighlight();
+      this.#attachSelectionListeners();
+    }
     this.inputEl.focus();
   }
 
-  private showDiffInPlace() {
-    if (this.editedText === null) return;
-
-    hideSelectionHighlight(this.editorView);
-
-    const diffOps = computeMarkdownDiff(this.selectedText, this.editedText);
-    const previewPos = this.editorView.state.doc.lineAt(this.selFrom).from;
-
-    this.editorView.dispatch({
-      effects: showDiff.of({
-        from: this.selFrom,
-        to: this.selTo,
-        diffOps,
-        previewPos,
-        widget: this,
-      }),
-    });
-
-    this.installAcceptRejectHandler();
-  }
-
-  private showInsertionInPlace() {
-    if (this.insertedText === null) return;
-
-    hideSelectionHighlight(this.editorView);
-
-    const trimmedText = normalizeInsertionText(this.insertedText);
-    this.insertedText = trimmedText;
-
-    const diffOps: DiffOp[] = [{ type: 'insert', text: trimmedText }];
-    const previewPos = this.editorView.state.doc.lineAt(this.selFrom).from;
-
-    this.editorView.dispatch({
-      effects: showInsertion.of({
-        diffOps,
-        previewPos,
-        widget: this,
-      }),
-    });
-
-    this.installAcceptRejectHandler();
-  }
-
-  private installAcceptRejectHandler() {
-    if (this.escHandler) {
-      this.getOwnerDocument().removeEventListener('keydown', this.escHandler);
-    }
-    this.escHandler = (e: KeyboardEvent) => {
-      if (!this.isKeyboardEventInContext(e)) {
-        return;
-      }
-      if (e.key === 'Escape' && !e.isComposing) {
-        this.reject();
-      } else if (e.key === 'Enter' && !e.isComposing) {
-        this.accept();
-      }
+  /**
+   * Window capture runs ahead of CodeMirror, which would insert a newline on Enter and so turn the
+   * accept into a stale-source rejection, and ahead of Obsidian's keymap, which handles Escape. In the
+   * composer, plain Enter sends a follow-up and Escape rejects on bubbling, after its menus close.
+   */
+  #installReviewKeyHandler() {
+    const releaseEditingKeys = this.releaseKeyHandler;
+    const keyTarget = this.getOwnerDocument().defaultView ?? window;
+    const onKeydown = (e: KeyboardEvent) => {
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape') || !this.isKeyboardEventInContext(e)) return;
+      const target = e.target as Node;
+      const inComposer = this.composerEl?.contains(target) === true;
+      const modEnter = e.key === 'Enter' && (e.ctrlKey || e.metaKey);
+      // Preview controls keep their native Enter activation.
+      if ((inComposer && !modEnter) || (e.key === 'Enter' && !modEnter && this.previewEl?.contains(target))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') this.reject();
+      // While a follow-up runs, Enter neither accepts the proposal it may replace nor edits the source.
+      else if (this.#phase.name === 'editing') this.accept();
     };
-    this.getOwnerDocument().addEventListener('keydown', this.escHandler);
+    keyTarget.addEventListener('keydown', onKeydown, true);
+    this.releaseKeyHandler = () => {
+      releaseEditingKeys?.();
+      keyTarget.removeEventListener('keydown', onKeydown, true);
+    };
   }
 
   accept() {
-    if (this.settled) {
+    if (this.#isSettled) {
       return;
     }
-    const textToInsert = this.editedText ?? this.insertedText;
+    const textToInsert = this.#proposal?.text ?? null;
     if (textToInsert !== null) {
-      if (!this.isSourceUnchanged()) {
-        this.rejectStaleSource();
+      if (!this.#isSourceUnchanged()) {
+        this.#rejectStaleSource();
         return;
       }
       // Convert CM6 positions back to Obsidian Editor positions
@@ -855,30 +1102,38 @@ export class InlineEditSession {
       const from = { line: fromLine.number - 1, ch: this.selFrom - fromLine.from };
       const to = { line: toLine.number - 1, ch: this.selTo - toLine.from };
 
-      this.settled = true;
+      this.#phase = { name: 'settled' };
       this.cleanup();
       this.editor.replaceRange(textToInsert, from, to);
-      this.focusEditor();
+      this.#focusEditor();
       this.resolve({ decision: 'accept', editedText: textToInsert });
     } else {
-      this.settled = true;
+      this.#phase = { name: 'settled' };
       this.cleanup();
       this.resolve({ decision: 'reject' });
     }
   }
 
   reject() {
-    if (this.settled) {
+    if (this.#isSettled) {
       return;
     }
-    this.settled = true;
+    this.#phase = { name: 'settled' };
     this.cleanup({ keepSelectionHighlight: true });
-    this.restoreSelectionHighlight();
-    this.focusEditor();
+    this.#restoreSelectionHighlight();
+    this.#focusEditor();
     this.resolve({ decision: 'reject' });
   }
 
-  private removeSelectionListeners() {
+  /** Ends ownership without restoring selection or stealing focus during teardown. */
+  close(): void {
+    if (this.#isSettled) return;
+    this.#phase = { name: 'settled' };
+    this.cleanup();
+    this.resolve({ decision: 'reject' });
+  }
+
+  #removeSelectionListeners() {
     if (this.selectionListener) {
       this.editorView.dom.removeEventListener('mouseup', this.selectionListener);
       this.editorView.dom.removeEventListener('keyup', this.selectionListener);
@@ -887,24 +1142,18 @@ export class InlineEditSession {
   }
 
   private cleanup(options?: { keepSelectionHighlight?: boolean }) {
-    this.generation += 1;
-    this.inlineEditService.cancel();
-    this.inlineEditService.resetConversation();
-    this.isConversing = false;
-    this.removeSelectionListeners();
-    if (this.escHandler) {
-      this.getOwnerDocument().removeEventListener('keydown', this.escHandler);
-    }
-    this.composerDropdown?.destroy();
-    this.composerDropdown = null;
-    this.slashSource?.destroy();
-    this.slashSource = null;
-    this.mentionSource?.destroy();
-    this.mentionSource = null;
+    this.releaseMentionCacheEvents?.();
+    this.releaseMentionCacheEvents = null;
+    this.releasePreviews();
+    this.releaseEditorLifetime?.();
+    this.releaseEditorLifetime = null;
+    this.#inlineEdit.service.end();
+    this.#removeSelectionListeners();
+    this.releaseKeyHandler?.();
+    this.releaseKeyHandler = null;
+    if (this.inputResources) this.destroyInputDOM(this.inputResources.container);
 
-    if (activeController === this) {
-      activeController = null;
-    }
+    if (this.editorDestroyed) return;
     this.editorView.dispatch({
       effects: hideInlineEdit.of(null),
     });
@@ -913,136 +1162,59 @@ export class InlineEditSession {
     }
   }
 
-  private restoreSelectionHighlight(): void {
+  #restoreSelectionHighlight(): void {
     if (this.mode !== 'selection' || this.selFrom === this.selTo) {
       return;
     }
     showSelectionHighlight(this.editorView, this.selFrom, this.selTo);
   }
 
-  private isSourceUnchanged(): boolean {
-    const snapshot = this.sourceSnapshot;
-    if (!snapshot) {
-      return false;
-    }
-
-    const currentDoc = this.editorView.state.doc;
-    const currentLength = typeof currentDoc.length === 'number'
-      ? currentDoc.length
-      : Number.POSITIVE_INFINITY;
-    return currentDoc === snapshot.doc
-      && snapshot.from >= 0
-      && snapshot.to >= snapshot.from
-      && snapshot.to <= currentLength
-      && this.getDocumentSlice(currentDoc, snapshot.from, snapshot.to) === snapshot.text;
+  #isSourceUnchanged(): boolean {
+    return this.editorView.state.doc === this.sourceDoc;
   }
 
-  private isGenerationActive(generation: number): boolean {
-    return !this.settled && generation === this.generation;
-  }
-
-  private rejectStaleSource(): void {
-    if (this.settled) {
+  #rejectStaleSource(): void {
+    if (this.#isSettled) {
       return;
     }
-    new Notice('Inline edit was not applied because the source document or selection changed.');
-    this.settled = true;
+    new Notice(t('inlineEdit.stale'));
+    this.#phase = { name: 'settled' };
     this.cleanup();
-    this.focusEditor();
+    this.#focusEditor();
     this.resolve({ decision: 'reject' });
   }
 
-  private getDocumentSlice(doc: Text, from: number, to: number): string {
-    const compatibleDoc = doc as Text & {
-      sliceString?: (start: number, end: number) => string;
-    };
-    if (typeof compatibleDoc.sliceString === 'function') {
-      return compatibleDoc.sliceString(from, to);
-    }
-    return from === this.selFrom && to === this.selTo ? this.selectedText : '';
-  }
-
+  /** Keys aimed at the editor, this widget, or nowhere: a disabled or replaced input leaves focus on the body. */
   private isKeyboardEventInContext(event: KeyboardEvent): boolean {
     const target = event.target as Node | null;
     if (!target) {
       return false;
     }
-    return target === this.containerEl
-      || this.containerEl?.contains(target) === true
+    return target === this.getOwnerDocument().body
+      || this.composerEl?.contains(target) === true
+      || this.previewEl?.contains(target) === true
       || target === this.editorView.dom
       || this.editorView.dom.contains(target);
   }
 
-  private focusEditor(): void {
-    const compatibleView = this.editorView as EditorView & { focus?: () => void };
-    compatibleView.focus?.();
+  #focusEditor(): void {
+    this.editorView.focus();
   }
 
   private handleKeydown(e: KeyboardEvent) {
-    if (this.composerDropdown?.handleKeydown(e)) {
+    if (this.inputResources?.dropdown.handleKeydown(e)) {
+      // An Escape that closed the suggestion menu ends there instead of also rejecting the edit.
+      if (e.key === 'Escape') e.stopPropagation();
       return;
     }
 
-    if (e.key === 'Enter' && !e.isComposing) {
-      e.preventDefault();
-      void this.generate();
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    // Under review, Enter on an empty composer accepts; anything typed is a follow-up.
+    if (this.#proposal && !this.inputEl?.value.trim()) {
+      this.accept();
+      return;
     }
+    void this.generate();
   }
-
-  private normalizePathForVault(rawPath: string | undefined | null): string | null {
-    try {
-      const vaultPath = getVaultPath(this.app);
-      return normalizePathForVaultUtil(rawPath, vaultPath);
-    } catch {
-      new Notice('Failed to attach file: invalid path');
-      return null;
-    }
-  }
-
-  private resolveContextFilesFromMessage(message: string): string[] {
-    if (!message.includes('@')) return [];
-
-    const vaultFiles = this.mentionDataProvider.getCachedVaultFiles();
-
-    const pathLookup = new Map<string, string>();
-    for (const file of vaultFiles) {
-      const normalized = this.normalizePathForVault(file.path);
-      if (!normalized) continue;
-      const lookupKey = normalizeForPlatformLookup(normalizeMentionPath(normalized));
-      if (!pathLookup.has(lookupKey)) {
-        pathLookup.set(lookupKey, normalized);
-      }
-    }
-
-    const resolved = new Set<string>();
-    const externalEntries = buildExternalContextDisplayEntries(this.getExternalContexts())
-      .sort((a, b) => b.displayNameLower.length - a.displayNameLower.length);
-    const getExternalLookup = createExternalContextLookupGetter(
-      contextRoot => externalContextScanner.scanPaths([contextRoot])
-    );
-
-    for (let index = 0; index < message.length; index++) {
-      if (!isMentionStart(message, index)) continue;
-
-      const externalMatch = resolveExternalMentionAtIndex(
-        message, index, externalEntries, getExternalLookup
-      );
-      if (externalMatch) {
-        resolved.add(externalMatch.resolvedPath);
-        index = externalMatch.endIndex - 1;
-        continue;
-      }
-
-      const vaultMatch = findBestMentionLookupMatch(
-        message, index + 1, pathLookup, normalizeMentionPath, normalizeForPlatformLookup
-      );
-      if (vaultMatch) {
-        resolved.add(vaultMatch.resolvedPath);
-        index = vaultMatch.endIndex - 1;
-      }
-    }
-
-    return [...resolved];
-  }
-
 }

@@ -1,36 +1,19 @@
-/**
- * Stale-while-revalidate coordinator for the Codex model catalog.
- *
- * The coordinator owns Codex model discovery lifecycle:
- *   - Load cached models immediately.
- *   - Complete plugin activation without launching Codex.
- *   - Schedule a background refresh after layout-ready.
- *   - Ensure freshness when the model picker opens.
- *   - Preserve cached models if refresh fails.
- */
+/** Provider-owned discovery and generation-fenced catalog publication. */
 
 import { StartupProfiler } from '../../../core/performance/StartupProfiler';
-import type { ProviderHost } from '../../../core/providers/ProviderHost';
-import { ProviderSettingsCoordinator } from '../../../core/providers/ProviderSettingsCoordinator';
+import type { ProviderRuntimeHost } from '../../../core/providers/ProviderRuntimeHost';
 import type {
-  ProviderModelCatalogRefreshResult,
-  ProviderTransitionOwnerContext,
+  ProviderTransitionOwnerContext
 } from '../../../core/providers/types';
+import { decodeCodexConfig, updateCodexConfig } from '../config';
 import { CodexMetadataTransitionGate } from '../metadata/CodexMetadataTransitionGate';
 import type { CodexDiscoveredModel } from '../models';
-import {
-  getCodexProviderSettings,
-  normalizeCodexVisibleModels,
-  updateCodexProviderSettings,
-} from '../settings';
 import {
   computeCodexCatalogFingerprint,
 } from './CodexModelCatalogFingerprint';
 import type {
   CodexModelDiscoveryServiceLike,
 } from './CodexModelDiscoveryService';
-
-export type CodexCatalogState = 'idle' | 'refreshing' | 'ready' | 'failed';
 
 export interface CodexCatalogResult {
   kind: 'completed' | 'skipped';
@@ -40,18 +23,27 @@ export interface CodexCatalogResult {
   diagnostics?: string;
 }
 
-export interface CodexCatalogEnsureResult extends CodexCatalogResult {
-  backgroundRefresh?: Promise<CodexCatalogResult>;
-}
+/**
+ * Codex's part of a catalog commit. It edits a private copy of the stored Codex
+ * configuration and resolves to whether it changed it, or to null to reject the
+ * commit, in which case nothing is written.
+ */
+export type CodexCatalogConfigUpdate = (config: Record<string, unknown>) => Promise<boolean | null>;
 
-const CATALOG_TTL_MS = 5 * 60 * 1000; // 5 minutes
+/**
+ * Commits a Codex catalog update together with the application's normalization of
+ * every provider's model selections, in one settings transaction. Resolves to null
+ * when the update rejected the commit, else to whether normalization changed a selection.
+ */
+export type CodexModelCatalogCommit = (
+  update: CodexCatalogConfigUpdate,
+) => Promise<{ selectionChanged: boolean } | null>;
 
 function sameCatalog(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
 export class CodexModelCatalogCoordinator {
-  private state: CodexCatalogState = 'idle';
   private inFlightRefresh: {
     generation: number;
     promise: Promise<CodexCatalogResult>;
@@ -60,124 +52,34 @@ export class CodexModelCatalogCoordinator {
   private abortController: AbortController | null = null;
   private disposed = false;
   private disposePromise: Promise<void> | null = null;
-  private environmentCacheInvalidated = false;
   private refreshGeneration = 0;
+  private readonly pendingRefreshes = new Set<Promise<CodexCatalogResult>>();
 
   constructor(
-    private readonly plugin: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     private readonly discovery: CodexModelDiscoveryServiceLike,
+    private readonly commitCatalog: CodexModelCatalogCommit,
     private readonly transitionGate = new CodexMetadataTransitionGate(),
   ) {}
 
   getCachedCatalog(): CodexDiscoveredModel[] {
-    return getCodexProviderSettings(this.plugin.settings).discoveredModels;
+    return decodeCodexConfig(this.host.config).discoveredModels;
   }
 
-  getState(): CodexCatalogState {
-    return this.state;
-  }
-
-  async getStatus(
-    context?: ProviderTransitionOwnerContext,
-  ): Promise<'missing' | 'stale' | 'fresh'> {
+  async refresh(context?: ProviderTransitionOwnerContext, signal?: AbortSignal): Promise<CodexCatalogResult> {
     if (
       context?.providerTransitionOwner !== true
       && this.transitionGate.isUnavailable()
-      && !await this.transitionGate.waitUntilAvailable()
-    ) {
-      return 'missing';
-    }
-    const generation = this.refreshGeneration;
-    const settings = getCodexProviderSettings(this.plugin.settings);
-    if (
-      this.environmentCacheInvalidated
-      || settings.discoveredModels.length === 0
-      || !settings.catalogFingerprint
-    ) {
-      return 'missing';
-    }
-
-    const currentFingerprint = await computeCodexCatalogFingerprint(this.plugin, context);
-    if (
-      this.environmentCacheInvalidated
-      || generation !== this.refreshGeneration
-    ) {
-      return 'missing';
-    }
-    if (currentFingerprint !== settings.catalogFingerprint) {
-      return 'stale';
-    }
-
-    const ageMs = Date.now() - settings.catalogTimestamp;
-    if (ageMs > CATALOG_TTL_MS) {
-      return 'stale';
-    }
-
-    return 'fresh';
-  }
-
-  async ensureFresh(
-    _reason: string,
-    options: { force?: boolean } = {},
-  ): Promise<CodexCatalogEnsureResult> {
-    if (
-      this.transitionGate.isUnavailable()
-      && !await this.transitionGate.waitUntilAvailable()
+      && !await this.transitionGate.waitUntilAvailable(signal)
     ) {
       return { kind: 'skipped', models: this.getCachedCatalog(), refreshed: false };
     }
-    if (this.disposed) {
-      return { kind: 'skipped', models: this.getCachedCatalog(), refreshed: false };
-    }
-    const settings = getCodexProviderSettings(this.plugin.settings);
-    if (!settings.enabled) {
-      return { kind: 'skipped', models: this.getCachedCatalog(), refreshed: false };
-    }
-
-    if (options.force) {
-      const result = await this.refresh();
-      return { ...result, backgroundRefresh: undefined };
-    }
-
-    let status: 'missing' | 'stale' | 'fresh';
-    try {
-      status = await this.getStatus();
-    } catch {
-      status = this.getCachedCatalog().length > 0 ? 'stale' : 'missing';
-    }
-    if (status === 'fresh') {
-      return { kind: 'completed', models: this.getCachedCatalog(), refreshed: false };
-    }
-
-    if (status === 'missing') {
-      const result = await this.refresh();
-      return { ...result, backgroundRefresh: undefined };
-    }
-
-    // Stale: return cached immediately and refresh in the background.
-    const backgroundRefresh = this.refresh();
-    return {
-      kind: 'completed',
-      models: this.getCachedCatalog(),
-      refreshed: false,
-      backgroundRefresh,
-    };
-  }
-
-  async refresh(context?: ProviderTransitionOwnerContext): Promise<CodexCatalogResult> {
-    if (
-      context?.providerTransitionOwner !== true
-      && this.transitionGate.isUnavailable()
-      && !await this.transitionGate.waitUntilAvailable()
-    ) {
-      return { kind: 'skipped', models: this.getCachedCatalog(), refreshed: false };
-    }
-    if (this.disposed) {
+    if (this.disposed || signal?.aborted || !decodeCodexConfig(this.host.config).enabled) {
       return { kind: 'skipped', models: this.getCachedCatalog(), refreshed: false };
     }
     const transitionOwner = context?.providerTransitionOwner === true;
     if (this.inFlightRefresh && (!transitionOwner || this.inFlightRefresh.transitionOwner)) {
-      return this.inFlightRefresh.promise;
+      return this.#waitForRefresh(this.inFlightRefresh, signal);
     }
 
     if (this.inFlightRefresh) {
@@ -186,59 +88,42 @@ export class CodexModelCatalogCoordinator {
     const generation = ++this.refreshGeneration;
     const flight = {
       generation,
-      promise: this.runRefresh(generation, context),
+      promise: this.#runRefresh(generation, context),
       transitionOwner,
     };
     this.inFlightRefresh = flight;
+    this.pendingRefreshes.add(flight.promise);
     try {
-      return await flight.promise;
+      return await this.#waitForRefresh(flight, signal);
     } finally {
+      this.pendingRefreshes.delete(flight.promise);
       if (this.inFlightRefresh === flight) {
         this.inFlightRefresh = null;
       }
     }
   }
 
-  async refreshModelCatalog(
-    context?: ProviderTransitionOwnerContext,
-  ): Promise<ProviderModelCatalogRefreshResult> {
-    let result = await this.refresh(context);
-    let changed = result.kind === 'completed' && result.refreshed;
-    if (result.retryable && !this.disposed) {
-      result = await this.refresh(context);
-      changed = changed || (result.kind === 'completed' && result.refreshed);
+  async #waitForRefresh(
+    flight: { generation: number; promise: Promise<CodexCatalogResult> },
+    signal?: AbortSignal,
+  ): Promise<CodexCatalogResult> {
+    const cancel = () => {
+      if (flight.generation === this.refreshGeneration) this.cancel();
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted) cancel();
+    try {
+      return await flight.promise;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
     }
-    if (
-      result.kind === 'completed'
-      && !result.diagnostics
-      && result.models.length > 0
-      && !this.disposed
-    ) {
-      let status: 'missing' | 'stale' | 'fresh' = 'fresh';
-      try {
-        status = await this.getStatus(context);
-      } catch {
-        // Keep the completed refresh result when fingerprint verification is unavailable.
-      }
-      if (status !== 'fresh') {
-        result = await this.refresh(context);
-        changed = changed || (result.kind === 'completed' && result.refreshed);
-      }
-    }
-    if (result.kind === 'skipped') {
-      return { changed };
-    }
-    if (result.diagnostics) {
-      return { changed: false, diagnostics: result.diagnostics };
-    }
-    if (result.models.length === 0) {
-      return { changed: false, diagnostics: 'Codex app-server returned no visible models' };
-    }
-    return { changed };
   }
 
   cancel(): void {
+    this.refreshGeneration += 1;
     this.abortController?.abort();
+    this.abortController = null;
+    this.inFlightRefresh = null;
   }
 
   beginEnvironmentTransition(): void {
@@ -250,17 +135,8 @@ export class CodexModelCatalogCoordinator {
   }
 
   async quiesceForEnvironmentChange(): Promise<void> {
-    const flight = this.inFlightRefresh;
-    this.environmentCacheInvalidated = true;
-    this.refreshGeneration += 1;
-    this.abortController?.abort();
-    if (flight) {
-      await flight.promise.catch(() => undefined);
-      if (this.inFlightRefresh === flight) {
-        this.inFlightRefresh = null;
-      }
-    }
-    this.state = 'idle';
+    this.cancel();
+    await Promise.allSettled(this.pendingRefreshes);
   }
 
   dispose(): Promise<void> {
@@ -271,26 +147,25 @@ export class CodexModelCatalogCoordinator {
     return this.disposePromise;
   }
 
-  private async runRefresh(
+  async #runRefresh(
     generation: number,
     context?: ProviderTransitionOwnerContext,
   ): Promise<CodexCatalogResult> {
     this.abortController?.abort();
     const abortController = new AbortController();
     this.abortController = abortController;
-    this.state = 'refreshing';
 
     const span = StartupProfiler.start('codex-model-discovery');
     try {
       let catalogFingerprint: string | null = null;
       let catalogFingerprintError: unknown;
       try {
-        catalogFingerprint = await computeCodexCatalogFingerprint(this.plugin, context);
+        catalogFingerprint = await computeCodexCatalogFingerprint(this.host, context);
       } catch (error) {
         catalogFingerprintError = error;
       }
-      if (!this.isCurrentRefresh(generation)) {
-        return this.supersededResult();
+      if (!this.#isCurrentRefresh(generation)) {
+        return this.#supersededResult();
       }
 
       const discoveryResult = await this.discovery.discoverModels(
@@ -298,18 +173,16 @@ export class CodexModelCatalogCoordinator {
         context,
       );
 
-      if (!this.isCurrentRefresh(generation)) {
-        return this.supersededResult();
+      if (!this.#isCurrentRefresh(generation)) {
+        return this.#supersededResult();
       }
 
       if (discoveryResult.kind === 'skipped') {
         const cached = this.getCachedCatalog();
-        this.state = cached.length > 0 ? 'ready' : 'idle';
         return { kind: 'skipped', models: cached, refreshed: false };
       }
 
-      if (discoveryResult.diagnostics || discoveryResult.models.length === 0) {
-        this.state = 'failed';
+      if (discoveryResult.diagnostics) {
         return {
           kind: 'completed',
           models: this.getCachedCatalog(),
@@ -323,17 +196,17 @@ export class CodexModelCatalogCoordinator {
           ? catalogFingerprintError
           : new Error('Codex catalog fingerprint resolution failed');
       }
-      const persistedResult = await this.persistCatalog(
+      const persistedResult = await this.#persistCatalog(
         discoveryResult.models,
         catalogFingerprint,
         generation,
         context,
       );
+      if (!this.#isCurrentRefresh(generation)) return this.#supersededResult();
       if (!persistedResult.accepted) {
-        if (!this.isCurrentRefresh(generation)) {
-          return this.supersededResult();
+        if (!this.#isCurrentRefresh(generation)) {
+          return this.#supersededResult();
         }
-        this.state = this.getCachedCatalog().length > 0 ? 'ready' : 'idle';
         return {
           kind: 'completed',
           models: discoveryResult.models,
@@ -341,10 +214,8 @@ export class CodexModelCatalogCoordinator {
           retryable: true,
         };
       }
-      this.state = 'ready';
-      this.environmentCacheInvalidated = false;
       if (persistedResult.changed) {
-        this.plugin.notifyProviderChatOptionsChanged('codex');
+        this.host.notifyChatOptionsChanged();
       }
       return {
         kind: 'completed',
@@ -352,11 +223,10 @@ export class CodexModelCatalogCoordinator {
         refreshed: persistedResult.changed,
       };
     } catch (error) {
-      if (!this.isCurrentRefresh(generation)) {
-        return this.supersededResult();
+      if (!this.#isCurrentRefresh(generation)) {
+        return this.#supersededResult();
       }
       const message = error instanceof Error ? error.message : 'Codex model discovery failed';
-      this.state = 'failed';
       return {
         kind: 'completed',
         models: this.getCachedCatalog(),
@@ -371,7 +241,7 @@ export class CodexModelCatalogCoordinator {
     }
   }
 
-  private async persistCatalog(
+  async #persistCatalog(
     models: CodexDiscoveredModel[],
     fingerprint: string,
     generation: number,
@@ -383,72 +253,56 @@ export class CodexModelCatalogCoordinator {
   }> {
     const timestamp = Date.now();
 
-    let refreshResult = {
-      accepted: false,
-      changed: false,
-      persistedSettingsChanged: false,
-    };
-    await this.plugin.mutateSettingsConditionally(async (settings) => {
-      if (!this.isCurrentRefresh(generation)) {
-        return false;
+    let catalogChanged = false;
+    let configChanged = false;
+    const committed = await this.commitCatalog(async (config) => {
+      if (!this.#isCurrentRefresh(generation)) {
+        return null;
       }
       let currentFingerprint: string;
       try {
-        currentFingerprint = await computeCodexCatalogFingerprint(this.plugin, context);
+        currentFingerprint = await computeCodexCatalogFingerprint(this.host, context);
       } catch {
-        return false;
+        return null;
       }
       if (
-        !this.isCurrentRefresh(generation)
+        !this.#isCurrentRefresh(generation)
         || currentFingerprint !== fingerprint
       ) {
-        return false;
+        return null;
       }
-      const currentSettings = getCodexProviderSettings(settings);
+      const currentSettings = decodeCodexConfig(config);
       const currentModels = currentSettings.discoveredModels;
-      const visibleModels = normalizeCodexVisibleModels(
-        currentSettings.visibleModels,
-        models,
-      );
-      const catalogChanged = !sameCatalog(currentModels, models);
-      const visibilityChanged = !sameCatalog(currentSettings.visibleModels, visibleModels);
+      catalogChanged = !sameCatalog(currentModels, models);
       const fingerprintChanged = currentSettings.catalogFingerprint !== fingerprint;
       const timestampChanged = currentSettings.catalogTimestamp !== timestamp;
+      configChanged = catalogChanged || fingerprintChanged || timestampChanged;
 
-      if (catalogChanged || visibilityChanged || fingerprintChanged || timestampChanged) {
-        updateCodexProviderSettings(settings, {
+      if (configChanged) {
+        updateCodexConfig(config, {
           discoveredModels: models,
-          visibleModels,
+          visibleModels: currentSettings.visibleModels,
           catalogFingerprint: fingerprint,
           catalogTimestamp: timestamp,
         });
       }
-
-      const selectionChanged = ProviderSettingsCoordinator.normalizeAllModelVariants(settings);
-      const selectorStateChanged = visibilityChanged || selectionChanged;
-      const shouldPersist = catalogChanged
-        || selectorStateChanged
-        || fingerprintChanged
-        || timestampChanged;
-      refreshResult = {
-        accepted: true,
-        changed: catalogChanged || selectorStateChanged,
-        persistedSettingsChanged: shouldPersist,
-      };
-      return shouldPersist;
+      return configChanged;
     });
-
-    return refreshResult;
+    if (!committed) {
+      return { accepted: false, changed: false, persistedSettingsChanged: false };
+    }
+    return {
+      accepted: true,
+      changed: catalogChanged || committed.selectionChanged,
+      persistedSettingsChanged: configChanged || committed.selectionChanged,
+    };
   }
 
-  private isCurrentRefresh(generation: number): boolean {
+  #isCurrentRefresh(generation: number): boolean {
     return !this.disposed && generation === this.refreshGeneration;
   }
 
-  private supersededResult(): CodexCatalogResult {
-    if (this.disposed) {
-      this.state = 'idle';
-    }
+  #supersededResult(): CodexCatalogResult {
     return {
       kind: 'skipped',
       models: this.getCachedCatalog(),

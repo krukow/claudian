@@ -1,7 +1,11 @@
+import type { Mocked } from 'vitest';
+
 import type { ProviderCommandDiscoveryResult } from '@/core/providers/commands/ProviderCommandDiscoveryResult';
 import type { ProviderCommandDiscoverySource } from '@/core/providers/commands/ProviderCommandDiscoveryStore';
 import type { ProviderCommandEntry } from '@/core/providers/commands/ProviderCommandEntry';
 import { SlashCommandSource } from '@/shared/composer-dropdown/SlashCommandSource';
+
+
 
 const ENTRY: ProviderCommandEntry = {
   content: '',
@@ -23,19 +27,19 @@ function discovery(
     status: 'ready',
     items: [ENTRY],
   },
-): jest.Mocked<ProviderCommandDiscoverySource<ProviderCommandEntry>> {
+): Mocked<ProviderCommandDiscoverySource<ProviderCommandEntry>> {
   const ready: ProviderCommandDiscoveryResult<ProviderCommandEntry> = {
     status: 'ready',
     items: [ENTRY],
   };
   return {
-    getSnapshot: jest.fn(() => snapshot),
-    load: jest.fn(async () => snapshot.status === 'idle' || snapshot.status === 'loading'
+    getSnapshot: vi.fn(() => snapshot),
+    load: vi.fn(async () => snapshot.status === 'idle' || snapshot.status === 'loading'
       ? { status: 'empty' }
       : snapshot as ProviderCommandDiscoveryResult<ProviderCommandEntry>),
-    retry: jest.fn(async () => ready),
-    subscribe: jest.fn((_listener: () => void) => jest.fn()),
-  } as jest.Mocked<ProviderCommandDiscoverySource<ProviderCommandEntry>>;
+    retry: vi.fn(async () => ready),
+    subscribe: vi.fn((_listener: () => void) => vi.fn()),
+  } as Mocked<ProviderCommandDiscoverySource<ProviderCommandEntry>>;
 }
 
 function match(trigger: string, query = '', atInputStart = true) {
@@ -43,6 +47,75 @@ function match(trigger: string, query = '', atInputStart = true) {
 }
 
 describe('SlashCommandSource', () => {
+  it.each(['instruction', 'review'])('selects provider command /%s with its native metadata', name => {
+    const entry = {
+      ...ENTRY,
+      displayPrefix: '/',
+      id: `provider:command:${name}`,
+      insertPrefix: '/',
+      name,
+    };
+    const source = new SlashCommandSource({
+      providerDiscovery: discovery({ status: 'ready', items: [entry] }),
+    });
+    try {
+      const trigger = match('/', name);
+      const items = source.load(trigger, new AbortController().signal);
+      expect(items).toEqual([
+        expect.objectContaining({ id: entry.id, detail: entry.description, label: `/${name}` }),
+      ]);
+      const item = items[0];
+      if (item.kind !== 'value') throw new Error('Expected a selectable provider command');
+      expect(source.select(item, trigger)).toEqual(expect.objectContaining({
+        kind: 'replace',
+        text: `/${name} `,
+      }));
+    } finally {
+      source.destroy();
+    }
+  });
+
+  it.each(['bt', 'btw', 'BTW'])('finds the side command through alias query %s', query => {
+    const source = new SlashCommandSource();
+    const trigger = match('/', query);
+    const items = source.load(trigger, new AbortController().signal);
+    expect(items).toEqual([
+      expect.objectContaining({ id: 'builtin:side', label: '/side', replacement: '/side ' }),
+    ]);
+    const item = items[0];
+    if (item.kind !== 'value') throw new Error('Expected a selectable side command');
+    expect(source.select(item, trigger)).toEqual(expect.objectContaining({ kind: 'replace', text: '/side ' }));
+    source.destroy();
+  });
+
+  it('ranks exact, then prefix, then substring name matches above description-only matches', () => {
+    const command = (name: string, description: string): ProviderCommandEntry => ({
+      ...ENTRY, description, displayPrefix: '/', id: `provider:${name}`, insertPrefix: '/', name,
+    });
+    const source = new SlashCommandSource({
+      includeBuiltIns: false,
+      providerDiscovery: discovery({ status: 'ready', items: [
+        command('aws-compute', 'Inspect the session environment'),
+        command('my-session-tool', 'Tool'),
+        command('sessions-export', 'Export'),
+        command('session', 'Exact'),
+        command('unrelated', 'Nothing'),
+      ] }),
+    });
+    expect(source.load(match('/', 'Session'), new AbortController().signal).map(item => item.label)).toEqual([
+      '/session', '/sessions-export', '/my-session-tool', '/aws-compute',
+    ]);
+    source.destroy();
+  });
+
+  it('keeps alias matches unavailable when built-ins are disabled or the slash is embedded', () => {
+    const source = new SlashCommandSource();
+    expect(source.load(match('/', 'btw', false), new AbortController().signal)).toEqual([]);
+    source.setBuiltInsEnabled(false);
+    expect(source.load(match('/', 'btw'), new AbortController().signal)).toEqual([]);
+    source.destroy();
+  });
+
   it('preserves provider trigger characters and provider insertion prefixes', async () => {
     const source = new SlashCommandSource({
       includeBuiltIns: false,
@@ -62,19 +135,29 @@ describe('SlashCommandSource', () => {
     }));
     const [item] = await source.load(match('$', 'rev'), new AbortController().signal);
     expect(item).toEqual(expect.objectContaining({ label: '$review', replacement: '$review ' }));
+    const action = source.select(item as Extract<typeof item, { kind: 'value' }>, match('$', 'rev'));
+    expect(action).toEqual(expect.objectContaining({ kind: 'replace', text: '$review ' }));
     source.destroy();
   });
 
-  it('offers built-ins only for a leading slash and lets built-ins win name collisions', async () => {
+  it('offers built-ins only for a leading slash and lets built-in names and aliases win collisions', async () => {
+    const newEntry = { ...ENTRY, displayPrefix: '/', id: 'provider:new', insertPrefix: '/', name: 'new' };
     const clearEntry = { ...ENTRY, displayPrefix: '/', id: 'provider:clear', insertPrefix: '/', name: 'clear' };
+    const compactEntry = { ...ENTRY, displayPrefix: '/', id: 'provider:compact', insertPrefix: '/', name: 'compact' };
     const source = new SlashCommandSource({
-      providerDiscovery: discovery({ status: 'ready', items: [clearEntry] }),
+      providerDiscovery: discovery({ status: 'ready', items: [newEntry, clearEntry, compactEntry] }),
       providerId: 'claude',
     });
     const leading = await source.load(match('/'), new AbortController().signal);
-    expect(leading.filter(item => item.kind === 'value' && item.label === '/clear')).toHaveLength(1);
+    expect(leading.filter(item => item.kind === 'value' && item.label === '/new')).toEqual([
+      expect.objectContaining({ id: 'builtin:new' }),
+    ]);
+    expect(leading.some(item => item.kind === 'value' && item.label === '/clear')).toBe(false);
+    expect(leading.filter(item => item.kind === 'value' && item.label === '/compact')).toEqual([
+      expect.objectContaining({ id: 'builtin:compact' }),
+    ]);
     const embedded = await source.load(match('/', '', false), new AbortController().signal);
-    expect(embedded).toEqual([expect.objectContaining({ id: 'provider:clear' })]);
+    expect(embedded.map(item => item.id).sort()).toEqual(['provider:clear', 'provider:compact', 'provider:new']);
     source.destroy();
   });
 
@@ -109,35 +192,37 @@ describe('SlashCommandSource', () => {
     source.destroy();
   });
 
-  it('shows local built-ins immediately while provider discovery starts', async () => {
-    const providerDiscovery = discovery({ status: 'idle' });
-    const source = new SlashCommandSource({
-      providerDiscovery,
-      providerId: 'claude',
-    });
-    const items = source.load(match('/'), new AbortController().signal);
-    expect(items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ label: '/clear' }),
-      expect.objectContaining({ state: 'loading' }),
-    ]));
-    await Promise.resolve();
-    expect(providerDiscovery.load).toHaveBeenCalledTimes(1);
-    source.destroy();
-  });
-
-  it('runs the selected command callback after returning a pure text replacement', async () => {
-    const onSelect = jest.fn();
-    const source = new SlashCommandSource({
-      includeBuiltIns: false,
-      onSelect,
-      providerDiscovery: discovery(),
-      providerId: 'codex',
-    });
-    const [item] = await source.load(match('$'), new AbortController().signal);
-    const action = source.select(item as Extract<typeof item, { kind: 'value' }>, match('$'));
-    expect(action).toEqual(expect.objectContaining({ kind: 'replace', text: '$review ' }));
-    if (action.kind === 'replace') action.onApplied?.();
-    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ name: 'review' }));
-    source.destroy();
-  });
+  it.each(['claude', 'codex', 'pi', 'grok', 'opencode', 'deepseek'])(
+    'offers compact for %s independently of provider discovery', async providerId => {
+      const providerDiscovery = discovery({ status: 'idle' });
+      const source = new SlashCommandSource({
+        providerDiscovery,
+        providerId,
+      });
+      const items = source.load(match('/'), new AbortController().signal);
+      expect(items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ label: '/new' }),
+        expect.objectContaining({ state: 'loading' }),
+      ]));
+      await Promise.resolve();
+      expect(providerDiscovery.load).toHaveBeenCalledTimes(1);
+      const snapshots: ReturnType<typeof providerDiscovery.getSnapshot>[] = [
+        { status: 'idle' }, { status: 'loading' }, { status: 'empty' },
+        { status: 'requires-session', message: 'Send a message first' },
+        { status: 'error', message: 'Discovery failed', retryable: true },
+      ];
+      for (const snapshot of snapshots) {
+        providerDiscovery.getSnapshot.mockReturnValue(snapshot);
+        const trigger = match('/', 'compact');
+        const compact = source.load(trigger, new AbortController().signal).filter(item => item.kind === 'value' && item.label === '/compact');
+        expect(compact).toEqual([expect.objectContaining({ id: 'builtin:compact', replacement: '/compact ' })]);
+        expect(source.resolveCommandKind('/compact', true)).toBe('command');
+        if (compact[0].kind !== 'value') throw new Error('Expected selectable compact');
+        expect(source.select(compact[0], trigger)).toEqual({ kind: 'replace', text: '/compact ' });
+      }
+      source.setBuiltInsEnabled(false);
+      expect(source.load(match('/', 'compact'), new AbortController().signal).some(item => item.id === 'builtin:compact')).toBe(false);
+      source.destroy();
+    },
+  );
 });

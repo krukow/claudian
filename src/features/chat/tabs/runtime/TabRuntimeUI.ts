@@ -1,100 +1,78 @@
 import { Notice } from 'obsidian';
 
+import { getHiddenCommandSet } from '@/core/providers/commands/hiddenCommands';
 import {
   getProviderSettingsSnapshotWithModel,
   normalizeProviderModelSelection,
-} from '../../../../core/providers/conversationModel';
+} from '@/core/providers/conversationModel';
 import {
   getEnabledProviderForModel,
   getProviderForModel,
-} from '../../../../core/providers/modelRouting';
-import { ProviderRegistry } from '../../../../core/providers/ProviderRegistry';
+} from '@/core/providers/modelRouting';
+import { ProviderRegistry } from '@/core/providers/ProviderRegistry';
 import type {
   ProviderChatUIConfig,
   ProviderId,
-} from '../../../../core/providers/types';
-import { getEnhancedPath } from '../../../../utils/env';
-import { getVaultPath } from '../../../../utils/path';
-import { MainChatComposerDropdown } from '../../composer/MainChatComposerDropdown';
-import { LinkedContentController } from '../../linked-content';
-import { BangBashService } from '../../services/BangBashService';
-import { BangBashModeManager as BangBashModeManagerClass } from '../../ui/BangBashModeManager';
-import { ComposerContextTray } from '../../ui/ComposerContextTray';
-import { FileContextManager } from '../../ui/FileContext';
-import { ImageContextManager } from '../../ui/ImageContext';
-import { createInputToolbar } from '../../ui/InputToolbar';
-import { InstructionModeManager as InstructionModeManagerClass } from '../../ui/InstructionModeManager';
-import { NavigationSidebar } from '../../ui/NavigationSidebar';
-import { StatusPanel } from '../../ui/StatusPanel';
-import { installTextareaSizing } from '../../ui/textareaSizing';
-import { recalculateUsageForModel } from '../../utils/usageInfo';
-import { getTabProviderId } from '../providerResolution';
-import { commitProvisionalTab } from '../TabLifecycle';
-import { TabModelSelectionCoordinator } from '../TabModelSelectionCoordinator';
-import {
-  applyProviderUIGating,
-  getBlankTabModelOptions,
-  getTabCapabilities,
-  getTabChatUIConfig,
-  getTabHiddenCommands,
-  getTabSelectedModel,
-  getTabSettingsSnapshot,
-  refreshTabProviderUI,
-  syncComposerDropdownForProvider,
-  syncTabProviderServices,
-  type TabProviderSettings,
-  updateTabProviderSettings,
-  updateTabServiceTier,
-} from '../TabProviderState';
-import type {
-  ProviderCatalogInfo,
-  TabServices,
-  TabUIComponents,
-} from '../types';
+} from '@/core/providers/types';
+import { getChatSettingsSnapshot } from '@/features/chat/ChatSettings';
+import { ComposerContextTray } from '@/features/chat/composer/ComposerContextTray';
+import { ComposerInfoRow } from '@/features/chat/composer/ComposerInfoRow';
+import { ComposerPromptSuggestion } from '@/features/chat/composer/ComposerPromptSuggestion';
+import { FileContextManager } from '@/features/chat/composer/FileContextManager';
+import { ImageContextManager } from '@/features/chat/composer/ImageContextManager';
+import { MainChatComposerDropdown } from '@/features/chat/composer/MainChatComposerDropdown';
+import { installTextareaSizing } from '@/features/chat/composer/textareaSizing';
+import { createInputToolbar } from '@/features/chat/composer/toolbar/InputToolbar';
+import { NavigationSidebar } from '@/features/chat/navigation/NavigationSidebar';
+import { ProjectChip } from '@/features/chat/projects/ProjectChip';
+import { getSessionProviderId } from '@/features/chat/sessions/sessionProvider';
+import { getSessionCapabilities, getSessionChatUIConfig, getSessionSelectedModel, getSessionSettingsSnapshot, type SessionSettingsSnapshot, updateSessionReasoning } from '@/features/chat/sessions/sessionSettings';
+import type { SideChatController } from '@/features/chat/side-chat/SideChatController';
 import type {
   PublishedTabRuntimeRef,
   TabRuntimeConstructionContext,
-  TabRuntimeShellBundle,
-} from './TabRuntimeConstruction';
+  TabRuntimeCore,
+} from '@/features/chat/tabs/runtime/TabRuntimeConstruction';
+import { TabModelSelectionCoordinator } from '@/features/chat/tabs/TabModelSelectionCoordinator';
+import { syncTabProviderServices } from '@/features/chat/tabs/tabProviderLifecycle';
+import { applyProviderUIGating, refreshTabProviderUI, syncComposerDropdownForProvider, updateTabPermissionMode, updateTabServiceTier } from '@/features/chat/tabs/tabProviderUI';
+import type {
+  ProviderCatalogInfo,
+  TabUIComponents,
+} from '@/features/chat/tabs/types';
+import { getProviderPickerModelOptions } from '@/shared/toolbar/providerPickerModelOptions';
 
 function buildContextManagers(
-  externalContextSelector: TabUIComponents['externalContextSelector'],
   options: TabRuntimeConstructionContext,
-  shell: TabRuntimeShellBundle,
+  core: TabRuntimeCore,
   contextTray: ComposerContextTray,
+  infoRow: ComposerInfoRow,
   onUserModified: () => void,
+  runtimeRef: PublishedTabRuntimeRef,
 ): Pick<
   TabUIComponents,
   'fileContextManager' | 'imageContextManager' | 'linkedContentController'
 > {
-  const { dom } = shell;
+  const { dom } = core;
   const { plugin } = options;
-  const fileContextManager = new FileContextManager(
-    plugin.app,
-    {
-      getExternalContexts: () => externalContextSelector.getExternalContexts(),
-      onAgentMentionSelect: () => onUserModified(),
+  const fileContextManager = new FileContextManager(options.mentionDataProvider, {
+    getConversationList: () => {
+      const side = core.session.runtime.sideChat;
+      const providerId = side.destination === 'side' ? side.runtime?.providerId ?? null : core.providerId;
+      return ProviderRegistry.supportsSessionTools(providerId) ? plugin.getConversationList() : [];
     },
-  );
-  options.registerCleanup('tab file context manager', () => fileContextManager.destroy());
-  const linkedContentController = new LinkedContentController({
-    app: plugin.app,
-    getExcludedTags: () => plugin.settings.excludedTags,
-    getCachedVaultFiles: () => fileContextManager.getCachedVaultFiles(),
-    getCachedVaultFolders: () => fileContextManager.getCachedVaultFolders(),
+    getCurrentConversationId: () => runtimeRef.current()?.conversationId,
   });
-  options.registerCleanup(
-    'tab Linked content controller',
-    () => linkedContentController.destroy(),
-  );
-  if (options.conversation?.id) {
-    linkedContentController.lock(options.conversation.linkedContentPath);
-  } else {
-    linkedContentController.resetAutoDraft();
-  }
-  linkedContentController.mountContextTray(contextTray);
+  options.registerCleanup('tab file context manager', () => fileContextManager.destroy());
+  const linkedContentController = core.session.runtime.model.linkedContentController;
+  options.registerCleanup('tab Linked content presentation', () => {
+    linkedContentController.unmountWelcome();
+    linkedContentController.unmountInfoRow();
+  });
+  linkedContentController.mountInfoRow(infoRow);
   if (dom.welcomeEl) linkedContentController.mountWelcome(dom.welcomeEl);
   const imageContextManager = new ImageContextManager(
+    plugin.app.keymap,
     dom.inputContainerEl,
     dom.inputEl,
     { onUserImagesChanged: onUserModified },
@@ -106,129 +84,48 @@ function buildContextManagers(
 }
 
 function buildComposerDropdown(
-  shell: TabRuntimeShellBundle,
-  providerId: ProviderId,
+  core: TabRuntimeCore,
+  providerId: ProviderId | null,
   fileContextManager: FileContextManager,
   options: TabRuntimeConstructionContext,
-  runtimeRef: PublishedTabRuntimeRef,
   getHiddenCommands?: () => Set<string>,
   catalogInfo?: ProviderCatalogInfo,
+  onVisibilityChange?: () => void,
 ): MainChatComposerDropdown {
-  const { dom } = shell;
+  const { dom } = core;
   const dropdown = new MainChatComposerDropdown(
     dom.inputContainerEl,
     dom.inputEl,
     fileContextManager,
     {
-      collabReferences: options.plugin.collabComposerReferences,
       providerId,
       hiddenCommands: getHiddenCommands?.() ?? new Set(),
       providerConfig: catalogInfo?.config,
       providerDiscovery: catalogInfo?.discovery,
-      onSlashCommandSelected: command => {
-        if (command.id !== 'builtin:instruction') return;
-        dom.inputEl.value = '';
-        runtimeRef.requirePublished().ui.instructionModeManager.enter();
-      },
+      onVisibilityChange,
     },
   );
   options.registerCleanup('tab composer dropdown', () => dropdown.destroy());
   return dropdown;
 }
 
-function buildInstructionComponents(
-  shell: TabRuntimeShellBundle,
-  options: TabRuntimeConstructionContext,
-  runtimeRef: PublishedTabRuntimeRef,
-  composerDropdown: MainChatComposerDropdown,
-): Pick<
-  TabUIComponents,
-  'instructionModeManager' | 'bangBashModeManager' | 'statusPanel'
-> {
-  const { dom } = shell;
-  const { plugin } = options;
-  const instructionModeManager = new InstructionModeManagerClass(
-    dom.inputEl,
-    {
-      onSubmit: async (rawInstruction) => {
-        await runtimeRef.requirePublished().controllers.inputController
-          .handleInstructionSubmit(rawInstruction);
-      },
-      getInputWrapper: () => dom.inputWrapper,
-      onActiveChange: active => {
-        if (active) composerDropdown.hide();
-      },
-    },
-  );
-  options.registerCleanup(
-    'tab instruction mode manager',
-    () => instructionModeManager.destroy(),
-  );
-
-  const statusPanel = new StatusPanel();
-  options.registerCleanup('tab status panel', () => statusPanel.destroy());
-  statusPanel.mount(dom.statusPanelContainerEl);
-
-  let bangBashModeManager: TabUIComponents['bangBashModeManager'] = null;
-  if (isBangBashEnabled(plugin.settings)) {
-    const vaultPath = getVaultPath(plugin.app);
-    if (vaultPath) {
-      const enhancedPath = getEnhancedPath();
-      const bashService = new BangBashService(vaultPath, enhancedPath);
-
-      bangBashModeManager = new BangBashModeManagerClass(
-        dom.inputEl,
-        {
-          onSubmit: async (command) => {
-            const id = `bash-${Date.now()}`;
-            statusPanel.addBashOutput({ id, command, status: 'running', output: '' });
-
-            const result = await bashService.execute(command);
-            const output = [result.stdout, result.stderr, result.error]
-              .filter(Boolean)
-              .join('\n')
-              .trim();
-            const status = result.exitCode === 0 ? 'completed' : 'error';
-            statusPanel.updateBashOutput(id, { status, output, exitCode: result.exitCode });
-          },
-          getInputWrapper: () => dom.inputWrapper,
-        },
-      );
-      const ownedBangBashModeManager = bangBashModeManager;
-      options.registerCleanup(
-        'tab bang-bash mode manager',
-        () => ownedBangBashModeManager.destroy(),
-      );
-    }
-  }
-  return { bangBashModeManager, instructionModeManager, statusPanel };
-}
-
-function isBangBashEnabled(settings: Record<string, unknown>): boolean {
-  return ProviderRegistry.getEnabledProviderIds(settings).some((providerId) => (
-    ProviderRegistry.getChatUIConfig(providerId).isBangBashEnabled?.(settings) ?? false
-  ));
-}
-
 function buildInputToolbar(
-  shell: TabRuntimeShellBundle,
-  services: TabServices,
+  core: TabRuntimeCore,
   options: TabRuntimeConstructionContext,
   runtimeRef: PublishedTabRuntimeRef,
   onUserModified: () => void,
-): ReturnType<typeof createInputToolbar> & Pick<TabUIComponents, 'stopResponseButton' | 'updateResponseControls'> {
-  const { dom } = shell;
+): ReturnType<typeof createInputToolbar> {
+  const { dom } = core;
   const { plugin } = options;
 
   const inputToolbar = dom.inputWrapper.createDiv({ cls: 'claudian-input-toolbar' });
 
   const blankTabUIConfigProxy = (): ProviderChatUIConfig => {
-    const draftProvider = shell.providerId;
-    const baseConfig = ProviderRegistry.getChatUIConfig(draftProvider);
+    const baseConfig = getSessionChatUIConfig(core, plugin);
     return {
       ...baseConfig,
       getModelOptions: (settings: Record<string, unknown>) =>
-        getBlankTabModelOptions(settings),
+        getProviderPickerModelOptions(() => settings),
     };
   };
 
@@ -238,25 +135,23 @@ function buildInputToolbar(
       return tab !== null && options.isRuntimeLive(tab);
     },
     readDraft: () => ({
-      providerId: shell.providerId,
-      model: shell.draftModel,
+      providerId: core.providerId,
+      model: core.draftModel,
     }),
     applyModel: (model) => {
-      shell.draftModel = model;
+      core.session.selectDraft(core.providerId, model);
     },
     applyProviderTarget: ({ providerId, model }) => {
-      shell.draftModel = model;
-      shell.providerId = providerId;
-      syncTabProviderServices(shell, services, plugin);
+      core.session.selectDraft(providerId, model);
+      syncTabProviderServices(core, core.services);
       runtimeRef.requirePublished().ui.composerDropdown.clearProviderCatalog();
     },
     restoreDraft: ({ providerId, model }) => {
       const tab = runtimeRef.requirePublished();
-      shell.draftModel = model;
-      shell.providerId = providerId;
-      syncTabProviderServices(shell, services, plugin);
-      syncComposerDropdownForProvider(tab, plugin, shell.providerCatalogResolver);
-      refreshTabProviderUI(tab, plugin);
+      core.session.selectDraft(providerId, model);
+      syncTabProviderServices(core, core.services);
+      syncComposerDropdownForProvider(tab, plugin, core.providerCatalogResolver);
+      refreshTabProviderUI(tab);
       applyProviderUIGating(tab, plugin);
     },
     initializeProvider: async (providerId) => {
@@ -264,19 +159,58 @@ function buildInputToolbar(
     },
   });
 
+  /** Side chat owns an in-memory settings projection while it is selected. */
+  const getSelectedSideChat = (): SideChatController | null => {
+    const tab = runtimeRef.current();
+    if (!tab) return null;
+    const sideChat = tab.controllers.sideChatController;
+    return sideChat.destination === 'side' ? sideChat : null;
+  };
+
+  const applySideSetting = (
+    patch: Parameters<SideChatController['updateSideSettings']>[0],
+  ): boolean => {
+    const sideChat = getSelectedSideChat();
+    if (!sideChat) return false;
+    sideChat.updateSideSettings(patch);
+    const tab = runtimeRef.requirePublished();
+    tab.ui.modelSelector.updateDisplay();
+    tab.ui.effortSelector.updateDisplay();
+    tab.ui.permissionToggle.updateDisplay();
+    tab.ui.serviceTierToggle.updateDisplay();
+    return true;
+  };
+
   const toolbarComponents = createInputToolbar(inputToolbar, {
     getUIConfig: () => {
-      if (shell.conversationId === null) {
+      if (core.conversationId === null) {
         return blankTabUIConfigProxy();
       }
-      return getTabChatUIConfig(shell, plugin);
+      return getSessionChatUIConfig(core, plugin);
     },
-    getCapabilities: () => getTabCapabilities(shell, plugin),
-    getSettings: () => getTabSettingsSnapshot(shell, plugin),
+    getCapabilities: () => getSessionCapabilities(core, plugin),
+    getSettings: () => {
+      const base = getSessionSettingsSnapshot(core.session.runtime, plugin);
+      const sideSettings = getSelectedSideChat()?.runtime?.settings;
+      if (!sideSettings) return base;
+      return { ...base, ...sideSettings };
+    },
     getEnvironmentVariables: () => plugin.getActiveEnvironmentVariables(),
     onModelChange: async (model: string) => {
       const tab = runtimeRef.requirePublished();
       if (!options.isRuntimeLive(tab)) return;
+      const sideChat = getSelectedSideChat();
+      if (sideChat) {
+        // Enabled-model checks still apply; a side selection never substitutes one.
+        if (getEnabledProviderForModel(model, plugin.settings) !== sideChat.runtime?.providerId) {
+          new Notice('Cannot switch provider inside a side chat.');
+          tab.ui.modelSelector.updateDisplay();
+          return;
+        }
+        const next = getChatSettingsSnapshot(plugin.settings, sideChat.runtime.providerId, model);
+        applySideSetting({ model: next.model, reasoning: next.reasoning });
+        return;
+      }
       if (tab.conversationId === null) {
         const selectionIntent = plugin.chatModelSelection.beginIntent();
         const request = modelSelection.beginRequest();
@@ -284,6 +218,11 @@ function buildInputToolbar(
           model,
           plugin.settings,
         );
+        if (!newProvider) {
+          new Notice('Select an available model in Claudian settings.');
+          tab.ui.modelSelector.updateDisplay();
+          return;
+        }
         const result = await modelSelection.selectBlank(request, {
           providerId: newProvider,
           model,
@@ -307,7 +246,7 @@ function buildInputToolbar(
         );
         if (!didCommit || !isSelectionTargetCurrent()) return;
 
-        syncComposerDropdownForProvider(tab, plugin, shell.providerCatalogResolver);
+        syncComposerDropdownForProvider(tab, plugin, core.providerCatalogResolver);
         onUserModified();
         options.onDraftModelChanged?.(tab, tab.draftModel);
         await uiConfig.prepareModelMetadata?.(
@@ -316,19 +255,17 @@ function buildInputToolbar(
           { plugin: plugin.providerHost },
         );
         if (!isSelectionTargetCurrent()) return;
-        tab.ui.thinkingBudgetSelector.updateDisplay();
+        tab.ui.effortSelector.updateDisplay();
         tab.ui.serviceTierToggle.updateDisplay();
         tab.ui.modelSelector.updateDisplay();
-        tab.ui.modeSelector.updateDisplay();
         tab.ui.modelSelector.renderOptions();
-        tab.ui.modeSelector.renderOptions();
         applyProviderUIGating(tab, plugin);
         return;
       }
 
       const boundProvider = tab.providerId;
       const modelProvider = getProviderForModel(model, plugin.settings);
-      if (modelProvider !== boundProvider) {
+      if (!boundProvider || modelProvider !== boundProvider) {
         new Notice('Cannot switch provider on a bound session. Start a new conversation instead.');
         tab.ui.modelSelector.updateDisplay();
         return;
@@ -337,17 +274,17 @@ function buildInputToolbar(
       const request = modelSelection.beginRequest();
       const conversationId = tab.conversationId;
 
-      const uiConfig: ProviderChatUIConfig = getTabChatUIConfig(tab, plugin);
+      const uiConfig: ProviderChatUIConfig = getSessionChatUIConfig(tab, plugin);
       const normalizedModel = normalizeProviderModelSelection(
         boundProvider,
         plugin.settings,
         model,
       ) ?? model;
-      const providerSettings = getProviderSettingsSnapshotWithModel(
+      const providerSettings = getChatSettingsSnapshot(
         plugin.settings,
         boundProvider,
         normalizedModel,
-      ) as TabProviderSettings;
+      ) as SessionSettingsSnapshot;
 
       const isSelectionTargetCurrent = (): boolean => (
         options.isRuntimeLive(tab)
@@ -357,6 +294,8 @@ function buildInputToolbar(
       );
       if (!isSelectionTargetCurrent()) return;
 
+      // A bound conversation's model is its persisted selectedModel (also switched by session messages); blank-tab models change through session identity.
+      if (normalizedModel !== getSessionSelectedModel(tab, plugin)) tab.ui.promptSuggestion.discard();
       await plugin.updateConversation(conversationId, {
         selectedModel: normalizedModel,
       });
@@ -376,105 +315,46 @@ function buildInputToolbar(
         { plugin: plugin.providerHost },
       );
       if (!isSelectionTargetCurrent()) return;
-      tab.ui.thinkingBudgetSelector.updateDisplay();
+      tab.ui.effortSelector.updateDisplay();
       tab.ui.serviceTierToggle.updateDisplay();
       tab.ui.modelSelector.updateDisplay();
       tab.ui.modelSelector.renderOptions();
-
-      const currentUsage = tab.state.usage;
-      if (currentUsage) {
-        const newContextWindow = uiConfig.getContextWindowSize(
-          normalizedModel,
-          providerSettings.customContextLimits,
-          providerSettings,
-        );
-        tab.state.usage = recalculateUsageForModel(
-          currentUsage,
-          normalizedModel,
-          newContextWindow,
-        );
-      }
-    },
-    onModeChange: async (mode: string) => {
-      const tab = runtimeRef.requirePublished();
-      await updateTabProviderSettings(tab, plugin, (settings) => {
-        getTabChatUIConfig(tab, plugin).applyModeSelection?.(mode, settings);
-      });
-      tab.ui.modeSelector.updateDisplay();
-      tab.ui.modeSelector.renderOptions();
-      onUserModified();
-    },
-    onThinkingBudgetChange: async (budget: string) => {
-      const tab = runtimeRef.requirePublished();
-      await updateTabProviderSettings(tab, plugin, (settings) => {
-        const model = getTabSelectedModel(tab, plugin) ?? settings.model;
-        settings.thinkingBudget = budget;
-        getTabChatUIConfig(tab, plugin).applyReasoningSelection?.(model, budget, settings);
-      });
-      onUserModified();
     },
     onEffortLevelChange: async (effort: string) => {
+      if (applySideSetting({ reasoning: effort })) return;
       const tab = runtimeRef.requirePublished();
-      await updateTabProviderSettings(tab, plugin, (settings) => {
-        const model = getTabSelectedModel(tab, plugin) ?? settings.model;
-        settings.effortLevel = effort;
-        getTabChatUIConfig(tab, plugin).applyReasoningSelection?.(model, effort, settings);
-      });
+      await updateSessionReasoning(tab.session.runtime, plugin, effort);
       onUserModified();
     },
     onServiceTierChange: async (serviceTier: string) => {
+      if (applySideSetting({ serviceTier })) return;
       const tab = runtimeRef.requirePublished();
       await updateTabServiceTier(tab, plugin, serviceTier);
       onUserModified();
     },
     onPermissionModeChange: async (mode: string) => {
+      if (applySideSetting({ permissionMode: mode })) return;
       const tab = runtimeRef.requirePublished();
-      await updateTabProviderSettings(tab, plugin, (settings) => {
-        const uiConfig = getTabChatUIConfig(tab, plugin);
-        if (uiConfig.applyPermissionMode) {
-          uiConfig.applyPermissionMode(mode, settings);
-        } else {
-          settings.permissionMode = mode;
-        }
-      });
-      tab.ui.permissionToggle.updateDisplay();
-      shell.dom.inputWrapper.toggleClass(
-        'claudian-input-plan-mode',
-        mode === 'plan' && getTabCapabilities(tab, plugin).supportsPlanMode,
-      );
+      await updateTabPermissionMode(tab, plugin, mode);
       onUserModified();
     },
   });
   options.registerCleanup(
-    'tab input toolbar layout',
-    () => toolbarComponents.layoutController.destroy(),
+    'tab input toolbar menus',
+    () => toolbarComponents.menus.destroy(),
   );
-  const stopResponseButton = inputToolbar.createEl('button', {
-    cls: 'claudian-stop-response',
-    text: 'Stop',
-    attr: { type: 'button', 'aria-label': 'Stop response', title: 'Stop response (esc)' },
-  });
-  const updateResponseControls = (): void => {
-    const active = shell.state.isStreaming && !shell.state.isRewinding;
-    stopResponseButton.style.display = active ? '' : 'none';
-    stopResponseButton.disabled = shell.state.cancelRequested;
-    const label = shell.state.cancelRequested ? 'Stopping...' : 'Stop';
-    if (stopResponseButton.textContent !== label) stopResponseButton.textContent = label;
-  };
-  updateResponseControls();
-  return { ...toolbarComponents, stopResponseButton, updateResponseControls };
+  return toolbarComponents;
 }
 
 export function buildTabRuntimeUI(
-  shell: TabRuntimeShellBundle,
-  services: TabServices,
+  core: TabRuntimeCore,
   options: TabRuntimeConstructionContext,
   runtimeRef: PublishedTabRuntimeRef,
 ): TabUIComponents {
-  const { dom } = shell;
+  const { dom } = core;
   const { plugin } = options;
   const onUserModified = (): void => {
-    commitProvisionalTab(runtimeRef.requirePublished());
+    runtimeRef.requirePublished().session.claimUserOwnership();
   };
   options.registerCleanup(
     'tab textarea sizing',
@@ -482,71 +362,68 @@ export function buildTabRuntimeUI(
   );
   const contextTray = new ComposerContextTray(dom.contextRowEl, {
     onDidChange: () => {
-      runtimeRef.current()?.renderer.scrollToBottomIfNeeded();
+      runtimeRef.current()?.ui.promptSuggestion.refresh();
     },
   });
   options.registerCleanup('tab composer context tray', () => contextTray.destroy());
+  const infoRow = new ComposerInfoRow(dom.infoRowEl);
+  options.registerCleanup('tab composer info row', () => infoRow.destroy());
+  // The session's own conversation owner, so the chip is right before the runtime is published (draft handoff).
+  const projectChip = new ProjectChip(infoRow, {
+    projects: plugin.projects,
+    conversation: core.session.runtime.model.conversationController,
+  });
+  options.registerCleanup('tab project chip', () => projectChip.destroy());
+  projectChip.refresh();
 
-  const toolbar = buildInputToolbar(shell, services, options, runtimeRef, onUserModified);
+  const toolbar = buildInputToolbar(core, options, runtimeRef, onUserModified);
   const contextManagers = buildContextManagers(
-    toolbar.externalContextSelector,
     options,
-    shell,
+    core,
     contextTray,
+    infoRow,
     onUserModified,
+    runtimeRef,
   );
-  const catalogInfo = shell.providerCatalogResolver();
+  const catalogInfo = core.providerCatalogResolver();
   const composerDropdown = buildComposerDropdown(
-    shell,
-    getTabProviderId(shell, plugin),
+    core,
+    getSessionProviderId(core, plugin),
     contextManagers.fileContextManager,
     options,
-    runtimeRef,
-    () => getTabHiddenCommands(shell, plugin),
+    () => getHiddenCommandSet(plugin.settings),
     catalogInfo,
-  );
-  const instructionComponents = buildInstructionComponents(
-    shell,
-    options,
-    runtimeRef,
-    composerDropdown,
+    () => runtimeRef.current()?.ui.promptSuggestion.refresh(),
   );
   const navigationSidebar = new NavigationSidebar(
     dom.messagesWrapperEl,
     dom.messagesEl,
+    () => runtimeRef.current()?.renderer.getDirectoryEntries() ?? [],
   );
   options.registerCleanup('tab navigation sidebar', () => navigationSidebar.destroy());
 
   const ui: TabUIComponents = {
-    stopResponseButton: toolbar.stopResponseButton,
-    updateResponseControls: toolbar.updateResponseControls,
+    promptSuggestion: new ComposerPromptSuggestion(dom.inputEl, () => {
+      const tab = runtimeRef.current();
+      return !!tab && tab.controllers.sideChatController.destination === 'main'
+        && !contextTray.hasContent
+        && !composerDropdown.isVisible()
+        && !tab.controllers.builtInCommandController.isResumeDropdownVisible();
+    }, dom.inputContainerEl),
     contextTray,
     ...contextManagers,
     modelSelector: toolbar.modelSelector,
-    modeSelector: toolbar.modeSelector,
-    thinkingBudgetSelector: toolbar.thinkingBudgetSelector,
-    externalContextSelector: toolbar.externalContextSelector,
+    effortSelector: toolbar.effortSelector,
     permissionToggle: toolbar.permissionToggle,
+    stopButton: toolbar.stopButton,
     serviceTierToggle: toolbar.serviceTierToggle,
     composerDropdown,
-    ...instructionComponents,
     contextUsageMeter: toolbar.contextUsageMeter,
+    toolbarMenus: toolbar.menus,
     navigationSidebar,
+    projectChip,
   };
-
-  ui.externalContextSelector.setOnChange(() => {
-    ui.fileContextManager.preScanExternalContexts();
-    options.onCommandContextChanged?.(runtimeRef.requirePublished());
-    onUserModified();
-  });
-  ui.externalContextSelector.setPersistentPaths(
-    plugin.settings.persistentExternalContextPaths || [],
-  );
-  ui.externalContextSelector.setOnPersistenceChange((paths) => {
-    void plugin.mutateSettings((settings) => {
-      settings.persistentExternalContextPaths = paths;
-    });
-  });
+  options.registerCleanup('tab prompt suggestion', () => ui.promptSuggestion.destroy());
 
   const resizeObserver = new ResizeObserver(() => {
     navigationSidebar.updateVisibility();

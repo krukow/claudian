@@ -1,690 +1,669 @@
 import { randomUUID } from 'node:crypto';
 
+import { parseCompactCommand } from '@/core/commands/compactCommand';
 import {
-  type ProviderExecutionEvent,
+  type ProviderBackgroundTurnCompletedEvent,
+  type ProviderBackgroundTurnStartedEvent,
   type ProviderExecutionRequest,
   type ProviderExecutionRun,
   type ProviderExecutionSession,
-  type ProviderRequestedEventScope,
   type ProviderSessionConfig,
   type ProviderSessionEvent,
+  type ProviderSessionInvalidationReason,
   type ProviderSessionSnapshot,
   type ProviderSessionStatus,
+  RequestedRunChannel,
+  SessionSnapshotState,
+  type SteerableExecutionSession,
 } from '@/core/execution';
-import type { ProviderHost } from '@/core/providers/ProviderHost';
+import type { ProviderRuntimeHost } from '@/core/providers/ProviderRuntimeHost';
 import type { ChatMessage } from '@/core/types';
-import {
-  AcpExecutionEventNormalizer,
-  type AcpSessionNotification,
-  buildAcpUsageInfo,
-  extractAcpSessionThoughtLevelState,
-} from '@/providers/acp';
 
-import type { OpencodeCommandCatalog } from '../commands/OpencodeCommandCatalog';
+import { ProviderModelUnavailableError } from '../../../core/providers/models/ProviderModelUnavailableError';
+import { listOpencodeThinkingLevels } from '../http/OpencodeNativeModelCatalog';
+import type { OpencodeServerService } from '../http/OpencodeServerService';
 import { projectOpencodeMetadata } from '../metadata/OpencodeMetadataProjection';
-import { decodeOpencodeModelId } from '../models';
-import {
-  resolveOpencodeModeForPermissionMode,
-  resolvePermissionModeForManagedOpencodeMode,
-} from '../modes';
-import { createOpencodeToolStreamAdapter } from '../normalization/opencodeToolNormalization';
-import { buildOpencodePromptBlocks } from '../runtime/buildOpencodePrompt';
-import { getOpencodeProviderSettings } from '../settings';
+import { decodeOpencodeModelId, OPENCODE_DEFAULT_THINKING_LEVEL } from '../models';
+import { buildOpencodePrompt } from '../runtime/buildOpencodePrompt';
+import { AUX_AGENT_IDS, OPENCODE_BUILD_AGENT_ID } from '../runtime/OpencodeExecutionAgents';
+import { assertOpencodeModelAvailable } from '../runtime/OpencodeModelAvailability';
 import { getOpencodeState } from '../types';
+import { OpencodeHTTPSessionKernel } from './OpencodeHTTPSessionKernel';
 import {
-  DefaultOpencodeAcpSessionKernel,
-  type OpencodeAcpSessionKernel,
-  type OpencodeAcpSessionKernelOptions,
   type OpencodeExecutionProfile,
+  type OpencodeNativeOutput,
   type OpencodeNativeSessionInfo,
+  type OpencodeSessionKernel,
+  type OpencodeSessionKernelOptions,
   OpencodeSessionMissingError,
-} from './OpencodeAcpSessionKernel';
+} from './OpencodeSessionContract';
+import { OpencodeSessionPersistence } from './OpencodeSessionPersistence';
 
-export type OpencodeAcpSessionKernelFactory = (
-  options: OpencodeAcpSessionKernelOptions,
-) => OpencodeAcpSessionKernel;
+export type OpencodeSessionKernelFactory = (
+  options: OpencodeSessionKernelOptions,
+) => OpencodeSessionKernel;
 
 export interface OpencodeExecutionSessionOptions {
-  readonly commandCatalog?: Pick<OpencodeCommandCatalog, 'setCommandSnapshot'>;
-  readonly createKernel?: OpencodeAcpSessionKernelFactory;
+  readonly serverService: OpencodeServerService;
+  readonly createKernel?: OpencodeSessionKernelFactory;
 }
 
-class AsyncEventQueue<T> implements AsyncIterable<T>, AsyncIterator<T> {
-  private closed = false;
-  private readonly values: T[] = [];
-  private readonly waiters: Array<(result: IteratorResult<T>) => void> = [];
+interface KernelEpoch {
+  retired: boolean;
+  readonly metadata: AbortController;
+}
 
-  constructor(private readonly onEarlyReturn: () => void) {}
+function createKernelEpoch(): KernelEpoch {
+  return { retired: false, metadata: new AbortController() };
+}
 
-  [Symbol.asyncIterator](): AsyncIterator<T> {
-    return this;
-  }
-
-  next(): Promise<IteratorResult<T>> {
-    const value = this.values.shift();
-    if (value !== undefined) return Promise.resolve({ done: false, value });
-    if (this.closed) return Promise.resolve({ done: true, value: undefined });
-    return new Promise((resolve) => this.waiters.push(resolve));
-  }
-
-  return(): Promise<IteratorResult<T>> {
-    if (!this.closed) this.onEarlyReturn();
-    return Promise.resolve({ done: true, value: undefined });
-  }
-
-  push(value: T): void {
-    if (this.closed) return;
-    const waiter = this.waiters.shift();
-    if (waiter) {
-      waiter({ done: false, value });
-    } else {
-      this.values.push(value);
+/**
+ * The kernel slot. A kernel connects, then opens the native session; disposal empties the slot
+ * synchronously and keeps the in-flight teardown so the next turn waits for it.
+ */
+type OpencodeKernelSlot =
+  | { readonly phase: 'none' }
+  | { readonly phase: 'connecting'; readonly kernel: OpencodeSessionKernel }
+  | {
+      readonly phase: 'open';
+      readonly kernel: OpencodeSessionKernel;
+      /** The profile and system prompt the kernel was connected with. */
+      readonly configurationKey: string;
+      readonly native: OpencodeNativeSessionInfo;
     }
-  }
+  | { readonly phase: 'disposing'; readonly disposal: Promise<void> };
 
-  close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    for (const waiter of this.waiters.splice(0)) {
-      waiter({ done: true, value: undefined });
-    }
-  }
+const NO_KERNEL: OpencodeKernelSlot = { phase: 'none' };
+
+/** One requested run and its live-output gate. */
+interface OpencodeActiveRun {
+  readonly run: RequestedRunChannel;
+  /** Between the prompt being sent and the run ending; native output outside it is not this run's. */
+  liveOutput: boolean;
+  accepted: boolean;
+  /**
+   * Cancellation this session accepted: unlike the channel's request, a cancel arriving after native
+   * completion leaves it false so the run still completes.
+   */
+  cancellationRequested: boolean;
+  nativeCompleted: boolean;
+  /** Whether this run started or configured native work that cancellation must stop. */
+  ownsNativeWork: boolean;
 }
 
-class OpencodeExecutionRun implements ProviderExecutionRun {
-  readonly executionId = randomUUID();
-  readonly turnId = randomUUID();
-  readonly events: AsyncIterable<ProviderExecutionEvent>;
-  readonly queue: AsyncEventQueue<ProviderExecutionEvent>;
-  terminal = false;
-  accepted = false;
-  acceptingLiveOutput = false;
-  cancellationRequested = false;
-  lastSequence = 0;
-  abortCleanup: (() => void) | null = null;
-
-  constructor(
-    readonly sessionInstanceId: string,
-    private readonly cancelRun: (run: OpencodeExecutionRun) => void,
-  ) {
-    this.queue = new AsyncEventQueue(() => this.cancel());
-    this.events = this.queue;
-  }
-
-  cancel(): void {
-    if (!this.terminal) this.cancelRun(this);
-  }
-
-  scope(sequence = ++this.lastSequence): ProviderRequestedEventScope {
-    this.lastSequence = Math.max(this.lastSequence, sequence);
-    return {
-      executionId: this.executionId,
-      kind: 'requested',
-      sequence,
-      sessionInstanceId: this.sessionInstanceId,
-      turnId: this.turnId,
-    };
-  }
-
-  emit(event: ProviderExecutionEvent): void {
-    if (this.terminal) return;
-    this.lastSequence = Math.max(this.lastSequence, event.scope.sequence);
-    this.queue.push(event);
-  }
-
-  accept(nativeUserMessageId?: string): void {
-    if (this.accepted || this.terminal) return;
-    this.accepted = true;
-    this.emit({
-      accepted: true,
-      ...(nativeUserMessageId ? { nativeUserMessageId } : {}),
-      scope: this.scope(),
-      type: 'turn_started',
-    });
-  }
-
-  finish(event: ProviderExecutionEvent): void {
-    if (this.terminal) return;
-    this.terminal = true;
-    this.acceptingLiveOutput = false;
-    this.abortCleanup?.();
-    this.abortCleanup = null;
-    this.queue.push(event);
-    this.queue.close();
-  }
-}
-
-export class OpencodeExecutionSession implements ProviderExecutionSession {
+export class OpencodeExecutionSession implements ProviderExecutionSession, SteerableExecutionSession {
   readonly providerId = 'opencode' as const;
   readonly sessionInstanceId = randomUUID();
 
-  private readonly createKernel: OpencodeAcpSessionKernelFactory;
-  private readonly listeners = new Set<(event: ProviderSessionEvent) => void>();
-  private activeRun: OpencodeExecutionRun | null = null;
-  private kernel: OpencodeAcpSessionKernel | null = null;
-  private kernelGeneration = 0;
-  private kernelConfigurationKey: string | null = null;
-  private kernelDisposalPromise: Promise<void> | null = null;
-  private nativeInfo: OpencodeNativeSessionInfo | null = null;
+  private readonly persistence: OpencodeSessionPersistence;
+  private readonly createKernel: OpencodeSessionKernelFactory;
+  private activeRun: OpencodeActiveRun | null = null;
+  private kernelSlot: OpencodeKernelSlot = NO_KERNEL;
+  /**
+   * The kernel generation callbacks belong to. A retired epoch admits no new turn; its metadata
+   * work is aborted when it is retired, superseded, or replaced.
+   * Kept outside `kernelSlot` for its different lifetime: it is replaced before the kernel exists,
+   * and disposal installs a fresh one that fences the old kernel's callbacks while no kernel is set.
+   */
+  private kernelEpoch: KernelEpoch = createKernelEpoch();
+
   private nativeSessionId: string | null;
   private nativeConversationContextEstablished: boolean;
   private databasePath: string | null;
   private readonly seedProviderState: Readonly<Record<string, unknown>>;
-  private snapshot: ProviderSessionSnapshot;
+  private readonly state: SessionSnapshotState;
+  // Separate on purpose: `disposed` flips before teardown runs listeners; the promise exists only after.
   private disposePromise: Promise<void> | null = null;
   private disposed = false;
   private lifecycleGeneration = 0;
-  private sessionEventSequence = 0;
+  private readonly backgroundScopes = new Map<string, { id: string; sequence: number; originatingTurnId?: string }>();
+  private backgroundTurn: { id: string; sequence: number } | null = null;
 
   constructor(
-    private readonly plugin: ProviderHost,
+    private readonly host: ProviderRuntimeHost,
     private readonly config: ProviderSessionConfig,
-    private readonly options: OpencodeExecutionSessionOptions = {},
+    private readonly options: OpencodeExecutionSessionOptions,
   ) {
+    this.persistence = new OpencodeSessionPersistence(config);
     this.createKernel = options.createKernel
-      ?? ((kernelOptions) => new DefaultOpencodeAcpSessionKernel(kernelOptions));
-    this.nativeSessionId = config.resumeSeed?.providerSessionId ?? null;
+      ?? ((kernelOptions) => new OpencodeHTTPSessionKernel(kernelOptions, options.serverService, this.persistence));
     const providerState = getOpencodeState(config.resumeSeed?.providerState);
+    this.nativeSessionId = config.resumeSeed?.providerSessionId ?? providerState.sessionId ?? null;
     this.seedProviderState = Object.freeze({ ...providerState });
     this.databasePath = providerState.databasePath ?? null;
     this.nativeConversationContextEstablished = typeof providerState
       .nativeConversationContextEstablished === 'boolean'
       ? providerState.nativeConversationContextEstablished
       : this.nativeSessionId !== null;
-    this.snapshot = this.createSnapshot('idle');
+    this.state = new SessionSnapshotState({
+      providerId: this.providerId,
+      providerState: this.seedProviderState,
+      readProviderSessionId: () => this.nativeSessionId,
+      projectProviderState: state => ({
+        ...state,
+        ...(this.databasePath ? { databasePath: this.databasePath } : {}),
+        ...(
+          this.nativeSessionId
+          || typeof state.nativeConversationContextEstablished === 'boolean'
+            ? {
+                nativeConversationContextEstablished:
+                  this.nativeConversationContextEstablished,
+              }
+            : {}
+        ),
+      }),
+      sessionInstanceId: this.sessionInstanceId,
+    });
   }
 
   execute(request: ProviderExecutionRequest): ProviderExecutionRun {
     if (this.disposed) throw new Error('OpenCode execution session is disposed');
-    if (this.activeRun) {
+    if (this.activeRun || this.backgroundTurn) {
       throw new Error('OpenCode execution session already has an active run');
     }
-    const run = new OpencodeExecutionRun(
-      this.sessionInstanceId,
-      (active) => this.cancelRun(active),
-    );
-    this.activeRun = run;
-    const onAbort = () => run.cancel();
-    request.signal.addEventListener('abort', onAbort, { once: true });
-    run.abortCleanup = () => request.signal.removeEventListener('abort', onAbort);
-    if (request.signal.aborted) run.cancel();
-    if (!run.terminal) {
-      void this.startRun(run, request);
+    const run = new RequestedRunChannel({
+      onCancel: () => this.#cancelRun(active),
+      sessionInstanceId: this.sessionInstanceId,
+    });
+    const active: OpencodeActiveRun = {
+      cancellationRequested: false,
+      nativeCompleted: false,
+      ownsNativeWork: false,
+      run,
+      liveOutput: false,
+      accepted: false,
+    };
+    this.activeRun = active;
+    run.attachAbortSignal(request.signal);
+    if (!active.cancellationRequested) {
+      void this.#startRun(active, request);
     }
     return run;
   }
 
   cancel(): void {
-    this.activeRun?.cancel();
+    if (this.activeRun && !this.activeRun.run.isTerminal) {
+      this.activeRun.run.cancel();
+      return;
+    }
+    if (this.disposed || (!this.backgroundTurn && this.backgroundScopes.size === 0)) return;
+    this.lifecycleGeneration += 1;
+    this.#interruptKernel();
+    if (this.backgroundTurn) {
+      // The native interrupt records the turn's `idle` outcome as interrupted, which history replays.
+      this.#emitBackground({ type: 'background_turn_completed', reason: 'interrupted', providerSessionId: this.nativeSessionId ?? undefined });
+      this.backgroundTurn = null;
+    }
+    this.#invalidate('cancelled', true, new Error('Cancelled'));
+    this.#emitSessionSnapshot();
+    void this.#disposeKernel();
+  }
+
+  /** Accepts only while the requested run can still deliver input to its native inbox. */
+  async steer(request: ProviderExecutionRequest): Promise<boolean> {
+    try {
+      assertOpencodeModelAvailable(this.host, request.configuration.model);
+    } catch (error) {
+      if (error instanceof ProviderModelUnavailableError) return false;
+      throw error;
+    }
+    const active = this.activeRun;
+    const slot = this.kernelSlot;
+    if (
+      !active
+      || active.run.isTerminal
+      || active.cancellationRequested
+      || !isAcceptingLiveOutput(active)
+      || slot.phase !== 'open'
+      || request.signal.aborted
+    ) return false;
+    return slot.kernel.steer(slot.native.sessionId, buildPrompt(request, false));
   }
 
   getSnapshot(): ProviderSessionSnapshot {
-    return this.snapshot;
+    return this.state.getSnapshot();
   }
 
   getStatus(): ProviderSessionStatus {
-    return this.snapshot.status;
+    return this.state.status;
   }
 
   onEvent(listener: (event: ProviderSessionEvent) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    return this.state.onEvent(listener);
   }
 
   dispose(): Promise<void> {
     if (this.disposePromise) return this.disposePromise;
     this.disposed = true;
     this.lifecycleGeneration += 1;
-    const run = this.activeRun;
-    if (run && !run.terminal) {
-      run.cancellationRequested = true;
-      run.acceptingLiveOutput = false;
-      run.finish({
-        reason: 'session-disposed',
-        scope: run.scope(),
-        type: 'cancelled',
-      });
+    const active = this.activeRun;
+    if (active && !active.run.isTerminal) {
+      active.cancellationRequested = true;
+      active.liveOutput = false;
+      active.run.finish(active.nativeCompleted
+        ? { reason: 'completed', type: 'turn_completed' }
+        : { reason: 'session-disposed', type: 'cancelled' });
     }
     this.activeRun = null;
-    this.listeners.clear();
-    this.snapshot = this.createSnapshot('disposed');
-    this.disposePromise = this.disposeKernel();
+    this.backgroundTurn = null;
+    this.state.clearListeners();
+    this.state.setStatus('disposed');
+    this.disposePromise = this.#disposeKernel().finally(() => this.persistence.dispose());
     return this.disposePromise;
   }
 
-  private async startRun(
-    run: OpencodeExecutionRun,
+  async #startRun(
+    active: OpencodeActiveRun,
     request: ProviderExecutionRequest,
   ): Promise<void> {
+    const { run } = active;
     const generation = ++this.lifecycleGeneration;
     let phase: 'connect' | 'open' | 'run' = 'connect';
     let resumeAttempt: string | null = null;
     try {
-      const pendingDisposal = this.kernelDisposalPromise;
-      if (pendingDisposal) {
-        await pendingDisposal;
-        if (!this.isRunCurrent(run, generation)) return;
+      await this.options.serverService.waitUntilAvailable(request.signal);
+      if (!this.#isRunCurrent(active, generation)) return;
+      assertOpencodeModelAvailable(this.host, request.configuration.model);
+      if (this.kernelSlot.phase === 'disposing') {
+        await this.kernelSlot.disposal;
+        if (!this.#isRunCurrent(active, generation)) return;
       }
-      const kernelConfigurationKey = buildKernelConfigurationKey(request);
-      let kernel = this.kernel;
-      let native = this.nativeInfo;
+      const profile = resolveProfile(request);
+      // Instructions are fixed per kernel: a changed prompt reopens the native session on a new one at this turn.
+      const systemPrompt = request.configuration.systemInstructions.instructions;
+      const kernelConfigurationKey = JSON.stringify([profile, systemPrompt]);
+      const current = this.kernelSlot.phase === 'open' ? this.kernelSlot : null;
+      let kernel = current?.kernel ?? null;
+      let native = current?.native ?? null;
       if (
-        kernel
-        && native
-        && this.kernelConfigurationKey !== kernelConfigurationKey
+        current
+        && (this.kernelEpoch.retired || current.configurationKey !== kernelConfigurationKey)
       ) {
-        await this.disposeKernel();
-        if (!this.isRunCurrent(run, generation)) return;
+        // A new turn cannot reuse a retired generation or interrupt its descendants.
+        if (this.kernelEpoch.retired) {
+          await current.kernel.whenIdle();
+          if (!this.#isRunCurrent(active, generation)) return;
+        }
+        await this.#disposeKernel();
+        if (!this.#isRunCurrent(active, generation)) return;
         kernel = null;
         native = null;
       }
       if (!kernel || !native) {
-        const kernelGeneration = ++this.kernelGeneration;
+        active.ownsNativeWork = true;
+        const epoch = this.kernelEpoch = createKernelEpoch();
+        const isCurrentKernel = (): boolean => epoch === this.kernelEpoch && !this.disposed;
         kernel = this.createKernel({
-          config: this.config,
-          databasePath: this.resolveDatabasePath(),
-          getActiveTurnId: () => this.activeRun?.turnId ?? null,
-          onClosed: (error) => {
-            this.handleKernelClosed(kernelGeneration, error);
+          onNativeWorkChanged: () => {
+            if (isCurrentKernel()) this.#releaseRetiredKernel();
           },
-          onNotification: (notification) => {
-            const active = this.activeRun;
-            if (
-              active
-              && kernelGeneration === this.kernelGeneration
-            ) {
-              void this.handleNotification(
-                this.lifecycleGeneration,
-                active,
-                notification,
-              );
+          onSuperseded: () => {
+            if (isCurrentKernel()) epoch.metadata.abort();
+          },
+          onRetired: () => {
+            if (!isCurrentKernel()) return;
+            epoch.retired = true;
+            epoch.metadata.abort();
+            this.#releaseRetiredKernel();
+          },
+          config: this.config,
+          databasePath: this.databasePath ?? undefined,
+          forkSource: getOpencodeState(this.seedProviderState).forkSource,
+          getActiveTurnId: () => this.activeRun?.run.turnId ?? this.backgroundTurn?.id ?? null,
+          openNativeInteraction: () => {
+            if (!isCurrentKernel()) return;
+            const key = randomUUID();
+            const turn = this.#openBackgroundScope(key);
+            return { turnId: turn.id, close: () => this.#closeBackgroundScope(key, 'completed') };
+          },
+          onNativeTaskStarted: (sessionId, originatingTurnId) => {
+            if (!isCurrentKernel()) return;
+            return this.#openBackgroundScope(sessionId, originatingTurnId).id;
+          },
+          onNativeTaskCompleted: (event, childEnded) => {
+            if (!isCurrentKernel()) return;
+            this.state.emit(event);
+            if (childEnded) this.#closeBackgroundScope(event.subagentId, event.status === 'completed' ? 'completed' : 'provider-ended');
+          },
+          onNativeSubagentProgress: (progress) => {
+            if (!isCurrentKernel()) return;
+            this.state.emit({ type: 'subagent_progress', progress });
+          },
+          onNativeTurn: (status, error, requested) => {
+            if (!isCurrentKernel()) return;
+            if (status === 'started' && !requested) {
+              this.state.setStatus('executing');
+              this.#emitSessionSnapshot();
+              this.backgroundTurn = { id: randomUUID(), sequence: 0 };
+              this.#emitBackground({ type: 'background_turn_started', providerSessionId: this.nativeSessionId ?? undefined });
+            } else if (status === 'completed' && !requested && this.backgroundTurn) {
+              if (error) this.#emitBackground({ type: 'notice', level: 'warning', message: error });
+              this.#emitBackground({ type: 'background_turn_completed', reason: 'completed', providerSessionId: this.nativeSessionId ?? undefined });
+              this.backgroundTurn = null;
+              this.state.settleActivity(this.backgroundScopes.size > 0);
+              this.#emitSessionSnapshot();
+              this.#releaseRetiredKernel();
             }
           },
-          plugin: this.plugin,
+          onNativeOutput: (event, childSessionId) => {
+            if (!isCurrentKernel()) return;
+            const current = this.activeRun;
+            const child = childSessionId ? this.backgroundScopes.get(childSessionId) : undefined;
+            if (child && (current?.run.turnId !== child.originatingTurnId || !current || !isAcceptingLiveOutput(current))) {
+              this.#emitBackground(event, child);
+            } else if (this.backgroundTurn) {
+              this.#emitBackground(event);
+            } else if (current && isAcceptingLiveOutput(current)) {
+              this.#acceptRun(current);
+              current.run.emit(event);
+            }
+          },
+          onClosed: (error) => {
+            this.#handleKernelClosed(epoch, error);
+          },
+          host: this.host,
           sessionInstanceId: this.sessionInstanceId,
         });
-        this.kernel = kernel;
-        await kernel.connect({
-          profile: resolveProfile(request),
-          systemInstructions: request.configuration.systemInstructions,
-        });
-        if (this.kernel === kernel) {
-          this.kernelConfigurationKey = kernelConfigurationKey;
-        }
-        if (!this.isRunCurrent(run, generation)) return;
-        phase = 'open';
+        this.kernelSlot = { phase: 'connecting', kernel };
         resumeAttempt = this.nativeSessionId;
+        await kernel.connect({
+          profile,
+          systemPrompt,
+          ...(resumeAttempt ? { resumeSessionId: resumeAttempt } : {}),
+        });
+        if (!this.#isRunCurrent(active, generation)) return;
+        phase = 'open';
         native = await kernel.openSession(resumeAttempt ?? undefined);
-        this.captureNativeSessionOwnership(native, run);
-        if (!this.isRunCurrent(run, generation)) return;
+        this.#captureNativeSessionOwnership(native, active);
+        if (!this.#isRunCurrent(active, generation)) return;
         phase = 'run';
-        this.nativeInfo = native;
-        await projectOpencodeMetadata(this.plugin, native);
+        if (this.kernelSlot.phase === 'connecting' && this.kernelSlot.kernel === kernel) {
+          this.kernelSlot = { phase: 'open', kernel, configurationKey: kernelConfigurationKey, native };
+        }
+        await projectOpencodeMetadata(this.host, { models: native.models }, this.kernelEpoch.metadata.signal);
       } else {
-        this.snapshot = this.createSnapshot('executing');
+        // Configuring a reused kernel is native work: cancellation must stop it.
+        active.ownsNativeWork = true;
+        this.state.setStatus('executing');
         phase = 'run';
       }
-      await this.applyConfiguration(kernel, native, request);
-      if (!this.isRunCurrent(run, generation)) return;
+      assertOpencodeModelAvailable(this.host, request.configuration.model);
+      await this.#applyConfiguration(kernel, native, request);
+      if (!this.#isRunCurrent(active, generation)) return;
 
-      this.getRunNormalizer(run).reset();
-      run.acceptingLiveOutput = true;
-      const response = await kernel.prompt({
-        prompt: buildPromptBlocks(
-          request,
-          !this.nativeConversationContextEstablished,
-        ),
-        sessionId: native.sessionId,
+      assertOpencodeModelAvailable(this.host, request.configuration.model);
+      const text = getInputText(request);
+      const compact = parseCompactCommand(text);
+      if (compact && !this.nativeConversationContextEstablished && request.conversationHistory?.length) {
+        throw new Error('Send a normal message to restore the native conversation before using /compact.');
+      }
+      active.liveOutput = true;
+      const prompt = compact
+        ? { text: text.trim(), files: [], userText: null }
+        : buildPrompt(request, !this.nativeConversationContextEstablished);
+      const startedAt = Date.now();
+      const response = await kernel.prompt(native.sessionId, prompt, {
+        toolPolicy: request.toolPolicy, signal: request.signal, autoApprove: request.configuration.permissionMode === 'yolo',
       });
-      this.markNativeConversationContextEstablished(run);
-      if (!this.isRunCurrent(run, generation)) return;
-      run.accept(response.userMessageId ?? undefined);
-      this.snapshot = this.createSnapshot('idle');
-      run.emit({
-        scope: run.scope(),
-        snapshot: this.snapshot,
-        type: 'session_state_changed',
-      });
-      run.finish({
-        reason: 'completed',
-        scope: run.scope(),
-        type: 'turn_completed',
-      });
+      this.#markNativeConversationContextEstablished(active);
+      if (!this.#isRunCurrent(active, generation)) return;
+      active.nativeCompleted = response.stopReason !== 'cancelled';
+      this.#acceptRun(active, response.userMessageId);
+      // Native completion is already authoritative: cancellation cannot rewrite the turn
+      // while optional statistics load, and a failed read never fails it.
+      const turnStats = active.nativeCompleted
+        ? await kernel.readTurnStats(native.sessionId, { userMessageId: response.userMessageId, startedAt }).catch(() => undefined)
+        : undefined;
+      if (!this.#isRunCurrent(active, generation)) return;
+      this.state.settleActivity(Boolean(this.backgroundTurn) || this.backgroundScopes.size > 0);
+      this.#emitRunSnapshot(active);
+      run.finish(response.stopReason === 'cancelled'
+        ? { reason: 'provider-cancelled', type: 'cancelled' }
+        : { reason: 'completed', type: 'turn_completed', ...(turnStats ? { turnStats } : {}) });
       this.activeRun = null;
+      this.#releaseRetiredKernel();
     } catch (error) {
-      if (!this.isRunCurrent(run, generation)) return;
-      const missing = phase === 'open'
+      if (!this.#isRunCurrent(active, generation)) return;
+      // Connection refuses a resume whose database is inaccessible; opening reports a missing session.
+      const missing = phase !== 'run'
         && resumeAttempt !== null
         && error instanceof OpencodeSessionMissingError
         && error.sessionId === resumeAttempt;
-      this.snapshot = this.createInvalidatedSnapshot(
+      this.#invalidate(
         missing ? 'provider-session-missing' : 'provider-error',
         true,
         error,
       );
-      this.emitRunSnapshot(run);
+      this.#emitRunSnapshot(active);
       run.finish({
-        category: missing ? 'provider-session-missing' : 'provider',
+        category: error instanceof ProviderModelUnavailableError ? 'configuration' : missing ? 'provider-session-missing' : 'provider',
         message: formatError(error),
-        ...(missing && resumeAttempt
-          ? { missingProviderSessionId: resumeAttempt }
-          : {}),
         recoverable: true,
-        scope: run.scope(),
         type: 'execution_error',
       });
       this.activeRun = null;
-      await this.disposeKernel();
+      await this.#disposeKernel();
     }
   }
 
-  private async handleNotification(
-    generation: number,
-    run: OpencodeExecutionRun,
-    notification: AcpSessionNotification,
-  ): Promise<void> {
-    if (
-      !this.isRunCurrent(run, generation)
-      || notification.sessionId !== this.nativeSessionId
-    ) {
-      return;
-    }
-    const acceptingLiveOutput = run.acceptingLiveOutput;
-    const normalizer = this.getRunNormalizer(run);
-    let result;
-    try {
-      result = normalizer.normalize(notification.update);
-    } catch {
-      return;
-    }
-    if (result.metadata?.type === 'commands') {
-      const commands = result.metadata.commands.map((command) => ({
-        ...command,
-      }));
-      this.options.commandCatalog?.setCommandSnapshot(commands);
-    }
-    if (
-      result.metadata?.type === 'config_options'
-      || result.metadata?.type === 'current_mode'
-    ) {
-      if (
-        result.metadata.type === 'config_options'
-        && this.nativeInfo
-      ) {
-        this.nativeInfo = {
-          ...this.nativeInfo,
-          configOptions: result.metadata.configOptions,
-        };
-      }
-      await projectOpencodeMetadata(this.plugin, {
-        ...(result.metadata.type === 'config_options'
-          ? { configOptions: result.metadata.configOptions }
-          : {}),
-      });
-    }
-    if (result.metadata?.type === 'current_mode') {
-      const mode = resolvePermissionModeForManagedOpencodeMode(
-        result.metadata.currentModeId,
-      );
-      if (mode) this.emitSessionMode(mode);
-    }
-    if (
-      acceptingLiveOutput
-      && result.events.length > 0
-      && this.isRunCurrent(run, generation)
-    ) {
-      this.markNativeConversationContextEstablished(run);
-      run.accept();
-      for (const event of result.events) {
-        run.emit({
-          ...event,
-          scope: run.scope(),
-        });
-      }
+  #openBackgroundScope(key: string, originatingTurnId?: string): { id: string; sequence: number } {
+    const turn = { id: randomUUID(), sequence: 0, originatingTurnId };
+    this.backgroundScopes.set(key, turn);
+    this.state.setStatus('executing');
+    this.#emitSessionSnapshot();
+    this.#emitBackground({ type: 'background_turn_started', providerSessionId: this.nativeSessionId ?? undefined }, turn);
+    return turn;
+  }
+
+  #closeBackgroundScope(key: string, reason: 'completed' | 'provider-ended'): void {
+    const turn = this.backgroundScopes.get(key);
+    if (!turn) return;
+    this.#emitBackground({ type: 'background_turn_completed', reason }, turn);
+    this.backgroundScopes.delete(key);
+    if (!this.activeRun && !this.backgroundTurn && this.backgroundScopes.size === 0) {
+      this.state.setStatus('idle');
+      this.#emitSessionSnapshot();
+      this.#releaseRetiredKernel();
     }
   }
 
-  private readonly runNormalizers = new WeakMap<
-    OpencodeExecutionRun,
-    AcpExecutionEventNormalizer
-  >();
-
-  private getRunNormalizer(
-    run: OpencodeExecutionRun,
-  ): AcpExecutionEventNormalizer {
-    let normalizer = this.runNormalizers.get(run);
-    if (!normalizer) {
-      normalizer = new AcpExecutionEventNormalizer({
-        mapUsage: (usage) => buildAcpUsageInfo({
-          contextWindow: usage,
-          model: this.resolveSelectedRawModelId(undefined) ?? undefined,
-          promptUsage: null,
-        }),
-        scope: {
-          executionId: run.executionId,
-          kind: 'requested',
-          sessionInstanceId: this.sessionInstanceId,
-          turnId: run.turnId,
-        },
-        toolStreamAdapter: createOpencodeToolStreamAdapter(),
-      });
-      this.runNormalizers.set(run, normalizer);
+  #releaseRetiredKernel(): void {
+    if (this.kernelEpoch.retired && !this.activeRun && !this.backgroundTurn && this.backgroundScopes.size === 0 && !this.#currentKernel()?.hasNativeWork) {
+      void this.#disposeKernel();
     }
-    return normalizer;
   }
 
-  private async applyConfiguration(
-    kernel: OpencodeAcpSessionKernel,
+  #emitBackground(event: Omit<ProviderBackgroundTurnStartedEvent, 'scope'>
+    | Omit<ProviderBackgroundTurnCompletedEvent, 'scope'>
+    | OpencodeNativeOutput, turn = this.backgroundTurn): void {
+    if (!turn) return;
+    const scoped: ProviderSessionEvent = { ...event, scope: {
+      kind: 'background', sessionInstanceId: this.sessionInstanceId,
+      turnId: turn.id, sequence: ++turn.sequence,
+    } };
+    this.state.notify(scoped);
+  }
+
+  async #applyConfiguration(
+    kernel: OpencodeSessionKernel,
     native: OpencodeNativeSessionInfo,
     request: ProviderExecutionRequest,
   ): Promise<void> {
-    const selectedModel = this.resolveSelectedRawModelId(
+    const selectedModel = this.#resolveSelectedRawModelId(
       request.configuration.model,
     );
-    let configOptions = native.configOptions ?? [];
+    // `default` selects no native variant, which every selected model accepts.
+    const reasoning = request.configuration.reasoning;
+    const variant = reasoning && reasoning !== OPENCODE_DEFAULT_THINKING_LEVEL ? reasoning : undefined;
+    const model = selectedModel ? native.models.find(({ rawId }) => rawId === selectedModel) : undefined;
     if (selectedModel) {
-      const response = await kernel.setConfigOption({
-        configId: 'model',
-        sessionId: native.sessionId,
-        type: 'select',
-        value: selectedModel,
-      });
-      configOptions = response.configOptions ?? configOptions;
-      if (response.configOptions && this.nativeInfo === native) {
-        this.nativeInfo = {
-          ...native,
-          configOptions: response.configOptions,
-        };
-      }
-      await projectOpencodeMetadata(this.plugin, {
-        configOptions,
+      await projectOpencodeMetadata(this.host, {
         selectedRawModelId: selectedModel,
-      });
+        thinkingLevels: listOpencodeThinkingLevels(model),
+      }, this.kernelEpoch.metadata.signal);
     }
-
-    const thoughtState = extractAcpSessionThoughtLevelState({ configOptions });
-    if (
-      request.configuration.reasoning
-      && thoughtState.configId
-      && thoughtState.availableLevels.some(
-        ({ id }) => id === request.configuration.reasoning,
-      )
-    ) {
-      await kernel.setConfigOption({
-        configId: thoughtState.configId,
-        sessionId: native.sessionId,
-        type: 'select',
-        value: request.configuration.reasoning,
-      });
+    if (reasoning && (!selectedModel || (variant && !model?.variants.includes(variant)))) {
+      throw new Error(`OpenCode model "${selectedModel}" does not support thinking level "${reasoning}".`);
     }
+    if (selectedModel) await kernel.setModel(native.sessionId, selectedModel, variant);
 
     const profile = resolveProfile(request);
-    const mode = profile === 'passive'
-      ? 'claudian-execution-passive'
-      : profile === 'readonly'
-        ? 'claudian-execution-readonly'
-        : request.configuration.mode
-          ?? resolveOpencodeModeForPermissionMode(
-            request.configuration.permissionMode,
-            getOpencodeProviderSettings(this.plugin.settings).availableModes,
-          );
-    if (mode) {
-      await kernel.setConfigOption({
-        configId: 'mode',
-        sessionId: native.sessionId,
-        type: 'select',
-        value: mode,
-      });
-    }
+    // Resumed sessions may still name an agent clone from an earlier lease.
+    await kernel.setAgent(
+      native.sessionId,
+      profile === 'managed' ? OPENCODE_BUILD_AGENT_ID : AUX_AGENT_IDS[profile],
+    );
   }
 
-  private resolveSelectedRawModelId(explicit?: string): string | null {
-    const selection = explicit
-      ?? (typeof this.plugin.settings.model === 'string'
-        ? this.plugin.settings.model
-        : '');
+  #resolveSelectedRawModelId(explicit?: string): string | null {
+    const selection = explicit ?? this.host.selection.model ?? '';
     return decodeOpencodeModelId(selection) ?? (selection || null);
   }
 
-  private cancelRun(run: OpencodeExecutionRun): void {
-    if (!this.isRunCurrent(run, this.lifecycleGeneration)) return;
-    run.cancellationRequested = true;
-    run.acceptingLiveOutput = false;
-    const generation = ++this.lifecycleGeneration;
+  #interruptKernel(): void {
     if (this.nativeSessionId) {
       try {
-        this.kernel?.cancel(this.nativeSessionId);
+        this.#currentKernel()?.cancel(this.nativeSessionId);
       } catch {
         // Disposal below remains authoritative when native cancellation fails.
       }
     }
-    this.snapshot = this.createInvalidatedSnapshot(
-      'cancelled',
-      true,
-      new Error('Cancelled'),
-    );
-    this.emitRunSnapshot(run);
-    void this.disposeKernel().finally(() => {
+  }
+
+  #cancelRun(active: OpencodeActiveRun): void {
+    if (!this.#isRunCurrent(active, this.lifecycleGeneration) || active.nativeCompleted) return;
+    active.cancellationRequested = true;
+    active.liveOutput = false;
+    const generation = ++this.lifecycleGeneration;
+    if (!active.ownsNativeWork) {
+      // The kernel may still serve an earlier turn's descendants; only stop waiting.
+      this.state.settleActivity(Boolean(this.backgroundTurn) || this.backgroundScopes.size > 0);
+      this.#emitRunSnapshot(active);
+      active.run.finish({ reason: 'cancelled', type: 'cancelled' });
+      this.activeRun = null;
+      this.#releaseRetiredKernel();
+      return;
+    }
+    this.#interruptKernel();
+    this.#invalidate('cancelled', true, new Error('Cancelled'));
+    this.#emitRunSnapshot(active);
+    void this.#disposeKernel().finally(() => {
       if (this.disposed || generation !== this.lifecycleGeneration) return;
-      run.finish({
+      active.run.finish({
         reason: 'cancelled',
-        scope: run.scope(),
         type: 'cancelled',
       });
       this.activeRun = null;
     });
   }
 
-  private handleKernelClosed(
-    kernelGeneration: number,
+  #handleKernelClosed(
+    epoch: KernelEpoch,
     error: Error,
   ): void {
-    if (kernelGeneration !== this.kernelGeneration) return;
-    const run = this.activeRun;
-    if (!run || run.terminal || this.disposed) {
+    if (epoch !== this.kernelEpoch) return;
+    const active = this.activeRun;
+    if (!active || active.run.isTerminal || this.disposed) {
       if (!this.disposed) {
-        this.snapshot = this.createInvalidatedSnapshot(
-          'process-exited',
-          true,
-          error,
-        );
-        this.emitSessionSnapshot();
-        this.emitSessionError(error);
+        this.#invalidate('process-exited', true, error);
+        this.#emitSessionSnapshot();
+        this.#emitSessionError(error);
       }
-      this.nativeInfo = null;
-      void this.disposeKernel();
+      void this.#disposeKernel();
       return;
     }
     this.lifecycleGeneration += 1;
-    this.snapshot = this.createInvalidatedSnapshot(
-      'process-exited',
-      true,
-      error,
-    );
-    this.emitRunSnapshot(run);
-    run.finish({
-      category: 'process-exited',
-      message: formatError(error),
-      recoverable: true,
-      scope: run.scope(),
-      type: 'execution_error',
-    });
+    this.#invalidate('process-exited', true, error);
+    this.#emitRunSnapshot(active);
+    // Native success stands; only the optional statistics read dies with the runtime.
+    active.run.finish(active.nativeCompleted
+      ? { reason: 'completed', type: 'turn_completed' }
+      : {
+          category: 'process-exited',
+          message: formatError(error),
+          recoverable: true,
+          type: 'execution_error',
+        });
     this.activeRun = null;
-    this.nativeInfo = null;
-    void this.disposeKernel();
+    void this.#disposeKernel();
   }
 
-  private captureNativeSessionOwnership(
+  #captureNativeSessionOwnership(
     native: OpencodeNativeSessionInfo,
-    run: OpencodeExecutionRun,
+    active: OpencodeActiveRun,
   ): void {
     if (this.disposed) return;
     this.nativeSessionId = native.sessionId;
     this.databasePath = native.databasePath;
-    this.publishNativeOwnershipSnapshot(run);
+    this.#publishNativeOwnershipSnapshot(active);
   }
 
-  private markNativeConversationContextEstablished(
-    run: OpencodeExecutionRun,
+  /** Emits `turn_started` once, after the native turn first proves it accepted this run. */
+  #acceptRun(active: OpencodeActiveRun, nativeUserMessageId?: string | null): void {
+    if (active.accepted || active.run.isTerminal) return;
+    active.accepted = true;
+    this.#markNativeConversationContextEstablished(active);
+    active.run.emit({
+      accepted: true,
+      ...(nativeUserMessageId ? { nativeUserMessageId } : {}),
+      type: 'turn_started',
+    });
+  }
+
+  #markNativeConversationContextEstablished(
+    active: OpencodeActiveRun,
   ): void {
     if (this.disposed || this.nativeConversationContextEstablished) return;
     this.nativeConversationContextEstablished = true;
-    this.publishNativeOwnershipSnapshot(run);
+    this.#publishNativeOwnershipSnapshot(active);
   }
 
-  private publishNativeOwnershipSnapshot(run: OpencodeExecutionRun): void {
-    const currentSnapshot = this.snapshot;
+  #publishNativeOwnershipSnapshot(active: OpencodeActiveRun): void {
+    const status = this.state.status;
     const isCurrentExecution = (
-      this.activeRun === run
-      && !run.terminal
-      && !run.cancellationRequested
+      this.activeRun === active
+      && !active.run.isTerminal
+      && !active.cancellationRequested
       && !this.disposed
-      && currentSnapshot.status !== 'invalidated'
-      && currentSnapshot.status !== 'disposed'
-    );
-    this.snapshot = this.refreshSnapshot(
-      isCurrentExecution ? 'executing' : currentSnapshot.status,
-      currentSnapshot.invalidation,
+      && status !== 'invalidated'
+      && status !== 'disposed'
     );
     if (isCurrentExecution) {
-      this.emitRunSnapshot(run);
+      this.state.setStatus('executing');
+      this.#emitRunSnapshot(active);
     } else {
-      this.emitSessionSnapshot();
+      this.state.bumpRevision();
+      this.#emitSessionSnapshot();
     }
   }
 
-  private resolveDatabasePath(): string | undefined {
-    if (
-      this.config.nativePersistence === 'disabled-if-supported'
-      || (
-        this.config.nativePersistence === 'provider-default'
-        && this.config.lifecycle === 'ephemeral'
-      )
-    ) {
-      return ':memory:';
-    }
-    return this.databasePath ?? undefined;
-  }
-
-  private isRunCurrent(
-    run: OpencodeExecutionRun,
+  #isRunCurrent(
+    active: OpencodeActiveRun,
     generation: number,
   ): boolean {
     return (
       !this.disposed
-      && this.activeRun === run
-      && !run.terminal
+      && this.activeRun === active
+      && !active.run.isTerminal
       && generation === this.lifecycleGeneration
     );
   }
 
-  private async disposeKernel(): Promise<void> {
-    if (this.kernelDisposalPromise) return this.kernelDisposalPromise;
-    const kernel = this.kernel;
-    this.kernel = null;
-    this.nativeInfo = null;
-    this.kernelConfigurationKey = null;
-    this.kernelGeneration += 1;
+  async #disposeKernel(): Promise<void> {
+    if (this.kernelSlot.phase === 'disposing') return this.kernelSlot.disposal;
+    for (const turn of this.backgroundScopes.values()) {
+      this.#emitBackground({ type: 'background_turn_completed', reason: 'provider-ended' }, turn);
+    }
+    this.backgroundScopes.clear();
+    if (this.backgroundTurn) {
+      this.#emitBackground({ type: 'background_turn_completed', reason: 'provider-ended' });
+      this.backgroundTurn = null;
+    }
+    const kernel = this.#currentKernel();
+    const releaseCleanup = this.kernelEpoch.retired && !this.disposed;
+    this.kernelEpoch.metadata.abort();
+    this.kernelEpoch = createKernelEpoch();
+    this.kernelSlot = NO_KERNEL;
     if (!kernel) return;
 
     const pending = (async () => {
@@ -692,180 +671,95 @@ export class OpencodeExecutionSession implements ProviderExecutionSession {
         await kernel.dispose();
       } catch {
         // Kernel disposal already owns best-effort cleanup for every resource.
+      } finally {
+        if (releaseCleanup) await this.persistence.releaseClient();
       }
     })();
-    this.kernelDisposalPromise = pending;
+    this.kernelSlot = { phase: 'disposing', disposal: pending };
     void pending.then(() => {
-      if (this.kernelDisposalPromise === pending) {
-        this.kernelDisposalPromise = null;
+      if (this.kernelSlot.phase === 'disposing' && this.kernelSlot.disposal === pending) {
+        this.kernelSlot = NO_KERNEL;
       }
     });
     await pending;
   }
 
-  private emitSessionMode(mode: string): void {
-    const event: ProviderSessionEvent = {
-      mode,
-      scope: {
-        kind: 'session',
-        sequence: ++this.sessionEventSequence,
-        sessionInstanceId: this.sessionInstanceId,
-      },
-      snapshot: this.snapshot,
-      type: 'mode_changed',
-    };
-    this.emitSessionEvent(event);
+  #currentKernel(): OpencodeSessionKernel | null {
+    const slot = this.kernelSlot;
+    return slot.phase === 'connecting' || slot.phase === 'open' ? slot.kernel : null;
   }
 
-  private emitRunSnapshot(run: OpencodeExecutionRun): void {
-    run.emit({
-      scope: run.scope(),
-      snapshot: this.snapshot,
+  #emitRunSnapshot(active: OpencodeActiveRun): void {
+    active.run.emit({
+      snapshot: this.state.getSnapshot(),
       type: 'session_state_changed',
     });
   }
 
-  private emitSessionSnapshot(): void {
-    this.emitSessionEvent({
-      scope: {
-        kind: 'session',
-        sequence: ++this.sessionEventSequence,
-        sessionInstanceId: this.sessionInstanceId,
-      },
-      snapshot: this.snapshot,
+  #emitSessionSnapshot(): void {
+    this.state.emit({
+      snapshot: this.state.getSnapshot(),
       type: 'session_state_changed',
     });
   }
 
-  private emitSessionError(error: Error): void {
-    const event: ProviderSessionEvent = {
+  #emitSessionError(error: Error): void {
+    this.state.emit({
       category: 'process-exited',
       message: error.message,
       recoverable: true,
-      scope: {
-        kind: 'session',
-        sequence: ++this.sessionEventSequence,
-        sessionInstanceId: this.sessionInstanceId,
-      },
       type: 'session_error',
-    };
-    this.emitSessionEvent(event);
+    });
   }
 
-  private emitSessionEvent(event: ProviderSessionEvent): void {
-    for (const listener of this.listeners) {
-      try {
-        listener(event);
-      } catch {
-        // Session lifecycle must not depend on feature listener behavior.
-      }
-    }
-  }
-
-  private createSnapshot(
-    status: Exclude<ProviderSessionStatus, 'invalidated'>,
-  ): ProviderSessionSnapshot {
-    return this.refreshSnapshot(status);
-  }
-
-  private createInvalidatedSnapshot(
-    reason: 'cancelled' | 'process-exited' | 'provider-error' | 'provider-session-missing',
+  #invalidate(
+    reason: Extract<
+      ProviderSessionInvalidationReason,
+      'cancelled' | 'process-exited' | 'provider-error' | 'provider-session-missing'
+    >,
     recoverable: boolean,
     error: unknown,
-  ): ProviderSessionSnapshot {
-    const message = formatError(error);
-    return this.refreshSnapshot('invalidated', {
-      message,
+  ): void {
+    this.state.invalidate({
+      message: formatError(error),
       reason,
       recoverable,
     });
   }
+}
 
-  private refreshSnapshot(
-    status: ProviderSessionStatus,
-    invalidation?: ProviderSessionSnapshot['invalidation'],
-  ): ProviderSessionSnapshot {
-    const previousRevision = this.snapshot?.revision ?? -1;
-    const providerState = {
-      ...this.seedProviderState,
-      ...(this.databasePath ? { databasePath: this.databasePath } : {}),
-      ...(
-        this.nativeSessionId
-        || typeof this.seedProviderState.nativeConversationContextEstablished
-          === 'boolean'
-          ? {
-              nativeConversationContextEstablished:
-                this.nativeConversationContextEstablished,
-            }
-          : {}
-      ),
-    };
-    const base = {
-      ...(this.nativeSessionId ? { providerSessionId: this.nativeSessionId } : {}),
-      ...(Object.keys(providerState).length > 0
-        ? { providerState: Object.freeze(providerState) }
-        : {}),
-      providerId: this.providerId,
-      revision: previousRevision + 1,
-    } as const;
-    if (status === 'invalidated') {
-      if (!invalidation) {
-        throw new Error('Invalidated OpenCode snapshots require a reason.');
-      }
-      return Object.freeze({
-        ...base,
-        invalidation: Object.freeze({ ...invalidation }),
-        status,
-      });
-    }
-    return Object.freeze({ ...base, status });
-  }
+function isAcceptingLiveOutput(active: OpencodeActiveRun): boolean {
+  return active.liveOutput && !active.run.isTerminal;
 }
 
 function resolveProfile(request: ProviderExecutionRequest): OpencodeExecutionProfile {
-  if (
-    request.toolPolicy.kind === 'passive'
-    || request.toolPolicy.kind === 'allow-list'
-  ) return 'passive';
+  if (request.toolPolicy.kind === 'passive') return 'passive';
   if (request.toolPolicy.kind === 'read-only') return 'readonly';
   return 'managed';
 }
 
-function buildKernelConfigurationKey(
-  request: ProviderExecutionRequest,
-): string {
-  const instructions = request.configuration.systemInstructions;
-  return JSON.stringify([
-    resolveProfile(request),
-    instructions.kind,
-    instructions.kind === 'explicit'
-      ? instructions.instructions
-      : instructions.dynamicSections ?? null,
-  ]);
-}
-
-function buildPromptBlocks(
-  request: ProviderExecutionRequest,
-  bootstrapHistory: boolean,
-) {
-  const text = request.input
+function getInputText(request: ProviderExecutionRequest): string {
+  return request.input
     .filter((block): block is Extract<typeof block, { type: 'text' }> => (
       block.type === 'text'
     ))
     .map(({ text: value }) => value)
     .join('\n');
+}
+
+function buildPrompt(
+  request: ProviderExecutionRequest,
+  bootstrapHistory: boolean,
+) {
   const images = request.input
     .filter((block): block is Extract<typeof block, { type: 'image' }> => (
       block.type === 'image'
     ))
     .map(({ image }) => image);
-  return buildOpencodePromptBlocks({
-    browserSelection: request.context?.browserSelection,
-    canvasSelection: request.context?.canvasSelection,
-    editorSelection: request.context?.editorSelection,
+  return buildOpencodePrompt({
+    context: request.context,
     images,
-    linkedContent: request.context?.linkedContent,
-    text,
+    text: getInputText(request),
   }, bootstrapHistory
     ? [...(request.conversationHistory ?? [])] as ChatMessage[]
     : []);
